@@ -320,6 +320,15 @@ class TestChavesDerivadas(unittest.TestCase):
             self.assertRegex(k, r"^[0-9a-f]{64}$")
             self.assertRegex(digital_da_chave(k), r"^[0-9a-f]{16}$")
 
+    def test_digital_bate_com_o_site(self):
+        # MESMOS valores do teste do site (repositório lazer-sport,
+        # core/tests_gerador_apk.py: DigitalDaChaveTests). Se a fórmula mudar de
+        # um lado sem mudar do outro, o teste daquele lado quebra — é o que
+        # garante que o site e o app continuam combinando sem um importar o outro.
+        self.assertEqual(digital_da_chave("AB" * 32), "3b0762f1194cf0cd")
+        self.assertEqual(digital_da_chave("f" * 64), "395f0c30636f7130")
+        self.assertEqual(digital_da_chave(""), "")
+
 
 if __name__ == "__main__":
     unittest.main()
