@@ -1,0 +1,14 @@
+__pycache__/
+*.py[cod]
+*.spec
+build/
+dist/
+*.egg-info/
+.venv/
+venv/
+
+# Nada do runtime do Gerador deve entrar no repositório
+config.json
+ferramentas/
+templates/
+logs/

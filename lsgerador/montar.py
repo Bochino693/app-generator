@@ -1,0 +1,350 @@
+"""Monta o jogo de UMA máquina: serial do site -> código do GitHub -> APK/EXE pronto.
+
+A ordem:
+  1. confere se o PC tem o Godot certo (e Java/SDK para Android);
+  2. criptografia: pega a chave no site e confere que o template deste PC
+     foi compilado com ela (a digital tem que bater) -- senão, para;
+  3. gera o serial da máquina nova no site (ou acha a que já existe);
+  4. baixa o código do jogo (commit atual) pelo link do site;
+  5. grava licenca_local.gd (só hash + sal) e ajusta o export_presets.cfg;
+  6. roda o Godot para exportar;
+  7. DESFAZ os passos do item 5 (sempre, mesmo se der erro);
+  8. confere o arquivo pronto (verificar.py) e registra no site + histórico.
+A chave nunca fica no disco no Godot 4 (vai por variável de ambiente); no
+Godot 3 ela fica no export_presets.cfg só enquanto o Godot roda.
+"""
+from __future__ import annotations
+
+import csv
+import os
+import platform
+import re
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from . import VERSAO
+from .chaves import (TAMANHO_POOL_PADRAO, chave_do_serial, digital_da_chave, indice_pool, pool_de)
+from .compilar import compilar_template
+from .fonte import preparar_fonte
+from .ferramentas import ALIAS_ASSINATURA
+from .licenca import conteudo_licenca_local, hash_serial, novo_sal, validar
+from .presets import aplicar_montagem
+from .util import ErroGerador, rodar, sha256_arquivo, tamanho_legivel
+from .verificar import verificar
+
+TEMPO_IMPORTAR = 30 * 60
+TEMPO_EXPORTAR = 45 * 60
+
+
+@dataclass
+class Pedido:
+    variante: dict                 # do site (gerador/jogos/)
+    jogo: str                      # slug do jogo
+    nova: bool = True              # True: gera serial novo; False: máquina que já existe
+    estabelecimento: str = ""
+    apelido: str = ""
+    busca: str = ""                # serial ou Nº (máquina que já existe)
+    criptografar: bool = True
+    modo_chave: str = "pool"       # "pool": rápido (chaves pré-compiladas); "unica": recompila por máquina
+    pasta_saida: Path | None = None
+
+
+@dataclass
+class Resultado:
+    arquivo: Path
+    serial: str
+    numero: int | None
+    licenca_id: int
+    criptografado: bool
+    commit: str
+    relatorio: str = ""
+    avisos: list = field(default_factory=list)
+
+
+def nome_do_arquivo(variante: dict, numero) -> str:
+    base = re.sub(r"[^A-Za-z0-9]+", "-", variante["id"]).strip("-").upper()
+    ext = ".apk" if variante["plataforma"] == "android" else ".exe"
+    num = f"N{int(numero):04d}" if numero else "SEM-NUMERO"
+    return f"{base}-{num}{ext}"
+
+
+def _comando_godot(godot_cmd, motor, *args):
+    base = list(godot_cmd)
+    if motor.startswith("3."):
+        return [*base, "--no-window", *args]
+    return [*base, "--headless", *args]
+
+
+def _gravar_historico(pastas, linha: dict):
+    novo = not pastas.historico.exists()
+    with open(pastas.historico, "a", newline="", encoding="utf-8-sig") as f:
+        w = csv.DictWriter(f, fieldnames=list(linha.keys()), delimiter=";")
+        if novo:
+            w.writeheader()
+        w.writerow(linha)
+
+
+def ler_historico(pastas, limite=500):
+    if not pastas.historico.exists():
+        return []
+    with open(pastas.historico, newline="", encoding="utf-8-sig") as f:
+        linhas = list(csv.DictReader(f, delimiter=";"))
+    return list(reversed(linhas))[:limite]
+
+
+class Montador:
+    def __init__(self, site, ferramentas, pastas, config, log=print, progresso=None, cancelar=None,
+                 godot_cmd=None, compilar_fn=None, trava_fonte=None):
+        self.site = site
+        self.fer = ferramentas
+        self.p = pastas
+        self.config = config
+        self.log = log
+        self.progresso = progresso
+        self.cancelar = cancelar
+        self._godot_cmd = godot_cmd  # testes: um "Godot" de mentira
+        self._compilar_fn = compilar_fn or compilar_template  # testes: compilação de mentira
+        self._trava_fonte = trava_fonte  # evita baixar o mesmo código ao mesmo tempo que a sincronização
+
+    def _etapa(self, texto):
+        self.log(f"── {texto}")
+        if self.progresso:
+            self.progresso(texto, 0, 0)
+
+    def _tamanho_pool(self) -> int:
+        bruto = str(self.config["tamanho_pool"]).strip()
+        try:
+            n = int(bruto)
+        except (TypeError, ValueError):
+            n = 0
+        return n if n > 0 else TAMANHO_POOL_PADRAO
+
+    def _pool_compilado(self, mestra: str, motor: str, plataforma: str) -> list:
+        """Pares (chave, digital) do pool da chave-mestra ATUAL que já têm template neste PC."""
+        return [(chave, digital) for (_, chave, digital) in pool_de(mestra, self._tamanho_pool())
+                if self.fer.tem_template(motor, plataforma, digital)]
+
+    def _resolver_cripto(self, mestra: str, serial: str, pedido, motor: str, plataforma: str):
+        """Depois do serial: escolhe a chave do build e garante o template dela."""
+        if pedido.modo_chave == "unica":
+            chave = chave_do_serial(mestra, serial)
+            digital = digital_da_chave(chave)
+            if not self.fer.tem_template(motor, plataforma, digital):
+                self._etapa("Compilando o motor com a chave única desta máquina (pode demorar)")
+                self._compilar_fn(self.fer, motor, plataforma, chave)
+        else:
+            pares = self._pool_compilado(mestra, motor, plataforma)
+            if not pares:
+                raise ErroGerador("O pool de criptografia sumiu deste PC. Compile em “Preparar este PC”.")
+            chave, digital = pares[indice_pool(serial, len(pares))]
+        template = self.fer.template_por_digital(motor, plataforma, digital)
+        if not template.exists():
+            raise ErroGerador("O template da criptografia não está onde devia. "
+                              "Compile de novo em “Preparar este PC”.")
+        return chave, digital, template
+
+    def montar(self, pedido: Pedido) -> Resultado:
+        v = pedido.variante
+        motor, plataforma = v["motor"], v["plataforma"]
+        avisos = []
+
+        # 1. o PC está pronto?
+        self._etapa("Conferindo o PC")
+        if self._godot_cmd is None:
+            falta = self.fer.pronto_para_montar(motor, plataforma)
+            if falta:
+                raise ErroGerador("Falta preparar este PC: " + ", ".join(falta) +
+                                  ". Vá na aba “Preparar este PC” e clique em “Preparar para montar”.")
+            godot_cmd = [self.fer.godot(motor)]
+        else:
+            godot_cmd = list(self._godot_cmd)
+
+        # 2. criptografia: confere a chave-mestra do site ANTES de gastar um serial.
+        #    A chave que cifra cada máquina é DERIVADA da mestra (pool ou única); o
+        #    template dela é resolvido só depois do serial (passo 3b).
+        mestra = ""
+        template_oficial = None
+        if pedido.criptografar:
+            self._etapa("Conferindo a criptografia")
+            resp = self.site.chave()
+            mestra = (resp.get("chave") or "").lower()
+            if not re.fullmatch(r"[0-9a-f]{64}", mestra):
+                raise ErroGerador("A chave da criptografia que veio do site é inválida (confira o "
+                                  "GERADOR_CHAVE_CRIPTO no site: 64 caracteres de 0-9 e a-f).")
+            if resp.get("digital") and resp["digital"] != digital_da_chave(mestra):
+                raise ErroGerador("A chave recebida do site não confere com a digital dele.")
+            # no modo pool, o PC precisa já ter o pool compilado PARA ESTA chave-mestra
+            # (se o pool está vazio é porque não compilou ou a chave do site mudou)
+            if pedido.modo_chave != "unica" and not self._pool_compilado(mestra, motor, plataforma):
+                raise ErroGerador(
+                    f"Este PC ainda não tem o pool de criptografia do Godot {motor} para "
+                    f"{'Android' if plataforma == 'android' else 'Windows'} (ou a chave do site mudou). "
+                    "Vá em “Preparar este PC” e clique em “Compilar a criptografia” (uma vez só). "
+                    "Ou marque “chave única” nesta montagem.")
+        else:
+            template_oficial = self.fer.template_oficial(motor, plataforma)
+            if template_oficial is None:
+                raise ErroGerador(f"Sem criptografia, preciso do template oficial do Godot {motor} instalado "
+                                  "(Editor → Gerenciar modelos de exportação). Melhor: compile a criptografia.")
+            avisos.append("APK/EXE SEM criptografia: o serial fica protegido pelo hash, mas o código do jogo pode ser lido.")
+
+        # 3. a máquina (serial)
+        if pedido.nova:
+            if not pedido.estabelecimento.strip():
+                raise ErroGerador("Digite o nome do estabelecimento.")
+            self._etapa("Gerando o serial da máquina no site")
+            lic = self.site.criar_licenca(pedido.jogo, pedido.estabelecimento.strip(), pedido.apelido.strip())
+        else:
+            self._etapa("Procurando a máquina no site")
+            lic = self.site.buscar_licenca(pedido.busca)
+            if lic.get("jogo") and lic["jogo"] != pedido.jogo:
+                raise ErroGerador(f"Esse serial é do jogo “{lic.get('jogo_titulo') or lic['jogo']}”, não deste.")
+        serial = lic["serial"]
+        validar(serial)
+        numero = lic.get("numero_maquina")
+        self.log(f"Máquina Nº {int(numero):04d} — serial {serial}" if numero else f"Serial {serial}")
+        try:
+            # 3b. a chave desta máquina (derivada da mestra) e o template dela
+            if pedido.criptografar:
+                chave, digital, template = self._resolver_cripto(mestra, serial, pedido, motor, plataforma)
+                template_so_arm = plataforma == "android"
+            else:
+                chave, digital, template, template_so_arm = "", "", template_oficial, False
+            return self._montar_maquina(pedido, lic, chave, digital, template, template_so_arm, godot_cmd, avisos)
+        except ErroGerador as exc:
+            if pedido.nova:
+                ref = f"Nº {int(numero):04d}" if numero else f"serial {serial}"
+                raise ErroGerador(f"{exc}\n\nO serial desta máquina JÁ FOI CRIADO no site ({ref}). Para tentar de novo "
+                                  f"sem criar outro, escolha “Máquina que já existe” e digite {numero or serial}.") from exc
+            raise
+
+    def _montar_maquina(self, pedido, lic, chave, digital, template, template_so_arm, godot_cmd, avisos) -> Resultado:
+        v = pedido.variante
+        motor, plataforma = v["motor"], v["plataforma"]
+        serial = lic["serial"]
+        numero = lic.get("numero_maquina")
+
+        # 4. o código
+        self._etapa("Baixando o código do jogo")
+        if self._trava_fonte is not None:
+            with self._trava_fonte:  # não colidir com a sincronização em segundo plano
+                projeto, commit = preparar_fonte(self.site, v, self.p, self.log, self.progresso, self.cancelar)
+        else:
+            projeto, commit = preparar_fonte(self.site, v, self.p, self.log, self.progresso, self.cancelar)
+
+        # 5..7. grava, exporta, desfaz
+        saida_dir = Path(pedido.pasta_saida or self.config.pasta_de_saida())
+        saida_dir.mkdir(parents=True, exist_ok=True)
+        destino = saida_dir / nome_do_arquivo(v, numero)
+        temporario = destino.with_name(destino.stem + ".montando" + destino.suffix)
+        temporario.unlink(missing_ok=True)
+
+        sal = novo_sal()
+        hash_hex = hash_serial(serial, sal)
+        arq_presets = projeto / "export_presets.cfg"
+        arq_licenca = projeto / "licenca_local.gd"
+        credenciais = projeto / ".godot" / "export_credentials.cfg"
+        if not arq_presets.exists():
+            raise ErroGerador("O jogo não tem export_presets.cfg.")
+        tem_trava = re.search(r'(?m)^Licenca\s*=\s*"\*res://autoload/Licenca\.gd"',
+                              (projeto / "project.godot").read_text(encoding="utf-8", errors="replace"))
+        if not tem_trava or not (projeto / "autoload" / "Licenca.gd").exists() or not arq_licenca.exists():
+            raise ErroGerador("Este jogo (neste commit) NÃO tem a trava de licença (autoload Licenca + "
+                              "licenca_local.gd). Sem ela o serial não protege nada: não vou montar.")
+        original_presets = arq_presets.read_bytes()
+        original_licenca = arq_licenca.read_bytes() if arq_licenca.exists() else None
+        original_credenciais = credenciais.read_bytes() if credenciais.exists() else None
+
+        env = self.fer.env()
+        if chave and not motor.startswith("3."):
+            env["GODOT_SCRIPT_ENCRYPTION_KEY"] = chave
+        if plataforma == "android" and not motor.startswith("3."):
+            env["GODOT_ANDROID_KEYSTORE_RELEASE_PATH"] = str(self.fer.keystore)
+            env["GODOT_ANDROID_KEYSTORE_RELEASE_USER"] = ALIAS_ASSINATURA
+            env["GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD"] = self.config.senha_da_assinatura()
+
+        try:
+            self._etapa("Gravando o serial (hash) e ligando a criptografia")
+            arq_licenca.write_text(conteudo_licenca_local(motor, hash_hex, sal), encoding="utf-8", newline="\n")
+            texto = original_presets.decode("utf-8")
+            novo = aplicar_montagem(
+                texto, preset=v["preset"], motor=motor, plataforma=plataforma, cripto=bool(chave),
+                chave=chave, template=template, template_so_arm=template_so_arm,
+                keystore=self.fer.keystore if (plataforma == "android" and motor.startswith("3.")) else None,
+                keystore_usuario=ALIAS_ASSINATURA,
+                keystore_senha=self.config.senha_da_assinatura() if plataforma == "android" else "",
+            )
+            arq_presets.write_bytes(novo.encode("utf-8"))
+            if self._godot_cmd is None:
+                self.fer.configurar_editor(motor)
+
+            log_godot = self.p.logs / f"godot-{v['id']}-{time.strftime('%Y%m%d-%H%M%S')}.log"
+            self.p.logs.mkdir(parents=True, exist_ok=True)
+            with open(log_godot, "w", encoding="utf-8", errors="replace") as lg:
+                def _saida(linha):
+                    lg.write(linha + "\n")
+                    self.log("   " + linha[:400])
+
+                # Godot 3 numa pasta recém-extraída: importa os recursos antes
+                if motor.startswith("3.") and not (projeto / ".import").exists():
+                    self._etapa("Importando os recursos do jogo (só na 1ª vez deste código)")
+                    rodar(_comando_godot(godot_cmd, motor, "--path", projeto, "--editor", "--quit"),
+                          cwd=projeto, env=env, saida=_saida, cancelar=self.cancelar, timeout=TEMPO_IMPORTAR)
+
+                self._etapa(f"Montando o {'APK' if plataforma == 'android' else 'EXE'} no Godot {motor}")
+                flag = "--export" if motor.startswith("3.") else "--export-release"
+                codigo = rodar(_comando_godot(godot_cmd, motor, "--path", projeto, flag, v["preset"], temporario),
+                               cwd=projeto, env=env, saida=_saida, cancelar=self.cancelar, timeout=TEMPO_EXPORTAR)
+            if codigo != 0 or not temporario.exists() or temporario.stat().st_size < 1024:
+                raise ErroGerador(f"O Godot não conseguiu montar (código {codigo}). Veja o log: {log_godot}")
+        finally:
+            # 7. desfaz SEMPRE: o serial e a chave não ficam no código
+            arq_presets.write_bytes(original_presets)
+            if original_licenca is None:
+                arq_licenca.unlink(missing_ok=True)
+            else:
+                arq_licenca.write_bytes(original_licenca)
+            if original_credenciais is None:
+                credenciais.unlink(missing_ok=True)
+            else:
+                credenciais.write_bytes(original_credenciais)
+
+        # 8. confere e registra
+        self._etapa("Conferindo o arquivo pronto")
+        rel = verificar(temporario, plataforma, motor, bool(chave), hash_hex, sal)
+        self.log(rel.texto())
+        if not rel.ok:
+            ruim = destino.with_name(destino.stem + ".REPROVADO" + destino.suffix)
+            ruim.unlink(missing_ok=True)
+            os.replace(temporario, ruim)
+            raise ErroGerador("O arquivo montado NÃO passou na conferência e não deve ser instalado:\n" +
+                              "\n".join(rel.erros))
+        os.replace(temporario, destino)
+        avisos.extend(rel.avisos)
+
+        tamanho = destino.stat().st_size
+        sha = sha256_arquivo(destino)
+        try:
+            self.site.registrar_apk({
+                "licenca": lic["id"], "variante": v["id"], "commit": commit, "criptografado": bool(chave),
+                "digital_chave": digital, "sha256_apk": sha, "tamanho": tamanho,
+                "computador": platform.node()[:120], "versao_app": VERSAO,
+            })
+        except Exception as exc:  # o arquivo está bom; só o histórico do site falhou
+            avisos.append(f"Não consegui registrar no histórico do site: {exc}")
+        _gravar_historico(self.p, {
+            "data": time.strftime("%d/%m/%Y %H:%M"),
+            "numero": f"{int(numero):04d}" if numero else "",
+            "serial": serial,
+            "jogo": v["nome"],
+            "plataforma": "APK" if plataforma == "android" else "EXE",
+            "criptografado": "sim" if chave else "NÃO",
+            "estabelecimento": lic.get("estabelecimento", ""),
+            "arquivo": str(destino),
+            "commit": commit[:7],
+            "sha256": sha,
+        })
+        self.log(f"PRONTO: {destino} ({tamanho_legivel(tamanho)})")
+        return Resultado(arquivo=destino, serial=serial, numero=numero, licenca_id=lic["id"],
+                         criptografado=bool(chave), commit=commit, relatorio=rel.texto(), avisos=avisos)
