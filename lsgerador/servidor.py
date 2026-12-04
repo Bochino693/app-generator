@@ -70,6 +70,7 @@ class Servidor:
         self.arquivos = self._mapear_arquivos()
         self.ao_pedir_fechar = None       # a janela diz como fechar
         self.ao_ui_pronta = None          # a tela avisa que carregou (autoteste)
+        self.ao_medir_tela = None         # a janela confere se a tela coube nela
         self.ultimo_contato = time.monotonic()
         self.teve_tela = False
         self._http = _ServidorHttp(("127.0.0.1", porta), self._fabrica())
@@ -149,8 +150,12 @@ class Servidor:
 
     def _ui_pronta(self, dados):
         self.teve_tela = True
-        if self.ao_ui_pronta:
-            self.ao_ui_pronta(dados)
+        for aviso in (self.ao_medir_tela, self.ao_ui_pronta):
+            if aviso:
+                try:
+                    aviso(dados)
+                except Exception as exc:  # um aviso com problema não derruba a tela
+                    self.nucleo.log(f"Servidor local: aviso de tela pronta falhou ({exc!r}).")
         return {"ok": True}
 
     def _fechar(self, dados):

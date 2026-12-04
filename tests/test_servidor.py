@@ -7,7 +7,7 @@ import unittest
 
 import ajuda  # noqa: F401  (põe a pasta do projeto no caminho)
 
-from lsgerador.janela import ALTURA, LARGURA, tamanho_inicial
+from lsgerador.janela import ALTURA, LARGURA, tamanho_inicial, tela_apertada
 from lsgerador.servidor import COOKIE, LIMITE_CORPO, Servidor
 
 
@@ -308,6 +308,25 @@ class TestPedidos(CasoServidor):
         self.assertTrue(self.servidor.teve_tela)
         self.assertEqual(recebido, [{"fase": "login", "largura": 1240}])
 
+    def test_a_janela_tambem_recebe_as_medidas(self):
+        medidas, prontas = [], []
+        self.servidor.ao_medir_tela = medidas.append
+        self.servidor.ao_ui_pronta = prontas.append
+        self.json("POST", "/api/ui-pronta", {"largura": 900, "altura": 500})
+        self.assertEqual(medidas, [{"largura": 900, "altura": 500}])
+        self.assertEqual(prontas, medidas)
+
+    def test_aviso_com_problema_nao_derruba_a_tela(self):
+        def quebra(_dados):
+            raise RuntimeError("janela sumiu")
+        prontas = []
+        self.servidor.ao_medir_tela = quebra
+        self.servidor.ao_ui_pronta = prontas.append
+        codigo, dados = self.json("POST", "/api/ui-pronta", {"largura": 1240})
+        self.assertEqual((codigo, dados), (200, {"ok": True}))
+        self.assertEqual(len(prontas), 1)
+        self.assertTrue(any("janela sumiu" in linha for linha in self.nucleo.linhas))
+
     def test_fechar_espera_a_tarefa(self):
         pediu = threading.Event()
         self.servidor.ao_pedir_fechar = pediu.set
@@ -398,6 +417,21 @@ class TestTamanhoDaJanela(unittest.TestCase):
             self.assertAlmostEqual(largura / altura, LARGURA / ALTURA, places=1)
         # num monitor enorme a janela para de crescer (a tela também)
         self.assertEqual(tamanho_inicial((3840, 2100)), tamanho_inicial((2560, 1400)))
+
+
+class TestTelaApertada(unittest.TestCase):
+    def test_tela_folgada(self):
+        self.assertFalse(tela_apertada({"largura": 1240, "altura": 760, "sobra_largura": 0}))
+        self.assertFalse(tela_apertada({"largura": 1024, "altura": 697}))
+
+    def test_tela_pequena_ou_estourada(self):
+        self.assertTrue(tela_apertada({"largura": 693, "altura": 447}))
+        self.assertTrue(tela_apertada({"largura": 1240, "altura": 520}))
+        self.assertTrue(tela_apertada({"largura": 1240, "altura": 760, "sobra_largura": 12}))
+
+    def test_medida_estranha_nao_decide_nada(self):
+        for medida in ({}, {"largura": "x"}, None, {"largura": 0, "altura": 0}, []):
+            self.assertFalse(tela_apertada(medida), medida)
 
 
 if __name__ == "__main__":

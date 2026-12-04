@@ -27,6 +27,7 @@ from .util import eh_windows
 
 LARGURA, ALTURA = 1240, 800      # o tamanho para o qual a tela foi desenhada
 MINIMO = (1040, 680)
+CABE_EM = (1000, 600)            # com menos que isso de área útil a tela não fica bem enquadrada
 FUNDO = "#050b1f"
 _GUID_WEBVIEW2 = "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
 
@@ -140,6 +141,18 @@ def _alca_da_janela(janela) -> int:
         return 0
 
 
+def tela_apertada(medida) -> bool:
+    """A tela avisou as medidas dela: ficou pequena demais (ou passou da janela)?"""
+    try:
+        largura, altura = float(medida.get("largura") or 0), float(medida.get("altura") or 0)
+        sobra = float(medida.get("sobra_largura") or 0)
+    except (AttributeError, TypeError, ValueError):
+        return False
+    if largura <= 0 or altura <= 0:
+        return False
+    return largura < CABE_EM[0] or altura < CABE_EM[1] or sobra > 0
+
+
 def achar_navegador_app() -> Path | None:
     """O Edge (de preferência) ou o Chrome, para abrir em modo aplicativo."""
     candidatos = []
@@ -237,6 +250,14 @@ def _abrir_webview(url, nucleo, servidor, log) -> bool:
     def _mostrou(*_a):
         estado["mostrou"] = True
         pintar_barra_de_titulo(_alca_da_janela(janela))
+
+    def _medir(medida):
+        # rede de segurança: se, neste monitor/escala, a janela saiu pequena para a tela, maximiza
+        if not maximizada and tela_apertada(medida):
+            log(f"Janela: área útil de {medida.get('largura')}×{medida.get('altura')}; maximizando.")
+            janela.maximize()
+
+    servidor.ao_medir_tela = _medir
 
     try:
         janela.events.closing += _fechando
