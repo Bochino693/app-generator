@@ -274,6 +274,9 @@ body.fase-app #tela-app{display:flex;animation:surgir .45s var(--suavidade) both
 .jogo-ok svg{width:0.8125rem;height:0.8125rem;stroke-width:3.4}
 .jogo.ativo .jogo-ok{transform:scale(1)}
 .jogo.sem{opacity:.45!important;filter:grayscale(.7)}
+.jogo.sem,.jogo.sem *{cursor:not-allowed}
+.jogo.sem:hover{transform:none}.jogo.sem:hover .jogo-capa img{transform:none}
+.jogo.sem:hover .jogo-capa{border-color:var(--borda)}.jogo.sem:hover .jogo-nome{color:inherit}
 
 /* um aparelho por linha (lado a lado quando há largura): nome comprido nunca quebra */
 .versoes{display:grid;grid-template-columns:repeat(auto-fit,minmax(15rem,1fr));gap:0.5rem}
@@ -519,6 +522,12 @@ tr:hover .acoes-linha{opacity:1}
 .dialogo-botoes{display:flex;gap:0.625rem;margin-top:1.375rem}
 .dialogo-botoes .btn{flex:1}
 .avisos-flutuantes{position:fixed;z-index:60;right:1.375rem;bottom:1.375rem;display:grid;gap:0.625rem;justify-items:end;pointer-events:none}
+.balao{position:fixed;left:0;top:0;z-index:90;max-width:22rem;padding:0.4375rem 0.6875rem;border-radius:0.625rem;
+  font-size:0.75rem;font-weight:500;line-height:1.4;color:var(--texto);background:rgba(9,20,52,.97);
+  border:1px solid var(--borda-forte);box-shadow:0 0.875rem 2rem -0.75rem rgba(0,0,0,.85),0 0 0 1px rgba(63,208,255,.06);
+  pointer-events:none;opacity:0;transform:translateY(0.25rem);transition:opacity .14s ease,transform .14s ease;
+  overflow-wrap:anywhere}
+.balao.visivel{opacity:1;transform:none}
 .toast{display:flex;align-items:center;gap:0.6875rem;max-width:25rem;padding:0.75rem 1rem;border-radius:0.9375rem;font-size:0.8125rem;font-weight:500;line-height:1.4;
   background:linear-gradient(160deg,rgba(26,48,108,.96),rgba(12,24,62,.97));border:1px solid var(--borda-forte);box-shadow:0 1.25rem 3.125rem -1rem rgba(0,5,20,.95);
   animation:toast-entra .4s cubic-bezier(.3,1.3,.5,1) both}

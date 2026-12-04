@@ -175,6 +175,7 @@ function iniciais(nome) {
 
 function desenharApp() {
   $("#conta-nome").textContent = E.nome || E.usuario || "—";
+  $("#conta-nome").dataset.dica = E.nome || E.usuario || "";
   $("#conta-avatar").textContent = iniciais(E.nome || E.usuario);
   const semRede = E.online === false || E.offline;
   $(".conta").classList.toggle("sem-rede", semRede);
@@ -285,7 +286,7 @@ function desenharGerar() {
     }
     $("#jogos").innerHTML = jogos.map((j, i) => `
       <button class="jogo${j.variantes.length ? "" : " sem"}" data-slug="${esc(j.slug)}" style="--cor:${esc(j.cor)};animation-delay:${i * 35}ms"
-              title="${esc(j.variantes.length ? j.titulo : j.sem_montagem || j.titulo)}" ${j.variantes.length ? "" : "disabled"}>
+              ${j.variantes.length ? "" : `data-dica="${esc(j.sem_montagem || "Ainda não dá para montar este jogo.")}" aria-disabled="true"`}>
         <span class="jogo-ok">${ico("ok")}</span>
         <span class="jogo-capa${CAPA_INTEIRA.has(j.slug) || !CAPAS.has(j.slug) ? "" : " cheia"}">${capaHtml(j)}</span>
         <span class="jogo-nome">${esc(j.titulo)}</span>
@@ -316,7 +317,7 @@ function desenharVersoes() {
   $("#versoes").innerHTML = (jogo?.variantes || []).map((v, i) => `
     <button class="versao${v.id === sel.variante ? " ativo" : ""}" data-id="${esc(v.id)}" style="animation-delay:${i * 50}ms">
       <span class="versao-ico${v.plataforma === "android" ? "" : " win"}">${ico(v.plataforma === "android" ? "android" : "windows")}</span>
-      <span class="versao-txt"><b title="${esc(v.aparelho || v.nome)}">${esc(v.aparelho || v.nome)}</b><small>${tipoDe(v)} · Godot ${esc(v.motor)}</small></span>
+      <span class="versao-txt"><b data-dica="${esc(v.aparelho || v.nome)}" data-so-cortado>${esc(v.aparelho || v.nome)}</b><small>${tipoDe(v)} · Godot ${esc(v.motor)}</small></span>
       <i class="versao-radio"></i>
     </button>`).join("");
 }
@@ -620,11 +621,11 @@ async function carregarMaquinas() {
       <td><span class="n-maq">${esc(num)}</span></td>
       <td class="mono">${esc(l.serial)}</td>
       <td><span class="jogo-cel" style="--cor:${esc(cores[l.jogo] || "#2f8bff")}"><i></i>${esc(l.jogo_titulo || l.jogo || "")}</span></td>
-      <td class="local" title="${esc([l.estabelecimento, l.apelido].filter(Boolean).join(" — "))}"><b>${esc(l.estabelecimento || "—")}</b>${l.apelido ? `<small>${esc(l.apelido)}</small>` : ""}</td>
+      <td class="local" data-dica="${esc([l.estabelecimento, l.apelido].filter(Boolean).join(" — "))}" data-so-cortado><b>${esc(l.estabelecimento || "—")}</b>${l.apelido ? `<small>${esc(l.apelido)}</small>` : ""}</td>
       <td>${ultimo}</td>
       <td class="c-acao"><span class="acoes-linha">
-        <button class="btn-icone" data-acao="copiar" title="Copiar o serial">${ico("copiar")}</button>
-        <button class="btn-icone" data-acao="regerar" title="Gerar de novo o jogo desta máquina">${ico("raio")}</button>
+        <button class="btn-icone" data-acao="copiar" data-dica="Copiar o serial" aria-label="Copiar o serial">${ico("copiar")}</button>
+        <button class="btn-icone" data-acao="regerar" data-dica="Gerar de novo o jogo desta máquina" aria-label="Gerar de novo o jogo desta máquina">${ico("raio")}</button>
       </span></td></tr>`;
   }).join("");
   const vazio = $("#maq-vazio");
@@ -679,11 +680,11 @@ async function carregarHistorico() {
       <td class="mono">${esc(l.serial)}</td>
       <td>${esc(l.jogo)}</td>
       <td><span class="chip chip-azul">${ico(l.plataforma === "APK" ? "android" : "windows")}${esc(l.plataforma)}</span>
-          ${l.criptografado === "sim" ? "" : `<span class="chip chip-amarelo chip-so-ico" title="Gerado sem criptografia">${ico("cadeado-aberto")}</span>`}</td>
-      <td title="${esc(l.estabelecimento)}">${esc(l.estabelecimento || "—")}</td>
+          ${l.criptografado === "sim" ? "" : `<span class="chip chip-amarelo chip-so-ico" data-dica="Gerado sem criptografia">${ico("cadeado-aberto")}</span>`}</td>
+      <td data-dica="${esc(l.estabelecimento)}" data-so-cortado>${esc(l.estabelecimento || "—")}</td>
       <td class="c-acao"><span class="acoes-linha">
-        <button class="btn-icone" data-acao="copiar" data-serial="${esc(l.serial)}" title="Copiar o serial">${ico("copiar")}</button>
-        ${l.existe ? `<button class="btn-icone" data-acao="abrir" title="Mostrar o arquivo na pasta">${ico("pasta")}</button>` : ""}
+        <button class="btn-icone" data-acao="copiar" data-serial="${esc(l.serial)}" data-dica="Copiar o serial" aria-label="Copiar o serial">${ico("copiar")}</button>
+        ${l.existe ? `<button class="btn-icone" data-acao="abrir" data-dica="Mostrar o arquivo na pasta" aria-label="Mostrar o arquivo na pasta">${ico("pasta")}</button>` : ""}
       </span></td></tr>`).join("");
   const vazio = $("#hist-vazio");
   vazio.hidden = linhas.length > 0;
@@ -822,6 +823,52 @@ window.LS = {
     POST("/api/fechar", { forcar: true });
   },
 };
+
+// ---------------------------------------------------------------- dicas (data-dica)
+// No lugar do balão branco do Windows: uma dica com o visual do app. Com
+// "data-so-cortado" ela só aparece se o texto não coube (reticências).
+const balao = document.createElement("div");
+balao.className = "balao";
+balao.setAttribute("role", "tooltip");
+document.body.appendChild(balao);
+let balaoAlvo = null, balaoEspera = 0;
+
+function estaCortado(el) {
+  return [el, ...el.querySelectorAll("*")].some((x) => x.scrollWidth > x.clientWidth + 1);
+}
+function esconderBalao() {
+  clearTimeout(balaoEspera);
+  balaoAlvo = null;
+  balao.classList.remove("visivel");
+}
+function mostrarBalao(alvo) {
+  const texto = alvo.dataset.dica;
+  if (!texto || !alvo.isConnected || (alvo.hasAttribute("data-so-cortado") && !estaCortado(alvo))) return;
+  balao.textContent = texto;
+  const a = alvo.getBoundingClientRect();
+  const folga = 8, largura = balao.offsetWidth, altura = balao.offsetHeight;
+  const x = Math.min(Math.max(folga, a.left + a.width / 2 - largura / 2), innerWidth - largura - folga);
+  const emCima = a.top - altura - folga >= folga;   // em cima, se couber; senão embaixo
+  balao.style.left = `${Math.round(x)}px`;
+  balao.style.top = `${Math.round(emCima ? a.top - altura - folga : Math.min(a.bottom + folga, innerHeight - altura - folga))}px`;
+  balao.classList.add("visivel");
+}
+document.addEventListener("mouseover", (e) => {
+  const alvo = e.target.closest?.("[data-dica]") || null;
+  if (alvo === balaoAlvo) return;
+  esconderBalao();
+  if (!alvo) return;
+  balaoAlvo = alvo;
+  balaoEspera = setTimeout(() => mostrarBalao(alvo), 420);
+});
+document.addEventListener("focusin", (e) => {
+  const alvo = e.target.closest?.("[data-dica]");
+  if (alvo && alvo.matches(":focus-visible")) { esconderBalao(); balaoAlvo = alvo; mostrarBalao(alvo); }
+});
+for (const evento of ["mousedown", "keydown", "wheel", "focusout"]) document.addEventListener(evento, esconderBalao, true);
+document.addEventListener("scroll", esconderBalao, true);
+window.addEventListener("blur", esconderBalao);
+document.documentElement.addEventListener("mouseleave", esconderBalao);
 
 // nada de menu de navegador nem de arrastar imagem: é um programa
 document.addEventListener("contextmenu", (e) => { if (!e.target.closest("input,.console,.mono,.falha-texto")) e.preventDefault(); });

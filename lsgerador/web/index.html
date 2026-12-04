@@ -99,7 +99,7 @@
         <svg class="campo-ico"><use href="#i-cadeado"/></svg>
         <input type="password" id="login-senha" placeholder=" " autocomplete="current-password">
         <span>Senha</span>
-        <button type="button" class="campo-acao" id="login-olho" title="Mostrar a senha" tabindex="-1"><svg><use href="#i-olho"/></svg></button>
+        <button type="button" class="campo-acao" id="login-olho" data-dica="Mostrar a senha" aria-label="Mostrar a senha" tabindex="-1"><svg><use href="#i-olho"/></svg></button>
       </label>
       <p class="erro" id="login-erro" role="alert" hidden></p>
       <button type="submit" class="btn btn-primario btn-grande" id="login-entrar">
@@ -124,14 +124,14 @@
       <button data-pagina="pc"><svg><use href="#i-pc"/></svg><span>Este PC</span><i class="nav-ponto" id="nav-pc-ponto" hidden></i></button>
     </nav>
     <div class="lateral-fim">
-      <button class="mini-cartao" id="sync-cartao" title="Atualizar os jogos agora">
+      <button class="mini-cartao" id="sync-cartao" data-dica="Atualizar os jogos agora" aria-label="Atualizar os jogos agora">
         <span class="sync-ico" id="sync-ico"><svg><use href="#i-atualizar"/></svg></span>
         <span class="mini-texto"><b id="sync-titulo">Jogos</b><small id="sync-sub">—</small></span>
       </button>
       <div class="conta">
         <span class="avatar" id="conta-avatar">?</span>
-        <span class="conta-texto"><b id="conta-nome">—</b><small id="conta-estado"><i class="bolinha"></i><span>Online</span></small></span>
-        <button class="btn-icone" id="btn-sair" title="Sair da conta"><svg><use href="#i-sair"/></svg></button>
+        <span class="conta-texto"><b id="conta-nome" data-so-cortado>—</b><small id="conta-estado"><i class="bolinha"></i><span>Online</span></small></span>
+        <button class="btn-icone" id="btn-sair" data-dica="Sair da conta" aria-label="Sair da conta"><svg><use href="#i-sair"/></svg></button>
       </div>
     </div>
   </aside>
@@ -256,7 +256,7 @@
           <p class="sobre">Pronto para instalar</p>
           <h2 id="pronto-jogo">—</h2>
           <div class="pronto-numero"><small>Máquina</small><b id="pronto-numero">Nº 0000</b></div>
-          <button class="serial" id="pronto-serial" title="Copiar o serial"><span>—</span><svg><use href="#i-copiar"/></svg></button>
+          <button class="serial" id="pronto-serial" data-dica="Copiar o serial" aria-label="Copiar o serial"><span>—</span><svg><use href="#i-copiar"/></svg></button>
           <div class="pronto-chips" id="pronto-chips"></div>
           <p class="pronto-lembrete"><svg><use href="#i-etiqueta"/></svg><span id="pronto-lembrete">Escreva o Nº dentro da máquina.</span></p>
           <div class="pronto-avisos" id="pronto-avisos"></div>
@@ -292,7 +292,7 @@
         <div><h1>Máquinas</h1><p id="maq-sub">Todas as máquinas e os seriais delas.</p></div>
         <div class="cabecalho-acoes">
           <label class="busca"><svg><use href="#i-busca"/></svg><input type="search" id="maq-busca" placeholder="Buscar por Nº, serial, lugar…" spellcheck="false"></label>
-          <button class="btn-icone btn-icone-borda" id="maq-atualizar" title="Atualizar"><svg><use href="#i-atualizar"/></svg></button>
+          <button class="btn-icone btn-icone-borda" id="maq-atualizar" data-dica="Atualizar" aria-label="Atualizar"><svg><use href="#i-atualizar"/></svg></button>
         </div>
       </header>
       <div class="tabela-caixa vidro">
