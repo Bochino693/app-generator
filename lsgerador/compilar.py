@@ -172,6 +172,8 @@ def compilar_template(fer, motor: str, plataforma: str, chave: str) -> Path:
                            LINHAS_ESPERADAS[(motor, plataforma)])
             java = fonte / "platform/android/java"
             gradlew = java / ("gradlew.bat" if os.name == "nt" else "gradlew")
+            # o Gradle do Godot exige achar o "scons" no PATH (ver Ferramentas.atalho_scons)
+            env["PATH"] = str(fer.atalho_scons()) + os.pathsep + env.get("PATH", "")
             fer.log("> gradlew generateGodotTemplates (o Gradle baixa o que precisa na 1ª vez)")
 
             motivos = {"lendo": 0, "linhas": []}

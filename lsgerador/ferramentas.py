@@ -128,6 +128,27 @@ class Ferramentas:
         py = self.python()
         return bool(py) and any((py.parent / "Lib" / "site-packages").glob("SCons*"))
 
+    def atalho_scons(self) -> Path:
+        """Uma pasta com um "scons" para pôr no PATH do Gradle.
+
+        O Gradle do Godot (3.x e 4.x) procura o comando "scons" no PATH logo ao
+        abrir o projeto Android -- mesmo sem usá-lo, porque o motor já foi
+        compilado antes -- e desiste se não achar. O SCons do Gerador mora dentro
+        do Python dele, fora do PATH; este atalho aponta para lá (por caminho
+        relativo: continua valendo se a pasta do Gerador mudar de lugar).
+        """
+        pasta = self.pasta_python / "atalhos"
+        pasta.mkdir(parents=True, exist_ok=True)
+        if os.name == "nt":
+            (pasta / "scons.bat").write_text('@echo off\r\n"%~dp0..\\tools\\python.exe" -m SCons %*\r\n',
+                                             encoding="ascii", newline="")
+        else:
+            atalho = pasta / "scons"
+            atalho.write_text('#!/bin/sh\nexec "$(dirname "$0")/../tools/python" -m SCons "$@"\n',
+                              encoding="ascii", newline="")
+            atalho.chmod(0o755)
+        return pasta
+
     def pasta_cripto(self, motor: str, plataforma: str) -> Path:
         """Onde ficam os templates criptografados de (motor, plataforma), um por digital."""
         return self.p.templates / motor / plataforma

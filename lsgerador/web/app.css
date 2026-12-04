@@ -252,7 +252,8 @@ body.fase-app #tela-app{display:flex;animation:surgir .45s var(--suavidade) both
   --t7:min(calc((100cqw - 6*var(--g))/7),calc((100cqh - (var(--r7) - 1)*var(--g))/var(--r7) - var(--rot)));
   --t8:min(calc((100cqw - 7*var(--g))/8),calc((100cqh - (var(--r8) - 1)*var(--g))/var(--r8) - var(--rot)));
   --lado:clamp(4.75rem,calc(max(var(--t3),var(--t4),var(--t5),var(--t6),var(--t7),var(--t8)) - 1px),10.75rem);
-  grid-template-columns:repeat(auto-fill,var(--lado));justify-content:space-between;align-content:start}
+  grid-template-columns:repeat(auto-fill,var(--lado));justify-content:space-between;
+  min-height:100cqh;align-content:space-evenly}
 .jogo{position:relative;text-align:center;border-radius:1.25rem;padding:0;--cor:#2f8bff;
   transition:transform .22s var(--suavidade);opacity:0;animation:entrar .45s var(--suavidade) forwards}
 .jogo-capa{position:relative;display:block;aspect-ratio:1;border-radius:1.25rem;overflow:hidden;
@@ -275,14 +276,15 @@ body.fase-app #tela-app{display:flex;animation:surgir .45s var(--suavidade) both
 .jogo.sem{opacity:.45!important;filter:grayscale(.7)}
 
 /* um aparelho por linha (lado a lado quando há largura): nome comprido nunca quebra */
-.versoes{display:grid;grid-template-columns:repeat(auto-fit,minmax(19rem,1fr));gap:0.5rem}
+.versoes{display:grid;grid-template-columns:repeat(auto-fit,minmax(15rem,1fr));gap:0.5rem}
 .versao{display:flex;align-items:center;gap:0.75rem;min-width:0;padding:0.5rem 0.875rem 0.5rem 0.5625rem;border-radius:1rem;text-align:left;
   background:rgba(8,20,52,.6);border:1.5px solid var(--borda);transition:.2s var(--suavidade);animation:entrar .35s var(--suavidade) both}
 .versao:hover{border-color:var(--borda-forte);transform:translateY(-2px)}
 .versao-ico{width:2.25rem;height:2.25rem;border-radius:0.6875rem;display:grid;place-items:center;flex:none;color:#7df0b8;background:rgba(46,229,157,.12)}
 .versao-ico.win{color:#8cc4ff;background:rgba(47,139,255,.16)}
-.versao b{flex:1;min-width:0;font-size:0.8438rem;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.versao small{flex:none;font-size:0.7188rem;color:var(--suave);white-space:nowrap}
+.versao-txt{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px;line-height:1.3}
+.versao b{font-size:0.8438rem;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.versao small{font-size:0.7188rem;color:var(--suave);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .versao-radio{width:1.25rem;height:1.25rem;border-radius:50%;border:2px solid var(--borda-forte);flex:none;position:relative;transition:.2s}
 .versao.ativo{border-color:var(--ciano);background:linear-gradient(120deg,rgba(47,139,255,.22),rgba(63,208,255,.06));box-shadow:0 0.875rem 1.875rem -1.125rem rgba(63,208,255,.9)}
 .versao.ativo .versao-radio{border-color:var(--ciano)}

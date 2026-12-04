@@ -30,7 +30,7 @@ from .fonte import preparar_fonte
 from .ferramentas import ALIAS_ASSINATURA
 from .licenca import conteudo_licenca_local, hash_serial, novo_sal, validar
 from .presets import aplicar_montagem
-from .util import ErroGerador, rodar, sha256_arquivo, tamanho_legivel
+from .util import Cancelado, ErroGerador, rodar, sha256_arquivo, tamanho_legivel
 from .verificar import verificar
 
 TEMPO_IMPORTAR = 30 * 60
@@ -110,6 +110,9 @@ class Montador:
         self.ultima_licenca = None  # a máquina desta montagem (para a tela oferecer "tentar de novo")
 
     def _etapa(self, texto, passo=None):
+        # cancelou no meio de um passo demorado? para ANTES do próximo (e antes de gastar um serial)
+        if self.cancelar is not None and self.cancelar.is_set():
+            raise Cancelado()
         self.log(f"── {texto}")
         if passo and self._passo:
             self._passo(passo)

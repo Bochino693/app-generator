@@ -310,7 +310,7 @@ function desenharVersoes() {
   $("#versoes").innerHTML = (jogo?.variantes || []).map((v, i) => `
     <button class="versao${v.id === sel.variante ? " ativo" : ""}" data-id="${esc(v.id)}" style="animation-delay:${i * 50}ms">
       <span class="versao-ico${v.plataforma === "android" ? "" : " win"}">${ico(v.plataforma === "android" ? "android" : "windows")}</span>
-      <b title="${esc(v.aparelho || v.nome)}">${esc(v.aparelho || v.nome)}</b><small>${tipoDe(v)} · Godot ${esc(v.motor)}</small>
+      <span class="versao-txt"><b title="${esc(v.aparelho || v.nome)}">${esc(v.aparelho || v.nome)}</b><small>${tipoDe(v)} · Godot ${esc(v.motor)}</small></span>
       <i class="versao-radio"></i>
     </button>`).join("");
 }

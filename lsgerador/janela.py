@@ -25,7 +25,7 @@ from pathlib import Path
 from . import NOME
 from .util import eh_windows
 
-LARGURA, ALTURA = 1240, 800
+LARGURA, ALTURA = 1240, 800      # o tamanho para o qual a tela foi desenhada
 MINIMO = (1040, 680)
 FUNDO = "#050b1f"
 _GUID_WEBVIEW2 = "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
@@ -53,6 +53,45 @@ def tem_webview2() -> bool:
         except OSError:
             continue
     return False
+
+
+def area_de_trabalho():
+    """(largura, altura) da área livre do monitor principal, em pontos lógicos
+    (os mesmos em que a janela é pedida). None se não der para saber."""
+    if not eh_windows():
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+        user32 = ctypes.windll.user32
+        area = wintypes.RECT()
+        if not user32.SystemParametersInfoW(0x0030, 0, ctypes.byref(area), 0):  # SPI_GETWORKAREA
+            return None
+        escala = 1.0
+        try:
+            escala = max(1.0, user32.GetDpiForSystem() / 96.0)
+        except Exception:
+            pass
+        return int((area.right - area.left) / escala), int((area.bottom - area.top) / escala)
+    except Exception:
+        return None
+
+
+def tamanho_inicial(area=None):
+    """Com que tamanho abrir: (largura, altura, maximizada).
+
+    A tela é proporcional, então a janela acompanha o monitor: ocupa uma boa
+    parte dele (nem um cartãozinho perdido num monitor grande, nem maior que a
+    tela num notebook). Se o monitor for pequeno demais, abre maximizada.
+    """
+    if not area:
+        return LARGURA, ALTURA, False
+    largura_livre, altura_livre = area
+    fator = min(largura_livre * 0.82 / LARGURA, altura_livre * 0.86 / ALTURA)
+    if fator < 0.9:
+        return min(LARGURA, largura_livre), min(ALTURA, altura_livre), True
+    fator = min(fator, 1.3)
+    return int(LARGURA * fator), int(ALTURA * fator), False
 
 
 def achar_navegador_app() -> Path | None:
@@ -114,8 +153,15 @@ def _abrir_webview(url, nucleo, servidor, log) -> bool:
         return False
 
     estado = {"forcar": False, "mostrou": False}
-    janela = webview.create_window(NOME, url, width=LARGURA, height=ALTURA, min_size=MINIMO,
-                                   background_color=FUNDO, text_select=True)
+    area = area_de_trabalho()
+    largura, altura, maximizada = tamanho_inicial(area)
+    minimo = (min(MINIMO[0], largura), min(MINIMO[1], altura))
+    try:
+        janela = webview.create_window(NOME, url, width=largura, height=altura, min_size=minimo,
+                                       background_color=FUNDO, text_select=True, maximized=maximizada)
+    except TypeError:  # pywebview antigo, sem "maximized"
+        janela = webview.create_window(NOME, url, width=largura, height=altura, min_size=minimo,
+                                       background_color=FUNDO, text_select=True)
 
     def _fechando():
         if nucleo.tarefa and not estado["forcar"]:
@@ -162,9 +208,15 @@ def _abrir_modo_app(url, nucleo, servidor, log, pasta_perfil: Path) -> bool:
     if navegador is None:
         return False
     pasta_perfil.mkdir(parents=True, exist_ok=True)
+    area = area_de_trabalho()
+    largura, altura, maximizada = tamanho_inicial(area)
     cmd = [str(navegador), f"--app={url}", f"--user-data-dir={pasta_perfil}", "--no-first-run",
            "--no-default-browser-check", "--disable-sync", "--disable-extensions", "--disable-translate",
-           "--disable-features=Translate,msEdgeSidebarV2,msHubApps", f"--window-size={LARGURA},{ALTURA}"]
+           "--disable-features=Translate,msEdgeSidebarV2,msHubApps", f"--window-size={largura},{altura}"]
+    if maximizada:
+        cmd.append("--start-maximized")
+    elif area:
+        cmd.append(f"--window-position={max(0, (area[0] - largura) // 2)},{max(0, (area[1] - altura) // 2)}")
     try:
         proc = subprocess.Popen(cmd)
     except OSError as exc:
@@ -211,7 +263,6 @@ def _abrir_navegador(url, nucleo, servidor, log) -> bool:
 def abrir(nucleo, servidor, modo="", log=print) -> str:
     """Mostra a tela e só volta quando ela fecha. Devolve qual jeito funcionou ("" = nenhum)."""
     modo = (modo or os.environ.get("LSGERADOR_JANELA", "")).strip().lower()
-    url = servidor.url_de_entrada()
     if modo == "nenhuma":
         nucleo.janela = "nenhuma"
         parar = threading.Event()
@@ -222,8 +273,10 @@ def abrir(nucleo, servidor, modo="", log=print) -> str:
             pass
         return "nenhuma"
     tentativas = [modo] if modo in ("webview", "edge", "navegador") else ["webview", "edge", "navegador"]
-    for jeito in tentativas:
+    for vez, jeito in enumerate(tentativas):
         nucleo.janela = jeito
+        # o endereço de entrada vale uma vez só: cada tentativa recebe um novo
+        url = servidor.url_de_entrada() if vez == 0 else servidor.nova_entrada()
         if jeito == "webview":
             ok = _abrir_webview(url, nucleo, servidor, log)
         elif jeito == "edge":

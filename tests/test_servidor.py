@@ -1,0 +1,404 @@
+"""O servidor local: só a janela do próprio Gerador consegue falar com ele."""
+import http.client
+import json
+import queue
+import threading
+import unittest
+
+import ajuda  # noqa: F401  (põe a pasta do projeto no caminho)
+
+from lsgerador.janela import ALTURA, LARGURA, tamanho_inicial
+from lsgerador.servidor import COOKIE, LIMITE_CORPO, Servidor
+
+
+class NucleoFalso:
+    """Só o que o servidor usa do núcleo."""
+
+    def __init__(self):
+        self.tarefa = None
+        self.chamadas = []
+        self.filas = []
+        self.linhas = []
+
+    def log(self, texto):
+        self.linhas.append(texto)
+
+    def estado(self):
+        return {"fase": "login", "app": "Gerador"}
+
+    def linhas_do_log(self):
+        return list(self.linhas)
+
+    def maquinas(self, busca=""):
+        self.chamadas.append(("maquinas", busca))
+        return {"ok": True, "maquinas": [], "busca": busca}
+
+    def historico(self):
+        return {"ok": True, "itens": []}
+
+    def entrar(self, usuario, senha):
+        self.chamadas.append(("entrar", usuario, senha))
+        return {"ok": True}
+
+    def sair(self):
+        self.chamadas.append(("sair",))
+        return {"ok": True}
+
+    def reconectar(self):
+        return {"ok": True}
+
+    def gerar(self, dados):
+        self.chamadas.append(("gerar", dados))
+        if dados.get("explodir"):
+            raise RuntimeError("quebrou por dentro")
+        return {"ok": True}
+
+    def cancelar_tarefa(self):
+        return None  # sem resposta própria: o servidor devolve {"ok": true}
+
+    def preparar(self):
+        return {"ok": True}
+
+    def compilar(self, combinacoes):
+        return {"ok": True}
+
+    def sincronizar(self, forcar=False):
+        return {"ok": True}
+
+    def escolher_pasta(self):
+        return {"ok": True}
+
+    def abrir_pasta(self, pasta, selecionar):
+        return {"ok": True}
+
+    def baixar_versao_nova(self):
+        return {"ok": True}
+
+    def assinar(self):
+        fila = queue.Queue()
+        self.filas.append(fila)
+        return fila
+
+    def desassinar(self, fila):
+        if fila in self.filas:
+            self.filas.remove(fila)
+
+    def ouvintes(self):
+        return len(self.filas)
+
+
+class CasoServidor(unittest.TestCase):
+    def setUp(self):
+        self.nucleo = NucleoFalso()
+        self.servidor = Servidor(self.nucleo).iniciar(intervalo=0.02)
+        self.addCleanup(self.servidor.parar)
+
+    # ---- ajudas
+    def pedir(self, metodo, caminho, corpo=None, cabecalhos=None, cookie=True, host=None):
+        con = http.client.HTTPConnection("127.0.0.1", self.servidor.porta, timeout=10)
+        self.addCleanup(con.close)
+        cab = dict(cabecalhos or {})
+        if cookie is True:
+            cab["Cookie"] = f"{COOKIE}={self.servidor.sessao}"
+        elif cookie:
+            cab["Cookie"] = cookie
+        if host:
+            cab["Host"] = host
+        if isinstance(corpo, (dict, list)):
+            corpo = json.dumps(corpo).encode("utf-8")
+            cab.setdefault("Content-Type", "application/json")
+        con.request(metodo, caminho, body=corpo, headers=cab)
+        resposta = con.getresponse()
+        dados = resposta.read()
+        return resposta, dados
+
+    def json(self, metodo, caminho, corpo=None, **mais):
+        resposta, dados = self.pedir(metodo, caminho, corpo, **mais)
+        return resposta.status, json.loads(dados.decode("utf-8"))
+
+
+class TestEntrada(CasoServidor):
+    def test_sem_cookie_nada_e_servido(self):
+        for caminho in ("/", "/index.html", "/app.js", "/api/estado", "/api/eventos", "/api/log"):
+            resposta, _ = self.pedir("GET", caminho, cookie=False)
+            self.assertEqual(resposta.status, 403, caminho)
+        resposta, _ = self.pedir("POST", "/api/entrar", {"usuario": "a", "senha": "b"}, cookie=False)
+        self.assertEqual(resposta.status, 403)
+        self.assertEqual(self.nucleo.chamadas, [])
+
+    def test_cookie_errado_nao_vale(self):
+        resposta, _ = self.pedir("GET", "/api/estado", cookie=f"{COOKIE}=chute")
+        self.assertEqual(resposta.status, 403)
+        # a senha do endereço de entrada não é a do cookie
+        resposta, _ = self.pedir("GET", "/api/estado", cookie=f"{COOKIE}={self.servidor.token}")
+        self.assertEqual(resposta.status, 403)
+
+    def test_entrada_com_a_senha_errada(self):
+        resposta, _ = self.pedir("GET", "/entrar?t=errado", cookie=False)
+        self.assertEqual(resposta.status, 403)
+        self.assertIsNone(resposta.getheader("Set-Cookie"))
+        resposta, _ = self.pedir("GET", "/entrar", cookie=False)
+        self.assertEqual(resposta.status, 403)
+
+    def test_entrada_certa_entrega_o_cookie_uma_vez_so(self):
+        caminho = self.servidor.url_de_entrada().replace(self.servidor.origem, "")
+        resposta, _ = self.pedir("GET", caminho, cookie=False)
+        self.assertEqual(resposta.status, 302)
+        self.assertEqual(resposta.getheader("Location"), "/")
+        biscoito = resposta.getheader("Set-Cookie")
+        self.assertIn(f"{COOKIE}={self.servidor.sessao}", biscoito)
+        self.assertIn("HttpOnly", biscoito)
+        self.assertIn("SameSite=Strict", biscoito)
+        # quem copiar o endereço depois não entra
+        resposta, _ = self.pedir("GET", caminho, cookie=False)
+        self.assertEqual(resposta.status, 403)
+        self.assertIsNone(resposta.getheader("Set-Cookie"))
+        # a própria janela (que já tem o cookie) pode recarregar sem problema
+        resposta, _ = self.pedir("GET", caminho)
+        self.assertEqual(resposta.status, 302)
+        self.assertIsNone(resposta.getheader("Set-Cookie"))
+
+    def test_nova_entrada_troca_o_endereco(self):
+        antigo = self.servidor.url_de_entrada().replace(self.servidor.origem, "")
+        self.pedir("GET", antigo, cookie=False)
+        novo = self.servidor.nova_entrada().replace(self.servidor.origem, "")
+        self.assertNotEqual(antigo, novo)
+        resposta, _ = self.pedir("GET", antigo, cookie=False)
+        self.assertEqual(resposta.status, 403)
+        resposta, _ = self.pedir("GET", novo, cookie=False)
+        self.assertEqual(resposta.status, 302)
+        self.assertIn(self.servidor.sessao, resposta.getheader("Set-Cookie"))
+
+    def test_so_atende_pelo_endereco_local(self):
+        porta = self.servidor.porta
+        for host in ("exemplo.com", f"exemplo.com:{porta}", "127.0.0.1:1", f"192.168.0.10:{porta}"):
+            resposta, _ = self.pedir("GET", "/api/estado", host=host)
+            self.assertEqual(resposta.status, 403, host)
+            resposta, _ = self.pedir("POST", "/api/sair", {}, host=host)
+            self.assertEqual(resposta.status, 403, host)
+        resposta, _ = self.pedir("GET", "/api/estado", host=f"localhost:{porta}")
+        self.assertEqual(resposta.status, 200)
+        self.assertEqual(self.nucleo.chamadas, [])
+
+    def test_escuta_so_neste_pc(self):
+        self.assertEqual(self.servidor._http.server_address[0], "127.0.0.1")
+        self.assertTrue(self.servidor.origem.startswith("http://127.0.0.1:"))
+
+
+class TestArquivos(CasoServidor):
+    def test_a_tela_e_servida_com_protecao(self):
+        resposta, corpo = self.pedir("GET", "/")
+        self.assertEqual(resposta.status, 200)
+        self.assertIn("text/html", resposta.getheader("Content-Type"))
+        self.assertIn(b"<html", corpo.lower())
+        csp = resposta.getheader("Content-Security-Policy")
+        self.assertIn("default-src 'self'", csp)
+        self.assertIn("frame-ancestors 'none'", csp)
+        self.assertNotIn("unsafe-eval", csp)
+        self.assertEqual(resposta.getheader("X-Content-Type-Options"), "nosniff")
+        self.assertEqual(resposta.getheader("Cache-Control"), "no-store")
+
+    def test_tipos_dos_arquivos(self):
+        for caminho, tipo in (("/app.css", "text/css"), ("/app.js", "application/javascript")):
+            resposta, corpo = self.pedir("GET", caminho)
+            self.assertEqual(resposta.status, 200, caminho)
+            self.assertIn(tipo, resposta.getheader("Content-Type"))
+            self.assertGreater(len(corpo), 1000)
+
+    def test_tudo_que_a_tela_pede_existe(self):
+        """Cada arquivo citado no index.html e no app.css está na lista do servidor."""
+        import re
+        _, pagina = self.pedir("GET", "/")
+        _, estilo = self.pedir("GET", "/app.css")
+        citados = set(re.findall(r'(?:src|href)="([^"#:]+)"', pagina.decode("utf-8")))
+        citados |= {c.strip("'\"") for c in re.findall(r"url\(([^)]+)\)", estilo.decode("utf-8"))
+                    if not c.strip("'\"").startswith("data:")}
+        self.assertGreater(len(citados), 3)
+        for caminho in sorted(citados):
+            resposta, _ = self.pedir("GET", "/" + caminho.lstrip("/"))
+            self.assertEqual(resposta.status, 200, caminho)
+
+    def test_nada_fora_da_pasta_da_tela(self):
+        for caminho in ("/../servidor.py", "/..%2fservidor.py", "/%2e%2e/nucleo.py", "/nao-existe.js",
+                        "/../../GeradorLazerSport.py", "//etc/passwd", "/index.html/"):
+            resposta, _ = self.pedir("GET", caminho)
+            self.assertEqual(resposta.status, 404, caminho)
+        for caminho in self.servidor.arquivos.values():
+            self.assertTrue(str(caminho.resolve()).startswith(str(self.servidor.web.resolve())))
+
+    def test_a_tela_nao_fala_com_fora(self):
+        """Nenhum endereço externo na tela (nem o do site): tudo vem deste PC."""
+        import re
+        for caminho, arquivo in self.servidor.arquivos.items():
+            if arquivo.suffix not in (".html", ".css", ".js"):
+                continue
+            texto = arquivo.read_text(encoding="utf-8")
+            achados = [e for e in re.findall(r"https?://[^\s\"')<]+", texto)
+                       if not e.startswith("http://www.w3.org/")]
+            self.assertEqual(achados, [], caminho)
+            self.assertNotIn("lazersport.com", texto.lower(), caminho)
+
+
+class TestPedidos(CasoServidor):
+    def test_estado(self):
+        codigo, dados = self.json("GET", "/api/estado")
+        self.assertEqual((codigo, dados["fase"]), (200, "login"))
+
+    def test_consulta_vai_para_o_nucleo(self):
+        codigo, dados = self.json("GET", "/api/maquinas?q=shopping")
+        self.assertEqual(codigo, 200)
+        self.assertEqual(dados["busca"], "shopping")
+        self.assertEqual(self.nucleo.chamadas, [("maquinas", "shopping")])
+
+    def test_entrar_chega_ao_nucleo(self):
+        codigo, dados = self.json("POST", "/api/entrar", {"usuario": "chefe", "senha": "s3nh@"},
+                                  cabecalhos={"Origin": self.servidor.origem})
+        self.assertEqual((codigo, dados), (200, {"ok": True}))
+        self.assertEqual(self.nucleo.chamadas, [("entrar", "chefe", "s3nh@")])
+
+    def test_rota_sem_resposta_devolve_ok(self):
+        codigo, dados = self.json("POST", "/api/cancelar", {})
+        self.assertEqual((codigo, dados), (200, {"ok": True}))
+
+    def test_pedido_vindo_de_outra_pagina_e_recusado(self):
+        for origem in ("https://exemplo.com", "http://127.0.0.1:1", "null",
+                       f"http://exemplo.com:{self.servidor.porta}"):
+            resposta, _ = self.pedir("POST", "/api/gerar", {"jogo": "x"}, cabecalhos={"Origin": origem})
+            self.assertEqual(resposta.status, 403, origem)
+        self.assertEqual(self.nucleo.chamadas, [])
+
+    def test_pedido_torto(self):
+        codigo, dados = self.json("POST", "/api/gerar", b"{isso nao e json")
+        self.assertEqual(codigo, 400)
+        self.assertFalse(dados["ok"])
+        codigo, dados = self.json("POST", "/api/gerar", [1, 2, 3])
+        self.assertEqual(codigo, 400)
+        codigo, dados = self.json("POST", "/api/gerar", b"\xff\xfe\xfd")
+        self.assertEqual(codigo, 400)
+        self.assertEqual(self.nucleo.chamadas, [])
+
+    def test_pedido_grande_demais(self):
+        resposta, _ = self.pedir("POST", "/api/gerar", b"x" * 10,
+                                 cabecalhos={"Content-Length": str(LIMITE_CORPO + 1)})
+        self.assertEqual(resposta.status, 413)
+        self.assertEqual(self.nucleo.chamadas, [])
+
+    def test_rota_que_nao_existe(self):
+        resposta, _ = self.pedir("POST", "/api/apagar-tudo", {})
+        self.assertEqual(resposta.status, 404)
+        resposta, _ = self.pedir("GET", "/api/entrar")  # só existe como POST
+        self.assertEqual(resposta.status, 404)
+
+    def test_erro_por_dentro_vira_resposta(self):
+        codigo, dados = self.json("POST", "/api/gerar", {"explodir": True})
+        self.assertEqual(codigo, 500)
+        self.assertFalse(dados["ok"])
+        self.assertIn("quebrou por dentro", dados["erro"])
+        self.assertTrue(any("quebrou por dentro" in linha for linha in self.nucleo.linhas))
+        # e o servidor continua de pé
+        codigo, _ = self.json("GET", "/api/estado")
+        self.assertEqual(codigo, 200)
+
+    def test_tela_pronta_avisa_o_programa(self):
+        recebido = []
+        self.servidor.ao_ui_pronta = recebido.append
+        self.assertFalse(self.servidor.teve_tela)
+        codigo, dados = self.json("POST", "/api/ui-pronta", {"fase": "login", "largura": 1240})
+        self.assertEqual((codigo, dados), (200, {"ok": True}))
+        self.assertTrue(self.servidor.teve_tela)
+        self.assertEqual(recebido, [{"fase": "login", "largura": 1240}])
+
+    def test_fechar_espera_a_tarefa(self):
+        pediu = threading.Event()
+        self.servidor.ao_pedir_fechar = pediu.set
+        self.nucleo.tarefa = {"tipo": "gerar"}
+        codigo, dados = self.json("POST", "/api/fechar", {})
+        self.assertEqual(dados, {"ok": False, "ocupado": True})
+        self.assertFalse(pediu.wait(0.4))
+        codigo, dados = self.json("POST", "/api/fechar", {"forcar": True})
+        self.assertEqual(dados, {"ok": True})
+        self.assertTrue(pediu.wait(3))
+
+    def test_fechar_sem_tarefa(self):
+        pediu = threading.Event()
+        self.servidor.ao_pedir_fechar = pediu.set
+        codigo, dados = self.json("POST", "/api/fechar", {})
+        self.assertEqual(dados, {"ok": True})
+        self.assertTrue(pediu.wait(3))
+
+
+class TestEventos(CasoServidor):
+    def _abrir(self):
+        con = http.client.HTTPConnection("127.0.0.1", self.servidor.porta, timeout=10)
+        self.addCleanup(con.close)
+        con.request("GET", "/api/eventos", headers={"Cookie": f"{COOKIE}={self.servidor.sessao}"})
+        return con, con.getresponse()
+
+    def _ler_evento(self, resposta):
+        linhas = []
+        while True:
+            linha = resposta.fp.readline().decode("utf-8")
+            if linha in ("\n", "\r\n", ""):
+                if linhas:
+                    return linhas
+                if linha == "":
+                    return linhas
+                continue
+            linhas.append(linha.rstrip("\r\n"))
+
+    def test_eventos_ao_vivo(self):
+        con, resposta = self._abrir()
+        self.assertEqual(resposta.status, 200)
+        self.assertIn("text/event-stream", resposta.getheader("Content-Type"))
+        self.assertEqual(self._ler_evento(resposta), ["retry: 1000"])
+        self.assertEqual(self._ler_evento(resposta), ["event: estado", "data: {}"])
+        self.assertTrue(self.servidor.teve_tela)
+        self.assertEqual(self.nucleo.ouvintes(), 1)
+        self.assertEqual(self.servidor.segundos_sem_tela(), 0.0)
+
+        self.nucleo.filas[0].put(("log", {"linha": "Baixando o Godot… ação"}))
+        self.assertEqual(self._ler_evento(resposta),
+                         ["event: log", 'data: {"linha": "Baixando o Godot… ação"}'])
+        self.nucleo.filas[0].put(("progresso", None))
+        self.assertEqual(self._ler_evento(resposta), ["event: progresso", "data: {}"])
+
+    def test_quando_a_tela_fecha_o_ouvinte_sai(self):
+        con, resposta = self._abrir()
+        self._ler_evento(resposta)
+        self._ler_evento(resposta)
+        fila = self.nucleo.filas[0]
+        resposta.close()
+        con.close()
+        import time
+        fim = time.monotonic() + 5
+        while self.nucleo.ouvintes() and time.monotonic() < fim:
+            fila.put(("log", {"linha": "x"}))  # é ao escrever que o servidor nota que a tela sumiu
+            time.sleep(0.05)
+        self.assertEqual(self.nucleo.ouvintes(), 0)
+
+
+class TestTamanhoDaJanela(unittest.TestCase):
+    def test_sem_saber_o_monitor_usa_o_padrao(self):
+        self.assertEqual(tamanho_inicial(None), (LARGURA, ALTURA, False))
+
+    def test_monitor_pequeno_abre_maximizada(self):
+        for area in ((1366, 728), (1280, 680), (1024, 728), (1536, 824)):
+            largura, altura, maximizada = tamanho_inicial(area)
+            self.assertTrue(maximizada, area)
+            self.assertLessEqual(largura, area[0])
+            self.assertLessEqual(altura, area[1])
+
+    def test_monitor_normal_e_grande(self):
+        for area in ((1920, 1040), (2560, 1400), (3840, 2100)):
+            largura, altura, maximizada = tamanho_inicial(area)
+            self.assertFalse(maximizada, area)
+            self.assertGreaterEqual(largura, LARGURA)
+            self.assertLess(largura, area[0])
+            self.assertLess(altura, area[1])
+            self.assertAlmostEqual(largura / altura, LARGURA / ALTURA, places=1)
+        # num monitor enorme a janela para de crescer (a tela também)
+        self.assertEqual(tamanho_inicial((3840, 2100)), tamanho_inicial((2560, 1400)))
+
+
+if __name__ == "__main__":
+    unittest.main()

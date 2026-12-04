@@ -1,9 +1,10 @@
 """O servidor LOCAL que liga a tela (web/) ao núcleo.
 
 Só escuta em 127.0.0.1, numa porta sorteada, e só responde a quem tem o
-cookie da sessão -- que é entregue uma única vez, pelo endereço de entrada
-que o próprio programa abre na janela dele. Outro programa (ou uma página
-aberta no navegador) não consegue pedir nada daqui.
+cookie da sessão -- que é entregue UMA ÚNICA VEZ, pelo endereço de entrada
+que o próprio programa abre na janela dele (depois de usado, esse endereço
+não serve mais para nada). Outro programa, ou uma página aberta no
+navegador, não consegue pedir nada daqui.
 
   /entrar?t=...   entrega o cookie e manda para a tela
   /               a tela (index.html, app.css, app.js, fontes, imagens)
@@ -41,18 +42,39 @@ def pasta_web() -> Path:
     return Path(__file__).resolve().parent / "web"
 
 
+class _ServidorHttp(ThreadingHTTPServer):
+    """Igual ao do Python, só que quieto: tela que fechou no meio de um pedido
+    não é erro, e o resto vai para o registro do programa (o .exe não tem console)."""
+
+    avisar = None
+
+    def handle_error(self, request, client_address):
+        erro = sys.exc_info()[1]
+        if isinstance(erro, (ConnectionError, TimeoutError)):
+            return
+        if self.avisar:
+            try:
+                self.avisar(f"Servidor local: erro inesperado num pedido ({erro!r}).")
+            except Exception:
+                pass
+
+
 class Servidor:
     def __init__(self, nucleo, porta=0, web=None):
         self.nucleo = nucleo
-        self.token = secrets.token_urlsafe(32)
+        self.token = secrets.token_urlsafe(32)     # vai no endereço de entrada; vale uma vez só
+        self.sessao = secrets.token_urlsafe(32)    # vai no cookie; é o que autoriza os pedidos
+        self._entrada_usada = False
+        self._trava_entrada = threading.Lock()
         self.web = Path(web) if web else pasta_web()
         self.arquivos = self._mapear_arquivos()
         self.ao_pedir_fechar = None       # a janela diz como fechar
         self.ao_ui_pronta = None          # a tela avisa que carregou (autoteste)
         self.ultimo_contato = time.monotonic()
         self.teve_tela = False
-        self._http = ThreadingHTTPServer(("127.0.0.1", porta), self._fabrica())
+        self._http = _ServidorHttp(("127.0.0.1", porta), self._fabrica())
         self._http.daemon_threads = True
+        self._http.avisar = nucleo.log
         self.porta = self._http.server_address[1]
         self._thread = None
         self.rotas_get = {
@@ -85,6 +107,14 @@ class Servidor:
     def url_de_entrada(self) -> str:
         return f"{self.origem}/entrar?t={self.token}"
 
+    def nova_entrada(self) -> str:
+        """Troca o endereço de entrada (o anterior deixa de valer). Serve para
+        tentar outro jeito de abrir a janela quando o primeiro não deu certo."""
+        with self._trava_entrada:
+            self.token = secrets.token_urlsafe(32)
+            self._entrada_usada = False
+        return self.url_de_entrada()
+
     def _mapear_arquivos(self) -> dict:
         """Lista fechada do que pode ser servido (nada de caminho montado pelo pedido)."""
         mapa = {}
@@ -97,8 +127,9 @@ class Servidor:
         return mapa
 
     # ------------------------------------------------------------ vida
-    def iniciar(self):
-        self._thread = threading.Thread(target=self._http.serve_forever, daemon=True, name="ls-servidor")
+    def iniciar(self, intervalo=0.5):
+        self._thread = threading.Thread(target=self._http.serve_forever, args=(intervalo,),
+                                        daemon=True, name="ls-servidor")
         self._thread.start()
         return self
 
@@ -142,8 +173,12 @@ class Servidor:
                 pass
 
             # ---- respostas
-            def _enviar(self, codigo, corpo=b"", tipo="text/plain; charset=utf-8", extras=None):
+            def _enviar(self, codigo, corpo=b"", tipo="text/plain; charset=utf-8", extras=None, fechar=False):
+                if fechar:  # o corpo do pedido não foi lido: esta conexão não serve mais
+                    self.close_connection = True
                 self.send_response(codigo)
+                if fechar:
+                    self.send_header("Connection", "close")
                 self.send_header("Content-Type", tipo)
                 self.send_header("Content-Length", str(len(corpo)))
                 self.send_header("Cache-Control", "no-store")
@@ -166,7 +201,7 @@ class Servidor:
             def _tem_cookie(self) -> bool:
                 for parte in (self.headers.get("Cookie") or "").split(";"):
                     nome, _, valor = parte.strip().partition("=")
-                    if nome == COOKIE and secrets.compare_digest(valor, servidor.token):
+                    if nome == COOKIE and secrets.compare_digest(valor, servidor.sessao):
                         return True
                 return False
 
@@ -183,9 +218,15 @@ class Servidor:
                     t = (parse_qs(url.query).get("t") or [""])[0]
                     if not secrets.compare_digest(t, servidor.token):
                         return self._enviar(403, b"proibido")
+                    if self._tem_cookie():  # a própria janela recarregando: só volta para a tela
+                        return self._enviar(302, extras={"Location": "/"})
+                    with servidor._trava_entrada:
+                        if servidor._entrada_usada:
+                            return self._enviar(403, b"proibido")
+                        servidor._entrada_usada = True
                     return self._enviar(302, extras={
                         "Location": "/",
-                        "Set-Cookie": f"{COOKIE}={servidor.token}; Path=/; HttpOnly; SameSite=Strict",
+                        "Set-Cookie": f"{COOKIE}={servidor.sessao}; Path=/; HttpOnly; SameSite=Strict",
                     })
                 if not self._tem_cookie():
                     return self._enviar(403, b"proibido")
@@ -217,17 +258,17 @@ class Servidor:
             def do_POST(self):
                 url = urlparse(self.path)
                 if not (self._host_ok() and self._tem_cookie() and self._origem_ok()):
-                    return self._enviar(403, b"proibido")
+                    return self._enviar(403, b"proibido", fechar=True)
                 servidor.ultimo_contato = time.monotonic()
                 rota = servidor.rotas_post.get(url.path)
                 if rota is None:
-                    return self._enviar(404, b"nao achei")
+                    return self._enviar(404, b"nao achei", fechar=True)
                 try:
                     tamanho = int(self.headers.get("Content-Length") or 0)
                 except ValueError:
                     tamanho = 0
-                if tamanho > LIMITE_CORPO:
-                    return self._enviar(413, b"grande demais")
+                if tamanho < 0 or tamanho > LIMITE_CORPO:
+                    return self._enviar(413, b"grande demais", fechar=True)
                 bruto = self.rfile.read(tamanho) if tamanho else b""
                 try:
                     dados = json.loads(bruto.decode("utf-8")) if bruto else {}
