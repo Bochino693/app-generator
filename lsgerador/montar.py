@@ -307,10 +307,16 @@ class Montador:
 
             log_godot = self.p.logs / f"godot-{v['id']}-{time.strftime('%Y%m%d-%H%M%S')}.log"
             self.p.logs.mkdir(parents=True, exist_ok=True)
+            pistas = {"sem_video": False, "erros": []}
             with open(log_godot, "w", encoding="utf-8", errors="replace") as lg:
                 def _saida(linha):
                     lg.write(linha + "\n")
                     self.log("   " + linha[:400])
+                    if "Unable to initialize Video driver" in linha or "supported OpenGL versions" in linha:
+                        pistas["sem_video"] = True
+                    elif linha.lstrip().startswith(("ERROR:", "SCRIPT ERROR:", "ALERT:")):
+                        pistas["erros"].append(linha.strip()[:220])
+                        del pistas["erros"][:-2]
 
                 # Godot 3 numa pasta recém-extraída: importa os recursos antes
                 if motor.startswith("3.") and not (projeto / ".import").exists():
@@ -323,7 +329,14 @@ class Montador:
                 codigo = rodar(_comando_godot(godot_cmd, motor, "--path", projeto, flag, v["preset"], temporario),
                                cwd=projeto, env=env, saida=_saida, cancelar=self.cancelar, timeout=TEMPO_EXPORTAR)
             if codigo != 0 or not temporario.exists() or temporario.stat().st_size < 1024:
-                raise ErroGerador(f"O Godot não conseguiu montar (código {codigo}). Veja o log: {log_godot}")
+                if pistas["sem_video"]:
+                    raise ErroGerador(
+                        f"O Godot {motor} não conseguiu usar o vídeo deste PC (precisa de OpenGL). Isso acontece por "
+                        "Área de Trabalho Remota, em máquina virtual ou com o driver de vídeo desatualizado. "
+                        "Abra o Gerador direto no PC (sem acesso remoto) ou atualize o driver de vídeo e tente de novo.")
+                motivo = (" Motivo: " + " | ".join(pistas["erros"])) if pistas["erros"] else ""
+                raise ErroGerador(f"O Godot não conseguiu montar (código {codigo}).{motivo} "
+                                  f"O log completo está em {log_godot.name} (pasta “logs”).")
         finally:
             # 7. desfaz SEMPRE: o serial e a chave não ficam no código
             arq_presets.write_bytes(original_presets)

@@ -174,7 +174,7 @@ function desenharApp() {
   $(".conta").classList.toggle("sem-rede", semRede);
   $("#conta-estado span").textContent = semRede ? "Sem internet" : "Online";
   $("#faixa-offline").hidden = !semRede;
-  $(".lateral-marca span").textContent = E.demo ? "Lazer & Sport · demonstração" : "Lazer & Sport";
+  $(".lateral-marca span").textContent = E.demo ? "Lazer & Sport · demo" : "Lazer & Sport";
 
   // jogos sempre atualizados
   const s = E.sync || {};
@@ -251,7 +251,7 @@ function siglaDe(titulo) {
 
 function capaHtml(jogo) {
   if (CAPAS.has(jogo.slug)) {
-    return `<img src="img/capas/${esc(jogo.slug)}.webp" alt="" draggable="false">`;
+    return `<img${CAPA_INTEIRA.has(jogo.slug) ? ' class="inteira"' : ""} src="img/capas/${esc(jogo.slug)}.webp" alt="" draggable="false">`;
   }
   return `<span class="jogo-sigla">${esc(siglaDe(jogo.titulo))}</span>`;
 }
@@ -284,6 +284,10 @@ function desenharGerar() {
         <span class="jogo-capa${CAPA_INTEIRA.has(j.slug) || !CAPAS.has(j.slug) ? "" : " cheia"}">${capaHtml(j)}</span>
         <span class="jogo-nome">${esc(j.titulo)}</span>
       </button>`).join("") || `<p class="suave">Nenhum jogo disponível ainda.</p>`;
+    // a grade escolhe sozinha quantas colunas usar (ver .jogos no CSS): aqui vão as linhas de cada opção
+    for (let colunas = 3; colunas <= 8; colunas++) {
+      $("#jogos").style.setProperty(`--r${colunas}`, Math.max(1, Math.ceil(jogos.length / colunas)));
+    }
     desenharVersoes();
   }
   $$("#jogos .jogo").forEach((b) => b.classList.toggle("ativo", b.dataset.slug === sel.jogo));
@@ -306,7 +310,7 @@ function desenharVersoes() {
   $("#versoes").innerHTML = (jogo?.variantes || []).map((v, i) => `
     <button class="versao${v.id === sel.variante ? " ativo" : ""}" data-id="${esc(v.id)}" style="animation-delay:${i * 50}ms">
       <span class="versao-ico${v.plataforma === "android" ? "" : " win"}">${ico(v.plataforma === "android" ? "android" : "windows")}</span>
-      <span><b>${esc(v.aparelho || v.nome)}</b><small>${tipoDe(v)} · Godot ${esc(v.motor)}</small></span>
+      <b title="${esc(v.aparelho || v.nome)}">${esc(v.aparelho || v.nome)}</b><small>${tipoDe(v)} · Godot ${esc(v.motor)}</small>
       <i class="versao-radio"></i>
     </button>`).join("");
 }
@@ -329,9 +333,19 @@ function atualizarOpcoes() {
   $("#btn-gerar-texto").textContent = v ? `Gerar ${tipoDe(v)}` : "Gerar";
   $("#btn-gerar").disabled = !v;
   const jogo = jogoAtual();
-  $("#gerar-resumo").textContent = v && jogo
-    ? `${jogo.titulo} · ${v.aparelho || v.nome} — sai pronto para instalar, com o serial dentro.`
-    : "Escolha um jogo para começar.";
+  const resumo = $("#resumo");
+  resumo.classList.toggle("vazio-resumo", !(v && jogo));
+  if (v && jogo) {
+    resumo.style.setProperty("--cor", jogo.cor);
+    if (resumo.dataset.slug !== jogo.slug) { resumo.dataset.slug = jogo.slug; $("#resumo-capa").innerHTML = capaHtml(jogo); }
+    $("#resumo-jogo").textContent = jogo.titulo;
+    $("#resumo-detalhe").textContent = v.aparelho || v.nome;
+    $("#resumo-tipo").innerHTML = `${ico(v.plataforma === "android" ? "android" : "windows")}${tipoDe(v)}`;
+  } else {
+    resumo.dataset.slug = ""; $("#resumo-capa").innerHTML = ""; $("#resumo-tipo").innerHTML = "";
+    $("#resumo-jogo").textContent = "Escolha um jogo"; $("#resumo-detalhe").textContent = "para começar";
+  }
+  $("#gerar-resumo").textContent = "Sai pronto para instalar, com o serial dentro.";
 }
 
 $("#jogos").addEventListener("click", (e) => {
@@ -600,8 +614,7 @@ async function carregarMaquinas() {
       <td><span class="n-maq">${esc(num)}</span></td>
       <td class="mono">${esc(l.serial)}</td>
       <td><span class="jogo-cel" style="--cor:${esc(cores[l.jogo] || "#2f8bff")}"><i></i>${esc(l.jogo_titulo || l.jogo || "")}</span></td>
-      <td title="${esc(l.estabelecimento)}">${esc(l.estabelecimento || "—")}</td>
-      <td title="${esc(l.apelido)}">${esc(l.apelido || "—")}</td>
+      <td class="local" title="${esc([l.estabelecimento, l.apelido].filter(Boolean).join(" — "))}"><b>${esc(l.estabelecimento || "—")}</b>${l.apelido ? `<small>${esc(l.apelido)}</small>` : ""}</td>
       <td>${ultimo}</td>
       <td class="c-acao"><span class="acoes-linha">
         <button class="btn-icone" data-acao="copiar" title="Copiar o serial">${ico("copiar")}</button>
@@ -660,7 +673,7 @@ async function carregarHistorico() {
       <td class="mono">${esc(l.serial)}</td>
       <td>${esc(l.jogo)}</td>
       <td><span class="chip chip-azul">${ico(l.plataforma === "APK" ? "android" : "windows")}${esc(l.plataforma)}</span>
-          ${l.criptografado === "sim" ? "" : `<span class="chip chip-amarelo">sem cripto</span>`}</td>
+          ${l.criptografado === "sim" ? "" : `<span class="chip chip-amarelo chip-so-ico" title="Gerado sem criptografia">${ico("cadeado-aberto")}</span>`}</td>
       <td title="${esc(l.estabelecimento)}">${esc(l.estabelecimento || "—")}</td>
       <td class="c-acao"><span class="acoes-linha">
         <button class="btn-icone" data-acao="copiar" data-serial="${esc(l.serial)}" title="Copiar o serial">${ico("copiar")}</button>

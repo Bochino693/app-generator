@@ -59,6 +59,12 @@ jobs:
           key: scons-${{ env.ALVO }}-${{ github.run_id }}
           restore-keys: scons-${{ env.ALVO }}-
 
+      # O Windows do GitHub não tem placa de vídeo e o editor do Godot 3.6 precisa de OpenGL para exportar
+      # (num PC de verdade o driver de vídeo dá conta). O Mesa é um OpenGL feito por software.
+      - name: OpenGL por software (só para o Godot 3.6)
+        if: steps.alvo.outputs.rodar == 'sim' && startsWith(env.ALVO, '3.6')
+        uses: ssciwr/setup-mesa-dist-win@v2
+
       - name: Preparar, compilar, montar e conferir
         if: steps.alvo.outputs.rodar == 'sim'
         run: python tests/real/validar_real.py --motor "${{ matrix.motor }}" --plataforma ${{ matrix.plataforma }}

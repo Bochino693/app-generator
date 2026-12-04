@@ -213,6 +213,7 @@ def abrir(nucleo, servidor, modo="", log=print) -> str:
     modo = (modo or os.environ.get("LSGERADOR_JANELA", "")).strip().lower()
     url = servidor.url_de_entrada()
     if modo == "nenhuma":
+        nucleo.janela = "nenhuma"
         parar = threading.Event()
         servidor.ao_pedir_fechar = parar.set
         try:
@@ -222,6 +223,7 @@ def abrir(nucleo, servidor, modo="", log=print) -> str:
         return "nenhuma"
     tentativas = [modo] if modo in ("webview", "edge", "navegador") else ["webview", "edge", "navegador"]
     for jeito in tentativas:
+        nucleo.janela = jeito
         if jeito == "webview":
             ok = _abrir_webview(url, nucleo, servidor, log)
         elif jeito == "edge":

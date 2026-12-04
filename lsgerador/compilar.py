@@ -174,15 +174,26 @@ def compilar_template(fer, motor: str, plataforma: str, chave: str) -> Path:
             gradlew = java / ("gradlew.bat" if os.name == "nt" else "gradlew")
             fer.log("> gradlew generateGodotTemplates (o Gradle baixa o que precisa na 1ª vez)")
 
+            motivos = {"lendo": 0, "linhas": []}
+
             def _saida_gradle(linha):
                 log_arquivo.write(linha + "\n")
                 if "FAIL" in linha or "error" in linha.lower() or "BUILD" in linha:
                     fer.log(linha[:300])
+                # o Gradle explica a falha nas linhas depois de "* What went wrong:"
+                if linha.startswith("* What went wrong"):
+                    motivos["lendo"] = 3
+                elif motivos["lendo"] and linha.strip():
+                    motivos["lendo"] -= 1
+                    motivos["linhas"].append(linha.strip()[:220])
+                    fer.log("   " + linha.strip()[:300])
 
             codigo = rodar([gradlew, "generateGodotTemplates", "--no-daemon"], cwd=java, env=env,
                            saida=_saida_gradle, cancelar=fer.cancelar, timeout=2 * 3600)
             if codigo != 0:
-                raise ErroGerador(f"O Gradle falhou ao montar o template Android. Veja {nome_log.name}.")
+                motivo = (" Motivo: " + " | ".join(motivos["linhas"][:4])) if motivos["linhas"] else ""
+                raise ErroGerador(f"O Gradle falhou ao montar o template Android.{motivo} "
+                                  f"O log completo está em {nome_log.name} (pasta “logs”).")
             saida = fonte / "bin" / "android_release.apk"
             if not saida.exists():
                 raise ErroGerador("O Gradle terminou mas o android_release.apk não apareceu.")

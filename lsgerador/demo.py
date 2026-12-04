@@ -165,6 +165,8 @@ class NucleoDemo(Nucleo):
         tipo = rotulo_plataforma(v["plataforma"])
         chave_pool = (v["motor"], v["plataforma"])
 
+        criada = {}
+
         def _tarefa():
             self._passo("pc")
             self.progresso("Conferindo o PC")
@@ -200,6 +202,10 @@ class NucleoDemo(Nucleo):
             self._passo("montar")
             self.progresso(f"Montando o {tipo} no Godot {v['motor']}")
             self._dormir(2.2)
+            if nova and "falha" in estab.lower():  # para ver a tela de erro
+                criada["lic"] = lic
+                raise ErroGerador("O Godot não conseguiu exportar o jogo: o preset “Android” não existe "
+                                  "no export_presets.cfg deste projeto.")
             self._passo("conferir")
             self.progresso("Conferindo o arquivo pronto")
             self._dormir(0.8)
@@ -213,6 +219,11 @@ class NucleoDemo(Nucleo):
             }
             return self.resultado
 
+        def _ao_falhar():
+            lic = criada.get("lic")
+            return {"maquina": {"numero": lic["numero_maquina"], "serial": lic["serial"]}} if lic else {}
+
+        _tarefa.ao_falhar = _ao_falhar
         self.resultado = None
         passos = [p for p in PASSOS_GERAR if cripto or p[0] != "cripto"]
         return self._iniciar_tarefa("gerar", f"Montando {v['nome']}", _tarefa, passos)

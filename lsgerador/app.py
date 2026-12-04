@@ -1,0 +1,211 @@
+"""O ponto de entrada do Gerador (é o que o GeradorLazerSport.exe roda).
+
+Liga as três partes: o núcleo (faz o trabalho), o servidor local (só este PC
+enxerga) e a janela (mostra a tela).
+
+Opções, todas para desenvolvimento e teste — o uso normal é sem nenhuma:
+  --demo              tela com dados de exemplo; não fala com o site nem gera nada
+  --rapido            (com --demo) as tarefas de faz de conta andam rápido
+  --janela=JEITO      webview | edge | navegador | nenhuma
+  --porta=N           porta fixa do servidor local (o normal é uma livre qualquer)
+  --autoteste=ARQ     abre, espera a tela carregar, grava o resultado em ARQ e fecha
+  --autoteste-espera=S   segundos com a tela aberta antes de fechar (padrão 3)
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import tempfile
+import threading
+import time
+import traceback
+from pathlib import Path
+
+from . import NOME, VERSAO
+from .config import Config, Pastas, pasta_raiz
+from .util import eh_windows
+
+ID_DO_APP = "LazerSport.Gerador"
+NOME_DO_MUTEX = "Local\\LazerSportGerador"
+_mutex = None  # precisa continuar vivo enquanto o programa roda
+
+
+# ------------------------------------------------------------------ coisas do Windows
+def _preparar_windows():
+    """Ícone próprio na barra de tarefas e textos nítidos em telas de alta resolução."""
+    if not eh_windows():
+        return
+    import ctypes
+    try:
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(ID_DO_APP)
+    except Exception:
+        pass
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)
+    except Exception:
+        try:
+            ctypes.windll.user32.SetProcessDPIAware()
+        except Exception:
+            pass
+
+
+def _ja_esta_aberto() -> bool:
+    """True se outro Gerador já está rodando (e traz a janela dele para a frente)."""
+    global _mutex
+    if not eh_windows():
+        return False
+    import ctypes
+    try:
+        kernel32 = ctypes.windll.kernel32
+        _mutex = kernel32.CreateMutexW(None, False, NOME_DO_MUTEX)
+        if kernel32.GetLastError() != 183:  # ERROR_ALREADY_EXISTS
+            return False
+        user32 = ctypes.windll.user32
+        janela = user32.FindWindowW(None, NOME)
+        if janela:
+            user32.ShowWindow(janela, 9)  # SW_RESTORE
+            user32.SetForegroundWindow(janela)
+        return True
+    except Exception:
+        return False
+
+
+def _caixa_de_erro(texto: str):
+    if eh_windows():
+        try:
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(None, texto, NOME, 0x10)  # MB_ICONERROR
+            return
+        except Exception:
+            pass
+    print(texto, file=sys.stderr)
+
+
+def _registrar_falha(pasta_logs: Path | None, texto: str) -> str:
+    """Guarda o erro num arquivo (o .exe não tem console). Devolve onde ficou."""
+    for pasta in (pasta_logs, Path(tempfile.gettempdir())):
+        if pasta is None:
+            continue
+        try:
+            pasta.mkdir(parents=True, exist_ok=True)
+            arquivo = pasta / "erro-ao-abrir.log"
+            arquivo.write_text(f"{time.strftime('%Y-%m-%d %H:%M:%S')} — {NOME} {VERSAO}\n\n{texto}\n", encoding="utf-8")
+            return str(arquivo)
+        except OSError:
+            continue
+    return ""
+
+
+# ------------------------------------------------------------------ opções
+def _opcoes(argv=None):
+    p = argparse.ArgumentParser(prog="GeradorLazerSport", add_help=True, allow_abbrev=False)
+    p.add_argument("--demo", action="store_true")
+    p.add_argument("--rapido", action="store_true")
+    p.add_argument("--janela", default="")
+    p.add_argument("--porta", type=int, default=0)
+    p.add_argument("--autoteste", default="")
+    p.add_argument("--autoteste-espera", type=float, default=3.0, dest="autoteste_espera")
+    opcoes, _resto = p.parse_known_args(argv)
+    return opcoes
+
+
+# ------------------------------------------------------------------ o programa
+class _Autoteste:
+    """Abre, confere que a tela carregou de verdade, grava o resultado e fecha."""
+
+    def __init__(self, arquivo, espera, nucleo, servidor, limite=75.0):
+        self.arquivo = Path(arquivo)
+        self.espera = espera
+        self.nucleo = nucleo
+        self.servidor = servidor
+        self.ok = False
+        self._feito = threading.Event()
+        servidor.ao_ui_pronta = self._pronta
+        threading.Thread(target=self._vigiar, args=(limite,), daemon=True, name="ls-autoteste").start()
+
+    def _gravar(self, dados):
+        dados = {"app": NOME, "versao": VERSAO, "janela": getattr(self.nucleo, "janela", ""), **dados}
+        try:
+            self.arquivo.parent.mkdir(parents=True, exist_ok=True)
+            self.arquivo.write_text(json.dumps(dados, ensure_ascii=False, indent=2), encoding="utf-8")
+        except OSError:
+            pass
+
+    def _fechar(self):
+        if self.servidor.ao_pedir_fechar:
+            self.servidor.ao_pedir_fechar()
+
+    def _pronta(self, dados):
+        if self._feito.is_set():
+            return
+        self._feito.set()
+        self.ok = True
+        self._gravar({"ok": True, "tela": dados})
+        threading.Timer(max(0.0, self.espera), self._fechar).start()
+
+    def _vigiar(self, limite):
+        if self._feito.wait(limite):
+            return
+        self._feito.set()
+        self._gravar({"ok": False, "erro": f"a tela não carregou em {int(limite)} s"})
+        self._fechar()
+
+
+def _rodar(opcoes) -> int:
+    if opcoes.demo:
+        from .demo import NucleoDemo
+        pastas = Pastas(Path(tempfile.mkdtemp(prefix="lsgerador-demo-"))).criar()
+        nucleo = NucleoDemo(pastas, Config(pastas.config), rapido=opcoes.rapido)
+    else:
+        from .nucleo import Nucleo
+        pastas = Pastas(pasta_raiz()).criar()
+        nucleo = Nucleo(pastas, Config(pastas.config))
+
+    from . import janela
+    from .servidor import Servidor
+
+    servidor = Servidor(nucleo, porta=opcoes.porta).iniciar()
+    autoteste = _Autoteste(opcoes.autoteste, opcoes.autoteste_espera, nucleo, servidor) if opcoes.autoteste else None
+    modo = (opcoes.janela or os.environ.get("LSGERADOR_JANELA", "")).strip().lower()
+    if modo == "nenhuma":
+        print(f"{NOME} no ar em {servidor.url_de_entrada()}", flush=True)
+    nucleo.iniciar()
+    try:
+        jeito = janela.abrir(nucleo, servidor, modo, log=nucleo.log)
+    finally:
+        nucleo.encerrar()
+        servidor.parar()
+    if autoteste:
+        return 0 if autoteste.ok else 1
+    if not jeito:
+        _caixa_de_erro("Não consegui abrir a janela do Gerador.\n\n"
+                       "Instale o Microsoft Edge (ou o “WebView2 Runtime”) e abra de novo.")
+        return 1
+    return 0
+
+
+def main(argv=None) -> int:
+    opcoes = _opcoes(argv)
+    _preparar_windows()
+    if not (opcoes.demo or opcoes.autoteste) and _ja_esta_aberto():
+        return 0
+    try:
+        return _rodar(opcoes)
+    except KeyboardInterrupt:
+        return 0
+    except Exception:
+        texto = traceback.format_exc()
+        try:
+            pasta_logs = Pastas(pasta_raiz()).logs
+        except Exception:
+            pasta_logs = None
+        onde = _registrar_falha(pasta_logs, texto)
+        _caixa_de_erro("O Gerador não conseguiu abrir.\n\n" + texto.strip().splitlines()[-1][:300]
+                       + (f"\n\nOs detalhes ficaram em:\n{onde}" if onde else ""))
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
