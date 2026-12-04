@@ -52,8 +52,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "o PyInstaller falhou" }
 
       # Abre o .exe em modo demonstração (não fala com o site nem gera nada), dos dois
-      # jeitos que ele sabe abrir a janela. A própria tela avisa quando terminou de
-      # carregar; o programa grava o resultado e fecha sozinho.
+      # jeitos que ele sabe abrir a janela, e uma terceira vez já na tela principal.
+      # A própria tela avisa quando terminou de carregar (e se algo passou do tamanho
+      # da janela); o programa grava o resultado e fecha sozinho.
       - name: Abrir o .exe de verdade (janela nativa e modo Edge)
         env:
           FOTO_NO_LOG: ${{ inputs.foto_no_log }}
@@ -64,11 +65,17 @@ jobs:
           $tela = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
           "Monitor do teste: $($tela.Width) x $($tela.Height)"
           $falhas = @()
-          foreach ($jeito in "webview", "edge") {
-            "::group::Abrindo com --janela=$jeito"
+          $casos = @(
+            @{ nome = "webview"; janela = "webview"; fase = "login"; extra = @() },
+            @{ nome = "edge";    janela = "edge";    fase = "login"; extra = @() },
+            @{ nome = "app";     janela = "webview"; fase = "app";   extra = @("--autoteste-entrar") }
+          )
+          foreach ($caso in $casos) {
+            $jeito = $caso.nome
+            "::group::Abrindo: $jeito (--janela=$($caso.janela), esperado: $($caso.fase))"
             $json = Join-Path $prova "abrir-$jeito.json"
-            $p = Start-Process -FilePath $exe -PassThru -ArgumentList `
-              "--demo", "--rapido", "--janela=$jeito", "--autoteste=$json", "--autoteste-espera=8"
+            $argumentos = @("--demo", "--rapido", "--janela=$($caso.janela)", "--autoteste=$json", "--autoteste-espera=8") + $caso.extra
+            $p = Start-Process -FilePath $exe -PassThru -ArgumentList $argumentos
             $fim = (Get-Date).AddSeconds(110)
             while (-not (Test-Path $json) -and -not $p.HasExited -and (Get-Date) -lt $fim) { Start-Sleep -Milliseconds 400 }
             Start-Sleep -Seconds 3   # as animações de entrada terminam
@@ -89,8 +96,10 @@ jobs:
               $texto
               $r = $texto | ConvertFrom-Json
               if (-not $r.ok) { $falhas += "${jeito}: a tela nao carregou ($($r.erro))" }
-              elseif ($r.janela -ne $jeito) { $falhas += "${jeito}: abriu como '$($r.janela)'" }
-              elseif ($r.tela.fase -ne "login") { $falhas += "${jeito}: a tela abriu em '$($r.tela.fase)' e nao no login" }
+              elseif ($r.janela -ne $caso.janela) { $falhas += "${jeito}: abriu como '$($r.janela)'" }
+              elseif ($r.tela.fase -ne $caso.fase) { $falhas += "${jeito}: a tela abriu em '$($r.tela.fase)' e nao em '$($caso.fase)'" }
+              elseif (-not $r.tela.fonte) { $falhas += "${jeito}: a fonte do app nao carregou" }
+              elseif ($r.tela.sobra_largura -gt 0) { $falhas += "${jeito}: a tela passou $($r.tela.sobra_largura) px da largura da janela" }
               else { "OK: $jeito abriu, tela de $($r.tela.largura) x $($r.tela.altura), codigo de saida $($p.ExitCode)" }
             } else {
               $falhas += "${jeito}: o programa nao gravou o resultado"
@@ -105,7 +114,7 @@ jobs:
           }
           Get-Process msedge, msedgewebview2 -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
           if ($falhas) { throw ($falhas -join "; ") }
-          "O .exe abriu e fechou certinho dos dois jeitos."
+          "O .exe abriu e fechou certinho nos tres testes."
 
       - name: Conferir e empacotar (.exe + .zip)
         run: |

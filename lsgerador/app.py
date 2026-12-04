@@ -10,6 +10,7 @@ Opções, todas para desenvolvimento e teste — o uso normal é sem nenhuma:
   --porta=N           porta fixa do servidor local (o normal é uma livre qualquer)
   --autoteste=ARQ     abre, espera a tela carregar, grava o resultado em ARQ e fecha
   --autoteste-espera=S   segundos com a tela aberta antes de fechar (padrão 3)
+  --autoteste-entrar  (com --demo) já abre logado, na tela principal
 """
 from __future__ import annotations
 
@@ -107,6 +108,7 @@ def _opcoes(argv=None):
     p.add_argument("--porta", type=int, default=0)
     p.add_argument("--autoteste", default="")
     p.add_argument("--autoteste-espera", type=float, default=3.0, dest="autoteste_espera")
+    p.add_argument("--autoteste-entrar", action="store_true", dest="autoteste_entrar")
     opcoes, _resto = p.parse_known_args(argv)
     return opcoes
 
@@ -186,6 +188,8 @@ def _rodar(opcoes) -> int:
     if modo == "nenhuma":
         print(f"{NOME} no ar em {servidor.url_de_entrada()}", flush=True)
     nucleo.iniciar()
+    if opcoes.demo and opcoes.autoteste_entrar:
+        nucleo.entrar("demo", "demo")
     try:
         jeito = janela.abrir(nucleo, servidor, modo, log=nucleo.log)
     finally:

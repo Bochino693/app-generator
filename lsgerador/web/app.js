@@ -103,7 +103,13 @@ function carregarEstado() {
       avisouPronta = true;
       let fonte = false;
       try { fonte = document.fonts.check("16px Poppins"); } catch (e) { /* tanto faz */ }
-      POST("/api/ui-pronta", { fase: E.fase, largura: innerWidth, altura: innerHeight, fonte });
+      // "sobra" = quanto a tela passou do tamanho da janela (0 = tudo enquadrado)
+      const raiz = document.documentElement, principal = $(".principal");
+      POST("/api/ui-pronta", {
+        fase: E.fase, largura: innerWidth, altura: innerHeight, fonte,
+        sobra_largura: Math.max(0, raiz.scrollWidth - innerWidth),
+        sobra_altura: principal ? Math.max(0, principal.scrollHeight - principal.clientHeight) : 0,
+      });
     }
   }, 40);
 }
