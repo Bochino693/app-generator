@@ -149,8 +149,22 @@ class _Autoteste:
         if self._feito.wait(limite):
             return
         self._feito.set()
-        self._gravar({"ok": False, "erro": f"a tela não carregou em {int(limite)} s"})
+        self._gravar({"ok": False, "erro": f"a tela não carregou em {int(limite)} s", "log": self._log()})
         self._fechar()
+
+    def _log(self):
+        try:
+            return list(self.nucleo.linhas_do_log())[-25:]
+        except Exception:
+            return []
+
+    def encerrar(self, jeito):
+        """A janela fechou. Se a tela nunca chegou a carregar, deixa registrado o porquê."""
+        if self._feito.is_set():
+            return
+        self._feito.set()
+        self._gravar({"ok": False, "erro": "a janela não abriu" if not jeito else "a janela fechou antes de a tela carregar",
+                      "log": self._log()})
 
 
 def _rodar(opcoes) -> int:
@@ -178,6 +192,7 @@ def _rodar(opcoes) -> int:
         nucleo.encerrar()
         servidor.parar()
     if autoteste:
+        autoteste.encerrar(jeito)
         return 0 if autoteste.ok else 1
     if not jeito:
         _caixa_de_erro("Não consegui abrir a janela do Gerador.\n\n"

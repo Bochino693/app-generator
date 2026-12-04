@@ -7,5 +7,5 @@ No fim desfaz tudo na cópia do código, confere o arquivo pronto e registra
 no histórico do site.
 """
 
-VERSAO = "1.0.0"
+VERSAO = "2.0.0"
 NOME = "Gerador Lazer & Sport"

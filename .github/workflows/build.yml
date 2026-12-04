@@ -1,7 +1,9 @@
-# Monta o GeradorLazerSport.exe (e um .zip com ele) e publica na release "app"
-# deste repositório, marcada como "latest" para o download ser sempre fácil:
+# Monta o GeradorLazerSport.exe (e um .zip com ele), ABRE o programa de verdade
+# para conferir que a tela carrega, e publica na release "app" deste repositório,
+# marcada como "latest" para o download ser sempre fácil:
 #   .exe -> https://github.com/Bochino693/app-generator/releases/latest/download/GeradorLazerSport.exe
 #   .zip -> https://github.com/Bochino693/app-generator/releases/latest/download/GeradorLazerSport.zip
+# Só a branch main publica; rodar à mão em outra branch monta e testa sem publicar.
 # O .exe não leva segredo nenhum: a chave da criptografia e o acesso ao GitHub ficam só no site.
 name: Gerador (Windows .exe + .zip)
 
@@ -9,12 +11,17 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      foto_no_log:
+        description: "Imprimir no log a foto da janela aberta (para conferir de longe)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
 
 concurrency:
-  group: gerador-exe
+  group: gerador-exe-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -37,8 +44,68 @@ jobs:
       - name: Montar o .exe
         run: |
           python -m pip install --upgrade pip
-          python -m pip install "pyinstaller>=6.10,<7"
-          python -m PyInstaller --onefile --windowed --clean --noconfirm --name GeradorLazerSport GeradorLazerSport.py
+          python -m pip install "pyinstaller>=6.10,<7" "pywebview>=5.4,<7"
+          python ferramentas_dev/versao_exe.py "$env:RUNNER_TEMP/versao.txt"
+          python -m PyInstaller --onefile --windowed --clean --noconfirm --name GeradorLazerSport `
+            --icon assets/icone.ico --version-file "$env:RUNNER_TEMP/versao.txt" `
+            --add-data "lsgerador/web;lsgerador/web" GeradorLazerSport.py
+          if ($LASTEXITCODE -ne 0) { throw "o PyInstaller falhou" }
+
+      # Abre o .exe em modo demonstração (não fala com o site nem gera nada), dos dois
+      # jeitos que ele sabe abrir a janela. A própria tela avisa quando terminou de
+      # carregar; o programa grava o resultado e fecha sozinho.
+      - name: Abrir o .exe de verdade (janela nativa e modo Edge)
+        env:
+          FOTO_NO_LOG: ${{ inputs.foto_no_log }}
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $exe = (Resolve-Path "dist/GeradorLazerSport.exe").Path
+          $prova = (New-Item -ItemType Directory -Force prova).FullName
+          $tela = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          "Monitor do teste: $($tela.Width) x $($tela.Height)"
+          $falhas = @()
+          foreach ($jeito in "webview", "edge") {
+            "::group::Abrindo com --janela=$jeito"
+            $json = Join-Path $prova "abrir-$jeito.json"
+            $p = Start-Process -FilePath $exe -PassThru -ArgumentList `
+              "--demo", "--rapido", "--janela=$jeito", "--autoteste=$json", "--autoteste-espera=8"
+            $fim = (Get-Date).AddSeconds(110)
+            while (-not (Test-Path $json) -and -not $p.HasExited -and (Get-Date) -lt $fim) { Start-Sleep -Milliseconds 400 }
+            Start-Sleep -Seconds 3   # as animações de entrada terminam
+            try {
+              $bmp = New-Object System.Drawing.Bitmap $tela.Width, $tela.Height
+              $g = [System.Drawing.Graphics]::FromImage($bmp)
+              $g.CopyFromScreen($tela.Location, [System.Drawing.Point]::Empty, $tela.Size)
+              $bmp.Save((Join-Path $prova "janela-$jeito.png"), [System.Drawing.Imaging.ImageFormat]::Png)
+              $bmp.Save((Join-Path $prova "janela-$jeito.jpg"), [System.Drawing.Imaging.ImageFormat]::Jpeg)
+              $g.Dispose(); $bmp.Dispose()
+            } catch { "Nao consegui fotografar a tela: $_" }
+            if (-not $p.WaitForExit(90000)) {
+              $falhas += "${jeito}: o programa nao fechou sozinho"
+              try { $p.Kill($true) } catch {}
+            }
+            if (Test-Path $json) {
+              $texto = Get-Content $json -Raw -Encoding utf8
+              $texto
+              $r = $texto | ConvertFrom-Json
+              if (-not $r.ok) { $falhas += "${jeito}: a tela nao carregou ($($r.erro))" }
+              elseif ($r.janela -ne $jeito) { $falhas += "${jeito}: abriu como '$($r.janela)'" }
+              elseif ($r.tela.fase -ne "login") { $falhas += "${jeito}: a tela abriu em '$($r.tela.fase)' e nao no login" }
+              else { "OK: $jeito abriu, tela de $($r.tela.largura) x $($r.tela.altura), codigo de saida $($p.ExitCode)" }
+            } else {
+              $falhas += "${jeito}: o programa nao gravou o resultado"
+            }
+            if ($env:FOTO_NO_LOG -eq "true" -and (Test-Path (Join-Path $prova "janela-$jeito.jpg"))) {
+              $b64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $prova "janela-$jeito.jpg")))
+              "=====FOTO $jeito INICIO====="
+              for ($i = 0; $i -lt $b64.Length; $i += 4000) { $b64.Substring($i, [Math]::Min(4000, $b64.Length - $i)) }
+              "=====FOTO $jeito FIM====="
+            }
+            "::endgroup::"
+          }
+          Get-Process msedge, msedgewebview2 -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          if ($falhas) { throw ($falhas -join "; ") }
+          "O .exe abriu e fechou certinho dos dois jeitos."
 
       - name: Conferir e empacotar (.exe + .zip)
         run: |
@@ -47,15 +114,19 @@ jobs:
           $hash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
           "$hash  GeradorLazerSport.exe" | Out-File dist/GeradorLazerSport.exe.sha256 -Encoding ascii
           Compress-Archive -Path $exe, "README.md", "dist/GeradorLazerSport.exe.sha256" -DestinationPath dist/GeradorLazerSport.zip -Force
+          "Versao: {0}" -f (Get-Item $exe).VersionInfo.ProductVersion
           "Tamanho: {0:N1} MB  SHA-256: {1}" -f ((Get-Item $exe).Length / 1MB), $hash
 
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: GeradorLazerSport
+          if-no-files-found: warn
           path: |
             dist/GeradorLazerSport.exe
             dist/GeradorLazerSport.exe.sha256
             dist/GeradorLazerSport.zip
+            prova/
 
       - name: Publicar na release "app" (marcada como latest)
         if: github.ref == 'refs/heads/main'
@@ -65,7 +136,7 @@ jobs:
           gh release view app *> $null
           if ($LASTEXITCODE -ne 0) {
             gh release create app --target "${{ github.sha }}" --title "Gerador Lazer & Sport" --latest `
-              --notes "Programa interno que monta o APK (TV Box) e o EXE (Windows) de cada maquina, com serial e criptografia por maquina. Baixe o GeradorLazerSport.exe (ou o .zip). Precisa de login do site com a permissao 'Pode usar o Gerador de APK'."
+              --notes "Programa interno que monta o APK (TV Box) e o EXE (Windows) de cada maquina, com serial e criptografia por maquina. Baixe o GeradorLazerSport.exe (ou o .zip). O acesso e so para administradores do site."
             if ($LASTEXITCODE -ne 0) { throw "nao consegui criar a release" }
           }
           gh release upload app dist/GeradorLazerSport.exe dist/GeradorLazerSport.exe.sha256 dist/GeradorLazerSport.zip --clobber
