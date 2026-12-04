@@ -43,41 +43,55 @@ dados salvos — veja “Sem internet”, mais abaixo.
 
 ## Primeira vez em um PC
 
-Tudo fica dentro de `C:\LazerSport\gerador` (nada é instalado no Windows e
-o Godot que você usa para editar os jogos não é tocado).
+**Não tem nada para preparar: é só entrar e clicar em Gerar.** Tudo fica
+dentro de `C:\LazerSport\gerador` (nada é instalado no Windows e o Godot que
+você usa para editar os jogos não é tocado).
 
-1. **Aba “Preparar este PC” → “Preparar para montar”** — baixa Java 17,
-   Android SDK e os editores Godot 3.6 e 4.6.1 (~1,2 GB, uma vez só).
-2. **“Compilar o pool marcado”** — compila um **conjunto** de motores do
-   Godot, cada um com uma **chave diferente** (todas derivadas da
-   chave-mestra do site; a mestra nunca fica no código). No dia a dia cada
-   máquina usa uma dessas chaves, então quem extrair a chave de uma máquina
-   não abre o código das outras — e a montagem é **instantânea**. São 4
-   itens (Godot 3.6 e 4.6.1, cada um para APK e EXE); cada motor leva de 20
-   min a 1 h e precisa de ~15 GB livres. O que já estiver pronto é pulado.
-   Se só for montar APK, marque só os dois de Android.
+Na primeira vez que um PC monta um jogo o Gerador resolve sozinho, mostrando
+o andamento na tela:
 
-A quantidade de chaves do pool fica em `config.json` (`tamanho_pool`,
-padrão 8). Se um dia a chave-mestra do site mudar, o Gerador avisa e é só
-compilar o pool de novo.
+1. **Baixa as ferramentas** que faltam — Java 17, Android SDK e o Godot do
+   jogo (~1,2 GB no total, uma vez só).
+2. **Prepara a criptografia** daquele motor: compila o Godot com uma chave
+   derivada da chave-mestra do site (a mestra nunca fica no código). Isso
+   leva de **30 a 60 minutos e acontece uma vez só** por motor (Godot 3.6 e
+   4.6.1, cada um para APK e EXE) e precisa de ~15 GB livres. Só depois
+   disso o serial da máquina é criado — se você cancelar no meio, nenhum
+   serial é gasto.
+
+Da segunda vez em diante a montagem leva poucos minutos.
+
+### Adiantar o serviço (opcional): página “Este PC”
+
+- **Ferramentas → “Baixar tudo agora”** baixa de uma vez o que falta.
+- **Chaves de criptografia → “Completar as marcadas”** compila as outras
+  chaves do conjunto. Cada motor tem um **conjunto de chaves** (padrão 8;
+  `tamanho_pool` no `config.json`) e cada máquina usa uma delas — quem
+  extrair a chave de uma máquina não abre o código das outras. A primeira
+  chave o Gerador prepara sozinho; as demais são compiladas quando uma
+  máquina precisar ou quando você adiantar por aqui (deixe rodando numa
+  noite). Se um dia a chave-mestra do site mudar, o Gerador percebe e
+  compila de novo.
+- **Detalhes técnicos** mostra, linha a linha, o que o Gerador está fazendo,
+  e **“Pasta de logs”** abre os registros completos.
 
 ### Chave única por máquina (mais segurança)
 
-Na aba **Gerar**, em “Chave de criptografia”, dá para trocar de **Rápida
-(pool)** para **Única (recompila)**. Nesse modo o motor do Godot é
-recompilado **só para aquela máquina**, com uma chave exclusiva dela
-(derivada do serial). É o máximo de proteção (cada máquina tem a sua
-chave), mas cada montagem leva alguns minutos a mais por causa da
-recompilação. A chave é a mesma toda vez que você remonta a MESMA máquina,
-então remontar não recompila de novo.
+Em **Gerar → Opções avançadas**, ligue **“Chave única desta máquina”**. O
+motor do Godot é recompilado **só para aquela máquina**, com uma chave
+exclusiva dela (derivada do serial). É o máximo de proteção, mas a montagem
+demora bem mais por causa da recompilação. A chave é a mesma toda vez que
+você remonta a MESMA máquina, então remontar não recompila de novo.
 
-### Os jogos vêm sincronizados
+### Os jogos se atualizam sozinhos
 
-Ao entrar (e a cada reconexão), o Gerador **baixa/atualiza sozinho**, em
-segundo plano, o código de todos os jogos — assim eles **nunca ficam
-desatualizados** e um PC novo já tem tudo na mão para montar. O cache é por
-commit: o que já está atualizado não baixa nada. Dá para forçar na hora em
-**Preparar este PC → “Sincronizar jogos agora”**.
+O Gerador **baixa/atualiza sozinho**, em segundo plano, o código de todos os
+jogos: ao entrar, a cada reconexão e **de 30 em 30 minutos** enquanto está
+aberto. Além disso, **na hora de gerar** ele sempre confere o commit mais
+novo daquele jogo — então nunca sai um arquivo desatualizado. O cache é por
+commit: o que já está em dia não baixa nada. O cartão no canto de baixo, à
+esquerda (“Jogos atualizados”), mostra a última conferência; clicar nele
+confere na hora.
 
 ## Sem internet
 
@@ -85,33 +99,46 @@ O Gerador foi feito para não quebrar quando a internet cai:
 
 - **Login precisa de internet** (é quando o site confere a conta e libera).
 - Depois de entrar uma vez, o programa **abre offline** com os dados salvos
-  (conta e lista de jogos). Aparece uma faixa “Sem internet” com um botão
-  **Tentar reconectar**; um tropeço de rede **não desloga**.
+  (conta e lista de jogos). Aparece o aviso “Sem internet” com o botão
+  **Tentar reconectar** (ele também tenta sozinho); um tropeço de rede **não
+  desloga**.
 - **Montar** precisa de internet (registrar o serial da máquina e baixar o
   código). Sem conexão, o Gerador avisa com clareza em vez de falhar no meio.
 - O **histórico** deste PC e abrir as pastas dos arquivos já montados
   funcionam offline.
+- A tela do programa é toda local: fontes, ícones e imagens vêm de dentro do
+  `.exe`, nada é buscado na internet para desenhá-la.
 
 ## Dia a dia
 
-Aba **Gerar**:
+Página **Gerar**:
 
-1. Escolha o **jogo** e a **versão**: `[APK]` é para TV Box, `[EXE]` é para PC com Windows.
-2. **Máquina NOVA**: digite o estabelecimento (e um apelido, se quiser). O site
-   cria o serial e o **Nº da máquina**.
-   **Máquina que JÁ EXISTE**: digite o serial ou o Nº (para montar de novo,
-   por exemplo depois de uma atualização do jogo).
-3. Clique em **GERAR APK** / **GERAR EXE**.
+1. **Qual jogo?** — clique na capa do jogo.
+2. **Para qual aparelho?** — TV Box (sai um **APK**) ou PC com Windows (sai um **EXE**).
+3. **De quem é a máquina?**
+   **Máquina nova**: digite o estabelecimento (e uma identificação, se
+   quiser, ex.: “Pista 2”). O site cria o serial e o **Nº da máquina**.
+   **Já existe**: digite o Nº ou o serial (para montar de novo, por exemplo
+   depois de uma atualização do jogo).
+4. Clique em **Gerar APK** / **Gerar EXE** e confirme.
 
-O arquivo sai em `Documentos\Jogos Lazer Sport` com o nome do jogo e o Nº
-(ex.: `GRID-BLAST-N0007.apk`). **Escreva o Nº dentro da máquina.**
+A tela mostra cada etapa (este PC, criptografia, serial, código do jogo,
+montagem, conferência). No fim aparecem o **Nº da máquina**, o serial (com
+botão de copiar) e o botão **Abrir a pasta**. **Escreva o Nº dentro da
+máquina.** O arquivo sai em `Documentos\Jogos Lazer Sport` com o nome do
+jogo e o Nº (ex.: `GRID-BLAST-N0007.apk`); a pasta pode ser trocada em
+**Opções avançadas → Salvar em**.
 
 Antes de entregar o arquivo o Gerador confere se a licença está dentro do
 jogo e se o código saiu mesmo criptografado. Se algo deu errado o arquivo
 sai como `...REPROVADO.apk` e **não deve ser instalado**.
 
-Se a montagem de uma máquina NOVA falhar, o serial já foi criado: tente de
-novo com “Máquina que já existe” e o Nº mostrado, para não criar outro.
+Se a montagem de uma máquina NOVA falhar depois de o serial ter sido criado,
+a tela de erro já oferece **Tentar de novo** com o mesmo Nº — não é criado
+outro serial.
+
+As páginas **Máquinas** (todas as máquinas, com busca e o botão de gerar de
+novo) e **Histórico** (o que foi montado neste PC) completam o dia a dia.
 
 ### APK: atualizar um jogo já instalado
 
@@ -133,7 +160,7 @@ deploy**. O processo `worker` do Procfile não precisa delas.
 |---|---|
 | `GERADOR_CHAVE_CRIPTO` | a chave da criptografia: 64 caracteres de `0-9a-f` |
 | `GERADOR_GITHUB_TOKEN` | token *fine-grained* do GitHub, só **Contents: Read-only** nos repositórios dos jogos |
-| `GERADOR_APP_URL` | (opcional) link de download do Gerador; o padrão é a release `gerador` deste repositório |
+| `GERADOR_APP_URL` | (opcional) link de download do Gerador; o padrão é a release `app` deste repositório (os links de “Baixar”, acima) |
 
 A tabela nova (`core/migrations/0243_gerador_apk.py`) precisa do
 `migrate`. O Build Command do Render não roda migração: use o **Shell** do
@@ -174,12 +201,12 @@ quem está logado com a permissão. O token nunca sai do site.
 
 | Mensagem | O que fazer |
 |---|---|
-| “Falta preparar este PC” | Aba Preparar este PC → Preparar para montar |
-| “Falta compilar o pool…” | Aba Preparar este PC → marque o item e compile o pool |
-| “…ou a chave do site mudou” | A chave-mestra do site mudou: compile o pool de novo |
+| “…não conseguiu usar o vídeo deste PC (precisa de OpenGL)” | O Godot 3.6 precisa de vídeo de verdade para montar. Abra o Gerador direto no PC (sem Área de Trabalho Remota nem máquina virtual) ou atualize o driver de vídeo |
 | “NÃO tem a trava de licença” | Esse jogo/commit ainda não tem o `autoload/Licenca.gd` + `licenca_local.gd` |
-| “O site não tem o token do GitHub” | Configure `GERADOR_GITHUB_TOKEN` no site |
-| A compilação falhou | Veja o arquivo em `C:\LazerSport\gerador\logs\` (o nome aparece no erro) |
+| Aviso de que o site está sem o token do GitHub | Configure `GERADOR_GITHUB_TOKEN` no site (veja acima) |
+| “A compilação do Godot falhou” / “O Gradle falhou…” | A mensagem já traz o motivo; o registro completo fica em `C:\LazerSport\gerador\logs\` (o nome do arquivo aparece no erro). Falta de espaço em disco é a causa mais comum |
+| “O Gerador não conseguiu abrir” | Os detalhes ficam em `C:\LazerSport\gerador\logs\erro-ao-abrir.log`. O programa usa o Microsoft Edge/WebView2, que já vem no Windows 10 e 11 |
+| O programa pede versão nova | Baixe de novo pelos links de “Baixar” |
 
 ## Para quem mexe no código
 
@@ -187,20 +214,43 @@ quem está logado com a permissão. O token nunca sai do site.
 python -m unittest discover -s tests -v
 ```
 
-Os testes usam um site e um Godot de mentira (`tests/godot_falso.py`) e
-montam APK e EXE de Godot 3.6 e 4.6.1 de ponta a ponta. Só biblioteca padrão
-do Python (3.10+). (O `test_gui.py` só roda onde há Tkinter e tela — no
-Windows do GitHub Actions roda; num servidor Linux sem tela ele pula.)
+Os testes usam um site, um Godot, um SCons e um Gradle de mentira
+(`tests/godot_falso.py`) e montam APK e EXE de Godot 3.6 e 4.6.1 de ponta a
+ponta; também cobrem o núcleo do programa e o servidor local. Só biblioteca
+padrão do Python (3.10+).
 
-O `.exe` (e um `.zip` com ele) é montado pelo GitHub Actions
-(`.github/workflows/build.yml`) a cada push na `main` e publicado na release
-`app`, marcada como *latest* — por isso os links de “Baixar” acima sempre
-pegam a versão mais nova. Para montar na mão (no Windows):
+**Como o programa é feito** (pasta `lsgerador/`):
+
+- `nucleo.py` — faz o trabalho (login, sincronia, gerar, compilar), sem tela.
+- `servidor.py` — um servidor **local** (`127.0.0.1`, porta sorteada) que
+  liga a tela ao núcleo. Só a janela do próprio Gerador fala com ele: o
+  endereço de entrada vale uma vez só e entrega um cookie de sessão.
+- `web/` — a tela (HTML/CSS/JS, com as fontes e imagens junto).
+- `janela.py` — mostra a tela numa janela própria (WebView2; se não houver,
+  o Edge em modo aplicativo).
+
+**Ver a tela sem site e sem gerar nada** (dados de exemplo):
 
 ```bash
-pip install "pyinstaller>=6.10,<7"
-pyinstaller --onefile --windowed --name GeradorLazerSport GeradorLazerSport.py
+python GeradorLazerSport.py --demo --janela=navegador
 ```
+
+**Build.** O `.exe` (e um `.zip` com ele) é montado pelo GitHub Actions
+(`.github/workflows/build.yml`) a cada push na `main` e publicado na release
+`app`, marcada como *latest* — por isso os links de “Baixar” acima sempre
+pegam a versão mais nova. Antes de publicar, o próprio workflow **abre o
+`.exe`** (janela nativa e modo Edge) e confere que a tela carrega. Para
+montar na mão (no Windows):
+
+```bash
+pip install "pyinstaller>=6.10,<7" "pywebview>=5.4,<7"
+pyinstaller --onefile --windowed --name GeradorLazerSport --icon assets/icone.ico --add-data "lsgerador/web;lsgerador/web" GeradorLazerSport.py
+```
+
+**Validação real.** O workflow `validar-real.yml` (rodado à mão, em
+*Actions*) compila o motor do Godot de verdade num Windows do GitHub, monta
+um mini-jogo criptografado e confere o resultado — para os quatro alvos
+(Godot 3.6 e 4.6.1 × APK e EXE). Use depois de mexer em `compilar.py`.
 
 Mudou algo que quebra a conversa com o site? Suba a `VERSAO` em
 `lsgerador/__init__.py` e o `VERSAO_MINIMA_APP` em `core/api/gerador_views.py`:

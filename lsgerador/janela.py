@@ -94,6 +94,52 @@ def tamanho_inicial(area=None):
     return int(LARGURA * fator), int(ALTURA * fator), False
 
 
+def pintar_barra_de_titulo(hwnd, cor=FUNDO) -> bool:
+    """Deixa a barra de título do Windows escura, na cor do app (em vez de branca).
+
+    Windows 10 (2004+) ganha a barra escura; o Windows 11 aceita a cor exata.
+    Em Windows mais antigo não faz nada. Devolve True se algo foi aplicado.
+    """
+    if not eh_windows() or not hwnd:
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+        dwm = ctypes.windll.dwmapi
+        dwm.DwmSetWindowAttribute.argtypes = [wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD]
+        dwm.DwmSetWindowAttribute.restype = ctypes.c_long
+        janela = wintypes.HWND(hwnd)
+
+        def _aplicar(atributo, valor):
+            dado = ctypes.c_int(valor)
+            return dwm.DwmSetWindowAttribute(janela, atributo, ctypes.byref(dado), ctypes.sizeof(dado)) == 0
+
+        aplicou = _aplicar(20, 1) or _aplicar(19, 1)      # DWMWA_USE_IMMERSIVE_DARK_MODE
+        r, g, b = int(cor[1:3], 16), int(cor[3:5], 16), int(cor[5:7], 16)
+        cor_windows = r | (g << 8) | (b << 16)             # COLORREF é 0x00BBGGRR
+        aplicou = _aplicar(35, cor_windows) or aplicou      # DWMWA_CAPTION_COLOR (Windows 11)
+        _aplicar(34, cor_windows)                           # DWMWA_BORDER_COLOR
+        _aplicar(36, 0x00F6ECE6)                            # DWMWA_TEXT_COLOR: o branco-azulado do app
+        # redesenha a moldura para a cor valer já (0x27 = sem mover, sem redimensionar, sem trocar a ordem + moldura)
+        ctypes.windll.user32.SetWindowPos(janela, None, 0, 0, 0, 0, 0x0027)
+        return aplicou
+    except Exception:
+        return False
+
+
+def _alca_da_janela(janela) -> int:
+    """O identificador (HWND) da janela do pywebview; 0 se não der para saber."""
+    try:
+        return int(janela.native.Handle.ToInt64())
+    except Exception:
+        pass
+    try:
+        import ctypes
+        return int(ctypes.windll.user32.FindWindowW(None, NOME) or 0)
+    except Exception:
+        return 0
+
+
 def achar_navegador_app() -> Path | None:
     """O Edge (de preferência) ou o Chrome, para abrir em modo aplicativo."""
     candidatos = []
@@ -188,9 +234,13 @@ def _abrir_webview(url, nucleo, servidor, log) -> bool:
             return ""
         return str(escolha[0] if isinstance(escolha, (list, tuple)) else escolha)
 
+    def _mostrou(*_a):
+        estado["mostrou"] = True
+        pintar_barra_de_titulo(_alca_da_janela(janela))
+
     try:
         janela.events.closing += _fechando
-        janela.events.shown += lambda: estado.__setitem__("mostrou", True)
+        janela.events.shown += _mostrou
     except Exception:
         pass
     servidor.ao_pedir_fechar = _fechar_de_verdade
@@ -213,8 +263,10 @@ def _abrir_modo_app(url, nucleo, servidor, log, pasta_perfil: Path) -> bool:
     cmd = [str(navegador), f"--app={url}", f"--user-data-dir={pasta_perfil}", "--no-first-run",
            "--no-default-browser-check", "--disable-sync", "--disable-extensions", "--disable-translate",
            "--disable-features=Translate,msEdgeSidebarV2,msHubApps", f"--window-size={largura},{altura}"]
-    if maximizada:
-        cmd.append("--start-maximized")
+    if maximizada and area:
+        # monitor pequeno: ocupa a área livre inteira (o "--start-maximized" sozinho nem sempre vale)
+        cmd[-1] = f"--window-size={area[0]},{area[1]}"
+        cmd += ["--window-position=0,0", "--start-maximized"]
     elif area:
         cmd.append(f"--window-position={max(0, (area[0] - largura) // 2)},{max(0, (area[1] - altura) // 2)}")
     try:

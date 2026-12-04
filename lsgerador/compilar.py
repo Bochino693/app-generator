@@ -28,13 +28,13 @@ from .ferramentas import GODOT, versoes_gradle
 from .util import Cancelado, ErroGerador, apagar_pasta, baixar, extrair_zip, rodar
 
 #: Quantas linhas uma compilação COMPLETA imprime (por arquitetura), para a barra
-#: de progresso andar de verdade. É uma estimativa: a barra nunca passa de 98%
+#: de progresso andar de verdade (medido na validação real, no GitHub). A barra nunca passa de 98%
 #: sozinha, e uma recompilação (só religar) termina bem antes.
 LINHAS_ESPERADAS = {
-    ("3.6", "android"): 3300,
-    ("3.6", "windows"): 3300,
-    ("4.6.1", "android"): 4300,
-    ("4.6.1", "windows"): 4300,
+    ("3.6", "android"): 1650,
+    ("3.6", "windows"): 1650,
+    ("4.6.1", "android"): 2500,
+    ("4.6.1", "windows"): 2500,
 }
 
 URL_FONTE_GODOT = "https://github.com/godotengine/godot/archive/refs/tags/{tag}.zip"
