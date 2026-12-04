@@ -245,5 +245,15 @@ if __name__ == "__main__":
     except Exception as exc:  # o log do CI mostra o motivo sem um traceback gigante no meio
         import traceback
         traceback.print_exc()
+        # o fim do log da compilação vai junto: é onde está o motivo de verdade
+        try:
+            logs = sorted((pasta_raiz() / "logs").glob("compilar-*.log"), key=lambda p: p.stat().st_mtime)
+            if logs:
+                linhas = logs[-1].read_text(encoding="utf-8", errors="replace").splitlines()
+                print(f"--- fim de {logs[-1].name} ({len(linhas)} linhas) ---", flush=True)
+                for linha in linhas[-120:]:
+                    print(linha[:500], flush=True)
+        except Exception as exc2:
+            print(f"(não consegui ler o log da compilação: {exc2})", flush=True)
         print(f"FALHOU: {exc}", flush=True)
         sys.exit(1)

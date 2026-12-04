@@ -1,0 +1,382 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gerador Lazer &amp; Sport</title>
+<link rel="icon" href="img/favicon.ico">
+<link rel="stylesheet" href="app.css">
+</head>
+<body class="fase-abrindo">
+
+<!-- ícones (um desenho só, usado em toda a tela) -->
+<svg xmlns="http://www.w3.org/2000/svg" class="sprite" aria-hidden="true">
+  <symbol id="i-raio" viewBox="0 0 24 24"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></symbol>
+  <symbol id="i-maquinas" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2.5"/><path d="M8 21h8M12 17v4"/></symbol>
+  <symbol id="i-relogio" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></symbol>
+  <symbol id="i-pc" viewBox="0 0 24 24"><path d="M20 16V7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9m16 0H4m16 0 1.28 2.55a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45L4 16"/></symbol>
+  <symbol id="i-sair" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></symbol>
+  <symbol id="i-wifi" viewBox="0 0 24 24"><path d="M5 12.55a11 11 0 0 1 14.08 0M1.42 9a16 16 0 0 1 21.16 0M8.53 16.11a6 6 0 0 1 6.95 0M12 20h.01"/></symbol>
+  <symbol id="i-sem-wifi" viewBox="0 0 24 24"><path d="M1 1l22 22M16.72 11.06A10.94 10.94 0 0 1 19 12.55M5 12.55a10.94 10.94 0 0 1 5.17-2.39M10.71 5.05A16 16 0 0 1 22.58 9M1.42 9a15.91 15.91 0 0 1 4.7-2.88M8.53 16.11a6 6 0 0 1 6.95 0M12 20h.01"/></symbol>
+  <symbol id="i-copiar" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2.5"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></symbol>
+  <symbol id="i-pasta" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></symbol>
+  <symbol id="i-ok" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+  <symbol id="i-alerta" viewBox="0 0 24 24"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0zM12 9v4M12 17h.01"/></symbol>
+  <symbol id="i-cadeado" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2.5"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></symbol>
+  <symbol id="i-cadeado-aberto" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2.5"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/></symbol>
+  <symbol id="i-olho" viewBox="0 0 24 24"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="i-olho-fechado" viewBox="0 0 24 24"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24M1 1l22 22"/></symbol>
+  <symbol id="i-seta-baixo" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+  <symbol id="i-seta" viewBox="0 0 24 24"><path d="M5 12h14M12 5l7 7-7 7"/></symbol>
+  <symbol id="i-voltar" viewBox="0 0 24 24"><path d="M19 12H5M12 19l-7-7 7-7"/></symbol>
+  <symbol id="i-busca" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></symbol>
+  <symbol id="i-atualizar" viewBox="0 0 24 24"><path d="M23 4v6h-6M1 20v-6h6M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></symbol>
+  <symbol id="i-usuario" viewBox="0 0 24 24"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></symbol>
+  <symbol id="i-baixar" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></symbol>
+  <symbol id="i-android" viewBox="0 0 24 24"><path d="M4 16.5a8 8 0 0 1 16 0V18H4zM7.6 6.4 6 3.6M16.4 6.4 18 3.6"/><path d="M9 13h.01M15 13h.01" stroke-width="2.6"/></symbol>
+  <symbol id="i-windows" viewBox="0 0 24 24"><path class="cheio" d="M3 5.6 10.4 4.5v7H3zM11.6 4.3 21 3v8.5h-9.4zM3 12.6h7.4v7L3 18.5zM11.6 12.6H21V21l-9.4-1.3z"/></symbol>
+  <symbol id="i-escudo" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/></symbol>
+  <symbol id="i-terminal" viewBox="0 0 24 24"><path d="M4 17l6-6-6-6M12 19h8"/></symbol>
+  <symbol id="i-mais" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></symbol>
+  <symbol id="i-brilho" viewBox="0 0 24 24"><path d="M12 3l1.9 5.8a2 2 0 0 0 1.3 1.3L21 12l-5.8 1.9a2 2 0 0 0-1.3 1.3L12 21l-1.9-5.8a2 2 0 0 0-1.3-1.3L3 12l5.8-1.9a2 2 0 0 0 1.3-1.3z"/></symbol>
+  <symbol id="i-local" viewBox="0 0 24 24"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></symbol>
+  <symbol id="i-etiqueta" viewBox="0 0 24 24"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82zM7 7h.01"/></symbol>
+  <symbol id="i-numero" viewBox="0 0 24 24"><path d="M4 9h16M4 15h16M10 3 8 21M16 3l-2 18"/></symbol>
+  <symbol id="i-caixa" viewBox="0 0 24 24"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16zM3.27 6.96 12 12.01l8.73-5.05M12 22.08V12"/></symbol>
+  <symbol id="i-ajustes" viewBox="0 0 24 24"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></symbol>
+</svg>
+
+<!-- fundo vivo (luzes que se movem devagar) -->
+<div class="fundo" aria-hidden="true">
+  <i class="luz luz-1"></i><i class="luz luz-2"></i><i class="luz luz-3"></i>
+  <i class="grade"></i>
+</div>
+
+<!-- ================= abrindo ================= -->
+<section id="tela-abrindo" class="tela">
+  <div class="abrindo">
+    <div class="pulso"><img src="img/icone-256.png" alt="" width="96" height="96"></div>
+    <p class="abrindo-nome">Gerador <span>Lazer &amp; Sport</span></p>
+    <p class="abrindo-texto">Conectando…</p>
+  </div>
+</section>
+
+<!-- ================= login ================= -->
+<section id="tela-login" class="tela">
+  <div class="login">
+    <div class="login-marca">
+      <div class="marca-topo">
+        <img src="img/icone-256.png" alt="" width="52" height="52">
+        <div><strong>Lazer &amp; Sport</strong><span>Brinquedos · Cenografia · Parques</span></div>
+      </div>
+      <h1>O jogo de cada máquina,<br><em>pronto em um clique.</em></h1>
+      <p class="login-sub">O Gerador cria o serial, embute no jogo, criptografa e entrega o arquivo pronto para instalar.</p>
+      <ul class="login-pontos">
+        <li><span class="ponto-ico"><svg><use href="#i-numero"/></svg></span><div><b>Um serial por máquina</b><small>Gerado e registrado na hora, sem planilha.</small></div></li>
+        <li><span class="ponto-ico"><svg><use href="#i-escudo"/></svg></span><div><b>Código protegido</b><small>Cada arquivo sai criptografado.</small></div></li>
+        <li><span class="ponto-ico"><svg><use href="#i-atualizar"/></svg></span><div><b>Sempre a última versão</b><small>Os jogos se atualizam sozinhos.</small></div></li>
+      </ul>
+      <div class="alvo-decor" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+    </div>
+
+    <form class="login-cartao vidro" id="form-login" autocomplete="off" novalidate>
+      <h2>Entrar</h2>
+      <p class="suave">Use a sua conta de administrador.</p>
+      <div class="faixa faixa-offline" id="login-offline" hidden>
+        <svg><use href="#i-sem-wifi"/></svg><span>Sem internet. O login precisa de conexão.</span>
+      </div>
+      <label class="campo">
+        <svg class="campo-ico"><use href="#i-usuario"/></svg>
+        <input type="text" id="login-usuario" placeholder=" " autocomplete="username" spellcheck="false" autocapitalize="off">
+        <span>Usuário</span>
+      </label>
+      <label class="campo">
+        <svg class="campo-ico"><use href="#i-cadeado"/></svg>
+        <input type="password" id="login-senha" placeholder=" " autocomplete="current-password">
+        <span>Senha</span>
+        <button type="button" class="campo-acao" id="login-olho" title="Mostrar a senha" tabindex="-1"><svg><use href="#i-olho"/></svg></button>
+      </label>
+      <p class="erro" id="login-erro" role="alert" hidden></p>
+      <button type="submit" class="btn btn-primario btn-grande" id="login-entrar">
+        <span class="btn-texto">Entrar</span><svg class="btn-seta"><use href="#i-seta"/></svg><i class="girando"></i>
+      </button>
+      <p class="rodape-login"><svg><use href="#i-cadeado"/></svg> Acesso restrito ao administrador · <span id="login-versao"></span></p>
+    </form>
+  </div>
+</section>
+
+<!-- ================= app ================= -->
+<section id="tela-app" class="tela">
+  <aside class="lateral">
+    <div class="lateral-marca">
+      <img src="img/icone-256.png" alt="" width="40" height="40">
+      <div><strong>Gerador</strong><span>Lazer &amp; Sport</span></div>
+    </div>
+    <nav class="nav" id="nav">
+      <button data-pagina="gerar" class="ativo"><svg><use href="#i-raio"/></svg><span>Gerar</span></button>
+      <button data-pagina="maquinas"><svg><use href="#i-maquinas"/></svg><span>Máquinas</span></button>
+      <button data-pagina="historico"><svg><use href="#i-relogio"/></svg><span>Histórico</span></button>
+      <button data-pagina="pc"><svg><use href="#i-pc"/></svg><span>Este PC</span><i class="nav-ponto" id="nav-pc-ponto" hidden></i></button>
+    </nav>
+    <div class="lateral-fim">
+      <button class="mini-cartao" id="sync-cartao" title="Atualizar os jogos agora">
+        <span class="sync-ico" id="sync-ico"><svg><use href="#i-atualizar"/></svg></span>
+        <span class="mini-texto"><b id="sync-titulo">Jogos</b><small id="sync-sub">—</small></span>
+      </button>
+      <div class="conta">
+        <span class="avatar" id="conta-avatar">?</span>
+        <span class="conta-texto"><b id="conta-nome">—</b><small id="conta-estado"><i class="bolinha"></i><span>Online</span></small></span>
+        <button class="btn-icone" id="btn-sair" title="Sair da conta"><svg><use href="#i-sair"/></svg></button>
+      </div>
+    </div>
+  </aside>
+
+  <main class="principal">
+    <div class="faixa faixa-offline faixa-topo" id="faixa-offline" hidden>
+      <svg><use href="#i-sem-wifi"/></svg>
+      <span><b>Sem internet.</b> Estou tentando reconectar sozinho. Dá para ver o histórico; gerar precisa de conexão.</span>
+      <button class="btn btn-fantasma btn-pequeno" id="btn-reconectar">Tentar agora</button>
+    </div>
+    <div id="avisos"></div>
+
+    <!-- ---------- GERAR ---------- -->
+    <div class="pagina ativa" id="pagina-gerar">
+      <!-- formulário -->
+      <div class="gerar-form" id="gerar-form">
+        <div class="gerar-esq">
+          <header class="cabecalho">
+            <div><h1>Gerar jogo</h1><p>Escolha o jogo, diga de quem é a máquina e pronto.</p></div>
+          </header>
+          <div class="secao-titulo"><span class="num">1</span>Qual jogo?</div>
+          <div class="jogos" id="jogos"></div>
+          <div class="secao-titulo"><span class="num">2</span>Para qual aparelho?</div>
+          <div class="versoes" id="versoes"></div>
+        </div>
+
+        <div class="gerar-dir vidro">
+          <div class="secao-titulo"><span class="num">3</span>De quem é a máquina?</div>
+          <div class="segmentado" id="seg-maquina">
+            <button data-valor="nova" class="ativo">Máquina nova</button>
+            <button data-valor="existe">Já existe</button>
+            <i class="seg-fundo"></i>
+          </div>
+          <div id="campos-nova">
+            <label class="campo">
+              <svg class="campo-ico"><use href="#i-local"/></svg>
+              <input type="text" id="g-estab" placeholder=" " maxlength="180" spellcheck="false">
+              <span>Estabelecimento</span>
+            </label>
+            <label class="campo">
+              <svg class="campo-ico"><use href="#i-etiqueta"/></svg>
+              <input type="text" id="g-apelido" placeholder=" " maxlength="80" spellcheck="false">
+              <span>Identificação (opcional) — ex.: Pista 2</span>
+            </label>
+          </div>
+          <div id="campos-existe" hidden>
+            <label class="campo">
+              <svg class="campo-ico"><use href="#i-numero"/></svg>
+              <input type="text" id="g-busca" placeholder=" " maxlength="24" spellcheck="false">
+              <span>Nº da máquina ou serial</span>
+            </label>
+            <p class="dica">Monta de novo o jogo de uma máquina que já tem serial (não cria outro).</p>
+          </div>
+
+          <div class="linha-opcao">
+            <span class="opcao-ico"><svg><use href="#i-escudo"/></svg></span>
+            <span class="opcao-texto"><b>Criptografar o jogo</b><small id="cripto-info">—</small></span>
+            <label class="chave"><input type="checkbox" id="g-cripto" checked><i></i></label>
+          </div>
+
+          <details class="avancado" id="avancado">
+            <summary><svg><use href="#i-ajustes"/></svg>Opções avançadas<svg class="seta"><use href="#i-seta-baixo"/></svg></summary>
+            <div class="linha-opcao">
+              <span class="opcao-texto"><b>Chave única desta máquina</b><small>Recompila o motor só para ela. Mais seguro, bem mais demorado.</small></span>
+              <label class="chave"><input type="checkbox" id="g-unica"><i></i></label>
+            </div>
+            <div class="pasta-linha">
+              <label class="campo campo-baixo">
+                <svg class="campo-ico"><use href="#i-pasta"/></svg>
+                <input type="text" id="g-pasta" placeholder=" " spellcheck="false">
+                <span>Salvar em</span>
+              </label>
+              <button class="btn btn-fantasma" id="btn-pasta" type="button">Escolher</button>
+            </div>
+          </details>
+
+          <p class="erro" id="gerar-erro" role="alert" hidden></p>
+          <button class="btn btn-primario btn-gerar" id="btn-gerar">
+            <svg><use href="#i-raio"/></svg><span id="btn-gerar-texto">Gerar APK</span><i class="brilho"></i>
+          </button>
+          <p class="dica centro" id="gerar-resumo">O arquivo sai pronto para instalar, com o serial dentro.</p>
+        </div>
+      </div>
+
+      <!-- andamento -->
+      <div class="gerar-andamento" id="gerar-andamento" hidden>
+        <div class="andamento vidro">
+          <div class="andamento-capa" id="and-capa"></div>
+          <div class="andamento-corpo">
+            <p class="sobre" id="and-sobre">Montando</p>
+            <h2 id="and-titulo">—</h2>
+            <ol class="passos" id="and-passos"></ol>
+            <div class="barra" id="and-barra"><i></i></div>
+            <div class="andamento-linha">
+              <span id="and-etapa">Começando…</span>
+              <span class="tempo" id="and-tempo">00:00</span>
+            </div>
+            <div class="aviso-calmo" id="and-demora" hidden>
+              <svg><use href="#i-info"/></svg>
+              <span>Isto só acontece <b>na primeira vez</b> neste PC. Pode deixar o programa aberto e fazer outra coisa — as próximas máquinas saem em poucos minutos.</span>
+            </div>
+            <div class="andamento-botoes">
+              <button class="btn btn-fantasma" id="btn-detalhes"><svg><use href="#i-terminal"/></svg>Ver detalhes</button>
+              <button class="btn btn-perigo-fantasma" id="btn-cancelar">Cancelar</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- pronto -->
+      <div class="gerar-pronto" id="gerar-pronto" hidden>
+        <div class="pronto vidro">
+          <div class="confete" id="confete" aria-hidden="true"></div>
+          <div class="pronto-selo"><svg viewBox="0 0 52 52"><circle cx="26" cy="26" r="23"/><path d="M15 27l8 8 15-17"/></svg></div>
+          <p class="sobre">Pronto para instalar</p>
+          <h2 id="pronto-jogo">—</h2>
+          <div class="pronto-numero"><small>Máquina</small><b id="pronto-numero">Nº 0000</b></div>
+          <button class="serial" id="pronto-serial" title="Copiar o serial"><span>—</span><svg><use href="#i-copiar"/></svg></button>
+          <div class="pronto-chips" id="pronto-chips"></div>
+          <p class="pronto-lembrete"><svg><use href="#i-etiqueta"/></svg><span id="pronto-lembrete">Escreva o Nº dentro da máquina.</span></p>
+          <div class="pronto-avisos" id="pronto-avisos"></div>
+          <div class="pronto-botoes">
+            <button class="btn btn-primario" id="pronto-abrir"><svg><use href="#i-pasta"/></svg>Abrir a pasta</button>
+            <button class="btn btn-fantasma" id="pronto-outra"><svg><use href="#i-mais"/></svg>Gerar outra máquina</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- deu errado -->
+      <div class="gerar-erro-tela" id="gerar-falha" hidden>
+        <div class="falha vidro">
+          <div class="falha-selo"><svg><use href="#i-alerta"/></svg></div>
+          <h2 id="falha-titulo">Não deu para montar</h2>
+          <p class="falha-texto" id="falha-texto"></p>
+          <div class="aviso-calmo" id="falha-maquina" hidden>
+            <svg><use href="#i-info"/></svg>
+            <span id="falha-maquina-texto"></span>
+          </div>
+          <div class="pronto-botoes">
+            <button class="btn btn-primario" id="falha-denovo"><svg><use href="#i-atualizar"/></svg>Tentar de novo</button>
+            <button class="btn btn-fantasma" id="falha-detalhes"><svg><use href="#i-terminal"/></svg>Ver detalhes</button>
+            <button class="btn btn-fantasma" id="falha-voltar">Voltar</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ---------- MÁQUINAS ---------- -->
+    <div class="pagina" id="pagina-maquinas">
+      <header class="cabecalho">
+        <div><h1>Máquinas</h1><p id="maq-sub">Todas as máquinas e os seriais delas.</p></div>
+        <div class="cabecalho-acoes">
+          <label class="busca"><svg><use href="#i-busca"/></svg><input type="search" id="maq-busca" placeholder="Buscar por Nº, serial, lugar…" spellcheck="false"></label>
+          <button class="btn-icone btn-icone-borda" id="maq-atualizar" title="Atualizar"><svg><use href="#i-atualizar"/></svg></button>
+        </div>
+      </header>
+      <div class="tabela-caixa vidro">
+        <table class="tabela">
+          <thead><tr><th class="c-num">Nº</th><th>Serial</th><th>Jogo</th><th>Estabelecimento</th><th>Identificação</th><th>Último arquivo</th><th class="c-acao"></th></tr></thead>
+          <tbody id="maq-corpo"></tbody>
+        </table>
+        <div class="vazio" id="maq-vazio" hidden></div>
+      </div>
+    </div>
+
+    <!-- ---------- HISTÓRICO ---------- -->
+    <div class="pagina" id="pagina-historico">
+      <header class="cabecalho">
+        <div><h1>Histórico</h1><p>O que este computador já montou.</p></div>
+        <div class="cabecalho-acoes">
+          <button class="btn btn-fantasma" id="hist-pasta"><svg><use href="#i-pasta"/></svg>Abrir a pasta dos jogos</button>
+        </div>
+      </header>
+      <div class="tabela-caixa vidro">
+        <table class="tabela">
+          <thead><tr><th>Quando</th><th class="c-num">Nº</th><th>Serial</th><th>Jogo</th><th>Tipo</th><th>Estabelecimento</th><th class="c-acao"></th></tr></thead>
+          <tbody id="hist-corpo"></tbody>
+        </table>
+        <div class="vazio" id="hist-vazio" hidden></div>
+      </div>
+    </div>
+
+    <!-- ---------- ESTE PC ---------- -->
+    <div class="pagina" id="pagina-pc">
+      <header class="cabecalho">
+        <div><h1>Este PC</h1><p>O Gerador cuida de tudo sozinho. Aqui dá para adiantar ou conferir.</p></div>
+      </header>
+      <div class="pc-grade">
+        <div class="cartao vidro">
+          <div class="cartao-topo"><span class="cartao-ico"><svg><use href="#i-caixa"/></svg></span>
+            <div><h3>Ferramentas</h3><p>Java, Android e Godot ficam numa pasta do Gerador. Nada é instalado no Windows.</p></div></div>
+          <ul class="checklist" id="pc-itens"></ul>
+          <div class="cartao-botoes">
+            <button class="btn btn-fantasma" id="pc-preparar"><svg><use href="#i-baixar"/></svg>Baixar tudo agora</button>
+            <button class="btn btn-fantasma" id="pc-pasta"><svg><use href="#i-pasta"/></svg>Pasta do Gerador</button>
+            <span class="suave" id="pc-livre"></span>
+          </div>
+        </div>
+
+        <div class="cartao vidro">
+          <div class="cartao-topo"><span class="cartao-ico"><svg><use href="#i-escudo"/></svg></span>
+            <div><h3>Chaves de criptografia</h3><p>Cada máquina sai com uma das chaves deste PC. A primeira o Gerador prepara sozinho ao gerar; aqui você completa as outras (poucos minutos cada).</p></div></div>
+          <div class="pool" id="pc-pool"></div>
+          <div class="cartao-botoes">
+            <button class="btn btn-fantasma" id="pc-compilar"><svg><use href="#i-escudo"/></svg>Completar as marcadas</button>
+          </div>
+        </div>
+
+        <div class="cartao vidro cartao-largo">
+          <div class="cartao-topo"><span class="cartao-ico"><svg><use href="#i-terminal"/></svg></span>
+            <div><h3>Detalhes técnicos</h3><p>O que o Gerador está fazendo, linha a linha. Útil se algo der errado.</p></div>
+            <button class="btn btn-fantasma btn-pequeno" id="pc-logs"><svg><use href="#i-pasta"/></svg>Pasta de logs</button></div>
+          <pre class="console" id="console"></pre>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <!-- tarefa em andamento (quando não é a tela do GERAR) -->
+  <div class="doca" id="doca" hidden>
+    <i class="girando"></i>
+    <div class="doca-texto"><b id="doca-titulo">—</b><small id="doca-etapa">—</small></div>
+    <div class="barra barra-fina" id="doca-barra"><i></i></div>
+    <button class="btn btn-fantasma btn-pequeno" id="doca-cancelar">Cancelar</button>
+  </div>
+</section>
+
+<!-- gaveta de detalhes (log) -->
+<div class="gaveta" id="gaveta" hidden>
+  <div class="gaveta-topo"><b><svg><use href="#i-terminal"/></svg>Detalhes</b><button class="btn-icone" id="gaveta-fechar"><svg><use href="#i-x"/></svg></button></div>
+  <pre class="console" id="console-gaveta"></pre>
+</div>
+
+<!-- diálogo -->
+<div class="veu" id="veu" hidden>
+  <div class="dialogo vidro" role="dialog" aria-modal="true">
+    <div class="dialogo-ico" id="dlg-ico"><svg><use href="#i-info"/></svg></div>
+    <h3 id="dlg-titulo">—</h3>
+    <p id="dlg-texto"></p>
+    <div class="dialogo-botoes">
+      <button class="btn btn-fantasma" id="dlg-nao">Cancelar</button>
+      <button class="btn btn-primario" id="dlg-sim">Continuar</button>
+    </div>
+  </div>
+</div>
+
+<div class="avisos-flutuantes" id="toasts"></div>
+
+<script src="app.js"></script>
+</body>
+</html>

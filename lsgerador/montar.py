@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import VERSAO
-from .chaves import (TAMANHO_POOL_PADRAO, chave_do_serial, digital_da_chave, indice_pool, pool_de)
+from .chaves import (TAMANHO_POOL_PADRAO, chave_do_serial, chave_pool, digital_da_chave, indice_pool, pool_de)
 from .compilar import compilar_template
 from .fonte import preparar_fonte
 from .ferramentas import ALIAS_ASSINATURA
@@ -95,7 +95,7 @@ def ler_historico(pastas, limite=500):
 
 class Montador:
     def __init__(self, site, ferramentas, pastas, config, log=print, progresso=None, cancelar=None,
-                 godot_cmd=None, compilar_fn=None, trava_fonte=None):
+                 godot_cmd=None, compilar_fn=None, trava_fonte=None, passo=None):
         self.site = site
         self.fer = ferramentas
         self.p = pastas
@@ -106,9 +106,13 @@ class Montador:
         self._godot_cmd = godot_cmd  # testes: um "Godot" de mentira
         self._compilar_fn = compilar_fn or compilar_template  # testes: compilação de mentira
         self._trava_fonte = trava_fonte  # evita baixar o mesmo código ao mesmo tempo que a sincronização
+        self._passo = passo  # a tela acompanha: "pc", "cripto", "serial", "codigo", "montar", "conferir"
+        self.ultima_licenca = None  # a máquina desta montagem (para a tela oferecer "tentar de novo")
 
-    def _etapa(self, texto):
+    def _etapa(self, texto, passo=None):
         self.log(f"── {texto}")
+        if passo and self._passo:
+            self._passo(passo)
         if self.progresso:
             self.progresso(texto, 0, 0)
 
@@ -131,31 +135,54 @@ class Montador:
             chave = chave_do_serial(mestra, serial)
             digital = digital_da_chave(chave)
             if not self.fer.tem_template(motor, plataforma, digital):
-                self._etapa("Compilando o motor com a chave única desta máquina (pode demorar)")
+                self._etapa("Compilando o motor com a chave única desta máquina (pode demorar)", "cripto")
                 self._compilar_fn(self.fer, motor, plataforma, chave)
         else:
             pares = self._pool_compilado(mestra, motor, plataforma)
-            if not pares:
-                raise ErroGerador("O pool de criptografia sumiu deste PC. Compile em “Preparar este PC”.")
+            if not pares:  # alguém apagou a pasta no meio do caminho: refaz a primeira chave
+                self._garantir_pool(mestra, motor, plataforma)
+                pares = self._pool_compilado(mestra, motor, plataforma)
             chave, digital = pares[indice_pool(serial, len(pares))]
         template = self.fer.template_por_digital(motor, plataforma, digital)
         if not template.exists():
-            raise ErroGerador("O template da criptografia não está onde devia. "
-                              "Compile de novo em “Preparar este PC”.")
+            raise ErroGerador("O motor criptografado não ficou onde devia depois de compilar. "
+                              "Tente de novo; se repetir, mande o log da pasta “logs”.")
         return chave, digital, template
+
+    def _garantir_pool(self, mestra: str, motor: str, plataforma: str):
+        """Sem nenhuma chave do pool compilada neste PC: compila a PRIMEIRA aqui mesmo.
+
+        Acontece na primeira montagem de cada motor (ou quando a chave do site
+        muda). Demora, mas é uma vez só -- e a pessoa não precisa ir a outra
+        tela nem entender o que é "pool". As outras chaves do pool entram
+        depois, em “Este PC”, e aí cada uma leva poucos minutos.
+        """
+        if self._pool_compilado(mestra, motor, plataforma):
+            return
+        alvo = "Android" if plataforma == "android" else "Windows"
+        self._etapa(f"Preparando a criptografia do Godot {motor} para {alvo} "
+                    "(só na primeira vez neste PC — pode levar de 30 min a 1 h)", "cripto")
+        self._compilar_fn(self.fer, motor, plataforma, chave_pool(mestra, 0))
+        if not self._pool_compilado(mestra, motor, plataforma):
+            raise ErroGerador(f"Compilei o motor do Godot {motor} mas ele não apareceu na pasta de templates. "
+                              "Tente de novo; se repetir, mande o log da pasta “logs”.")
 
     def montar(self, pedido: Pedido) -> Resultado:
         v = pedido.variante
         motor, plataforma = v["motor"], v["plataforma"]
         avisos = []
+        self.ultima_licenca = None
 
-        # 1. o PC está pronto?
-        self._etapa("Conferindo o PC")
+        # 1. o PC está pronto? (se faltar alguma ferramenta, baixa agora -- uma vez só)
+        self._etapa("Conferindo o PC", "pc")
         if self._godot_cmd is None:
             falta = self.fer.pronto_para_montar(motor, plataforma)
             if falta:
-                raise ErroGerador("Falta preparar este PC: " + ", ".join(falta) +
-                                  ". Vá na aba “Preparar este PC” e clique em “Preparar para montar”.")
+                self._etapa("Baixando o que falta neste PC (" + ", ".join(falta) + ") — só na primeira vez", "pc")
+                self.fer.preparar_para(motor, plataforma)
+                falta = self.fer.pronto_para_montar(motor, plataforma)
+                if falta:
+                    raise ErroGerador("Não consegui preparar este PC: ainda falta " + ", ".join(falta) + ".")
             godot_cmd = [self.fer.godot(motor)]
         else:
             godot_cmd = list(self._godot_cmd)
@@ -166,7 +193,7 @@ class Montador:
         mestra = ""
         template_oficial = None
         if pedido.criptografar:
-            self._etapa("Conferindo a criptografia")
+            self._etapa("Conferindo a criptografia", "cripto")
             resp = self.site.chave()
             mestra = (resp.get("chave") or "").lower()
             if not re.fullmatch(r"[0-9a-f]{64}", mestra):
@@ -174,14 +201,12 @@ class Montador:
                                   "GERADOR_CHAVE_CRIPTO no site: 64 caracteres de 0-9 e a-f).")
             if resp.get("digital") and resp["digital"] != digital_da_chave(mestra):
                 raise ErroGerador("A chave recebida do site não confere com a digital dele.")
-            # no modo pool, o PC precisa já ter o pool compilado PARA ESTA chave-mestra
-            # (se o pool está vazio é porque não compilou ou a chave do site mudou)
-            if pedido.modo_chave != "unica" and not self._pool_compilado(mestra, motor, plataforma):
-                raise ErroGerador(
-                    f"Este PC ainda não tem o pool de criptografia do Godot {motor} para "
-                    f"{'Android' if plataforma == 'android' else 'Windows'} (ou a chave do site mudou). "
-                    "Vá em “Preparar este PC” e clique em “Compilar a criptografia” (uma vez só). "
-                    "Ou marque “chave única” nesta montagem.")
+            # no modo pool, o PC precisa ter pelo menos UMA chave do pool compilada para
+            # ESTA chave-mestra. Se não tem (primeira vez, ou a chave do site mudou),
+            # compila agora -- ANTES de gastar um serial, para um erro aqui não deixar
+            # uma máquina criada à toa no site.
+            if pedido.modo_chave != "unica":
+                self._garantir_pool(mestra, motor, plataforma)
         else:
             template_oficial = self.fer.template_oficial(motor, plataforma)
             if template_oficial is None:
@@ -193,13 +218,14 @@ class Montador:
         if pedido.nova:
             if not pedido.estabelecimento.strip():
                 raise ErroGerador("Digite o nome do estabelecimento.")
-            self._etapa("Gerando o serial da máquina no site")
+            self._etapa("Gerando o serial da máquina no site", "serial")
             lic = self.site.criar_licenca(pedido.jogo, pedido.estabelecimento.strip(), pedido.apelido.strip())
         else:
-            self._etapa("Procurando a máquina no site")
+            self._etapa("Procurando a máquina no site", "serial")
             lic = self.site.buscar_licenca(pedido.busca)
             if lic.get("jogo") and lic["jogo"] != pedido.jogo:
                 raise ErroGerador(f"Esse serial é do jogo “{lic.get('jogo_titulo') or lic['jogo']}”, não deste.")
+        self.ultima_licenca = lic
         serial = lic["serial"]
         validar(serial)
         numero = lic.get("numero_maquina")
@@ -226,7 +252,7 @@ class Montador:
         numero = lic.get("numero_maquina")
 
         # 4. o código
-        self._etapa("Baixando o código do jogo")
+        self._etapa("Baixando o código do jogo", "codigo")
         if self._trava_fonte is not None:
             with self._trava_fonte:  # não colidir com a sincronização em segundo plano
                 projeto, commit = preparar_fonte(self.site, v, self.p, self.log, self.progresso, self.cancelar)
@@ -265,7 +291,7 @@ class Montador:
             env["GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD"] = self.config.senha_da_assinatura()
 
         try:
-            self._etapa("Gravando o serial (hash) e ligando a criptografia")
+            self._etapa("Gravando o serial (hash) e ligando a criptografia", "montar")
             arq_licenca.write_text(conteudo_licenca_local(motor, hash_hex, sal), encoding="utf-8", newline="\n")
             texto = original_presets.decode("utf-8")
             novo = aplicar_montagem(
@@ -311,7 +337,7 @@ class Montador:
                 credenciais.write_bytes(original_credenciais)
 
         # 8. confere e registra
-        self._etapa("Conferindo o arquivo pronto")
+        self._etapa("Conferindo o arquivo pronto", "conferir")
         rel = verificar(temporario, plataforma, motor, bool(chave), hash_hex, sal)
         self.log(rel.texto())
         if not rel.ok:

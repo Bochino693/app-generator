@@ -1,0 +1,746 @@
+"""O cérebro do Gerador, sem tela: conta, internet, sincronização e as tarefas.
+
+A tela (pasta web/) só MOSTRA o que este módulo diz e pede as coisas pelo
+servidor local (servidor.py). Tudo aqui roda -- e é testado -- sem janela.
+
+Regras que valem aqui:
+  * nada aparece sem login; e por enquanto só o SUPERADMINISTRADOR entra;
+  * o login precisa de internet;
+  * queda de internet NÃO desloga: o app abre com os dados salvos e volta
+    sozinho quando a conexão volta;
+  * os jogos são sincronizados em segundo plano, para nunca ficarem velhos;
+  * GERAR resolve sozinho o que faltar no PC (ferramentas e criptografia).
+"""
+from __future__ import annotations
+
+import collections
+import os
+import queue
+import shutil
+import subprocess
+import threading
+import time
+import traceback
+import webbrowser
+from pathlib import Path
+
+from . import NOME, VERSAO
+from .compilar import compilar_pool, compilar_template
+from .config import SITE_PADRAO, caminho_problematico
+from .ferramentas import Ferramentas
+from .fonte import preparar_fonte
+from .montar import Montador, Pedido, ler_historico
+from .site import ErroSite, SemInternet, Site, versao_ok
+from .util import Cancelado, ErroGerador, eh_windows, tamanho_legivel
+
+COMBINACOES = [("3.6", "android"), ("3.6", "windows"), ("4.6.1", "android"), ("4.6.1", "windows")]
+
+#: De quanto em quanto tempo o app reconfere os jogos no GitHub enquanto fica aberto
+#: (o GERAR sempre confere na hora; isto só adianta o download).
+INTERVALO_SYNC = 30 * 60
+INTERVALO_SYNC_PENDENTE = 5 * 60
+
+SO_SUPER = "Por enquanto só o superadministrador pode entrar no Gerador."
+LOGIN_SEM_INTERNET = "O login precisa de internet. Conecte e tente de novo."
+
+#: Os passos do GERAR, na ordem em que a tela mostra.
+PASSOS_GERAR = [
+    ("pc", "Este PC"),
+    ("cripto", "Criptografia"),
+    ("serial", "Serial"),
+    ("codigo", "Código do jogo"),
+    ("montar", "Montagem"),
+    ("conferir", "Conferência"),
+]
+
+
+def rotulo_plataforma(plataforma: str) -> str:
+    return "APK" if plataforma == "android" else "EXE"
+
+
+class Nucleo:
+    def __init__(self, pastas, conf, fabrica_site=Site, auto_sincronizar=True, vigiar_conexao=True,
+                 godot_cmd=None, compilar_fn=None):
+        self.pastas = pastas
+        self.conf = conf
+        self._fabrica_site = fabrica_site
+        self.site = fabrica_site(self._base_do_site(), conf["token"])
+        self.auto_sincronizar = auto_sincronizar
+        self._vigiar_conexao = vigiar_conexao
+        self._godot_cmd = godot_cmd        # testes: um Godot de mentira
+        self._compilar_fn = compilar_fn    # testes: compilação de mentira
+
+        self.fase = "abrindo"              # abrindo | login | app
+        self.eu = None
+        self.jogos = []
+        self.online = None                 # None (ainda não sei) | True | False
+        self.modo_offline = False
+        self.tarefa = None                 # o que está rodando (dict) ou None
+        self.resultado = None              # o último arquivo montado (dict)
+        self.sync = {"ativo": False, "feitos": 0, "total": 0, "quando": "", "pendente": False}
+        self.dialogo_pasta = None          # a janela ensina a abrir o "escolher pasta" nativo
+
+        self.cancelar = threading.Event()
+        self.trava_fonte = threading.Lock()
+        self._trava = threading.RLock()
+        self._cancelar_sync = threading.Event()
+        self._sync_thread = None
+        self._fim = threading.Event()
+        self._ouvintes = set()
+        self._log = collections.deque(maxlen=3000)
+        self._n_tarefa = 0
+        self._ultimo_prog = 0.0
+        self._maquinas_cache = None
+        self._ultima_sync = 0.0            # quando a última sincronização começou (relógio monotônico)
+
+    def _base_do_site(self) -> str:
+        return os.environ.get("LSGERADOR_SITE", "").strip() or self.conf["site"] or SITE_PADRAO
+
+    # ================================================================ eventos (a tela escuta)
+    def assinar(self):
+        fila = queue.Queue(maxsize=5000)
+        with self._trava:
+            self._ouvintes.add(fila)
+        return fila
+
+    def desassinar(self, fila):
+        with self._trava:
+            self._ouvintes.discard(fila)
+
+    def ouvintes(self) -> int:
+        with self._trava:
+            return len(self._ouvintes)
+
+    def emitir(self, tipo, dados=None):
+        with self._trava:
+            filas = list(self._ouvintes)
+        for fila in filas:
+            try:
+                fila.put_nowait((tipo, dados))
+            except queue.Full:  # tela travada: descarta em vez de segurar o trabalho
+                pass
+
+    def mudou(self):
+        """Algo que a tela mostra mudou: ela pede o estado de novo."""
+        self.emitir("estado")
+
+    def log(self, texto):
+        texto = str(texto)
+        hora = time.strftime("%H:%M:%S")
+        for linha in texto.splitlines() or [""]:
+            self._log.append(f"{hora}  {linha}")
+            self.emitir("log", {"t": f"{hora}  {linha}"})
+        try:
+            self.pastas.logs.mkdir(parents=True, exist_ok=True)
+            arquivo = self.pastas.logs / "gerador.log"
+            if arquivo.exists() and arquivo.stat().st_size > 2_000_000:
+                os.replace(arquivo, arquivo.with_suffix(".log.1"))
+            with open(arquivo, "a", encoding="utf-8", errors="replace") as f:
+                f.write(f"{time.strftime('%d/%m/%Y')} {hora}  {texto}\n")
+        except OSError:
+            pass
+
+    def linhas_do_log(self, limite=400):
+        return list(self._log)[-limite:]
+
+    def progresso(self, etapa, feito=0, total=0):
+        agora = time.monotonic()
+        with self._trava:
+            t = self.tarefa
+            if t is None:
+                return
+            mudou_etapa = t["etapa"] != etapa
+            t["etapa"], t["feito"], t["total"] = etapa, int(feito or 0), int(total or 0)
+            if not mudou_etapa and agora - self._ultimo_prog < 0.12:
+                return
+            self._ultimo_prog = agora
+            dados = {"etapa": etapa, "feito": t["feito"], "total": t["total"], "passo": t["passo"]}
+        self.emitir("progresso", dados)
+
+    def _passo(self, chave):
+        with self._trava:
+            t = self.tarefa
+            if t is None or t["passo"] == chave:
+                return
+            t["passo"] = chave
+        self.emitir("progresso", {"etapa": t["etapa"], "feito": 0, "total": 0, "passo": chave})
+
+    # ================================================================ estado (o retrato que a tela desenha)
+    def ferramentas(self, quieto=False):
+        if quieto:
+            return Ferramentas(self.pastas, self.conf, log=lambda _t: None)
+        return Ferramentas(self.pastas, self.conf, log=self.log, progresso=self.progresso, cancelar=self.cancelar)
+
+    def _tamanho_pool(self) -> int:
+        try:
+            n = int(str(self.conf["tamanho_pool"]).strip())
+        except (TypeError, ValueError):
+            n = 0
+        return n if n > 0 else 8
+
+    def estado(self) -> dict:
+        fer = self.ferramentas(quieto=True)
+        jogos = []
+        for j in self.jogos or []:
+            variantes = []
+            for v in j.get("variantes", []):
+                try:
+                    pool = len(fer.digitais_compiladas(v["motor"], v["plataforma"]))
+                    falta = fer.pronto_para_montar(v["motor"], v["plataforma"])
+                except (KeyError, OSError):
+                    pool, falta = 0, ["?"]
+                variantes.append({
+                    "id": v["id"], "nome": v.get("nome", v["id"]), "motor": v.get("motor", ""),
+                    "plataforma": v.get("plataforma", ""), "aparelho": v.get("aparelho", ""),
+                    "pool": pool, "pc_pronto": not falta,
+                })
+            jogos.append({
+                "slug": j.get("slug", ""), "titulo": j.get("titulo", ""), "maquina": j.get("maquina", ""),
+                "cor": j.get("cor") or "#2f8bff", "variantes": variantes,
+                "sem_montagem": j.get("sem_montagem", ""),
+            })
+        eu = self.eu or {}
+        avisos = []
+        if self.fase == "app":
+            if eu and not versao_ok(eu.get("versao_minima_app", "0")):
+                avisos.append({"tipo": "versao", "texto": "Saiu uma versão nova do Gerador e esta não funciona "
+                                                          "mais com o site. Baixe a nova para continuar."})
+            if eu and not eu.get("chave_configurada", True):
+                avisos.append({"tipo": "chave", "texto": "O site ainda não tem a chave da criptografia "
+                                                         "configurada. Sem ela só dá para montar sem criptografia."})
+        problema = caminho_problematico(self.pastas.raiz)
+        if problema:
+            avisos.append({"tipo": "pasta", "texto": f"A pasta do Gerador {problema}; o Godot pode se perder. "
+                                                     "O ideal é C:\\LazerSport\\gerador."})
+        try:
+            livre = shutil.disk_usage(self.pastas.raiz).free
+        except OSError:
+            livre = 0
+        with self._trava:
+            tarefa = dict(self.tarefa) if self.tarefa else None
+            sync = dict(self.sync)
+        n_pool = self._tamanho_pool()
+        return {
+            "app": {"nome": NOME, "versao": VERSAO, "windows": eh_windows()},
+            "fase": self.fase,
+            "usuario": self.conf["usuario"] or "",
+            "nome": eu.get("nome") or eu.get("usuario") or self.conf["usuario"] or "",
+            "online": self.online,
+            "offline": self.modo_offline,
+            "jogos": jogos,
+            "prefs": {
+                "jogo": self.conf["ultimo_jogo"] or "",
+                "variante": self.conf["ultima_variante"] or "",
+                "estabelecimento": self.conf["ultimo_estabelecimento"] or "",
+                "pasta_saida": str(self.conf.pasta_de_saida()),
+                "modo_chave": self.conf["modo_chave"] or "pool",
+            },
+            "tarefa": tarefa,
+            "sync": sync,
+            "avisos": avisos,
+            "resultado": self.resultado,
+            "pc": {
+                "itens": [{"nome": nome, "ok": bool(ok)} for nome, ok in fer.estado().items()],
+                "pool": [{"motor": m, "plataforma": p, "compiladas": len(fer.digitais_compiladas(m, p)),
+                          "tamanho": n_pool} for m, p in COMBINACOES],
+                "raiz": str(self.pastas.raiz),
+                "livre": tamanho_legivel(livre) if livre else "",
+            },
+        }
+
+    # ================================================================ conta
+    def iniciar(self):
+        """Ao abrir: com login salvo, confere no site; sem login, vai para a tela de entrar."""
+        if self._vigiar_conexao:
+            threading.Thread(target=self._vigia, daemon=True, name="ls-vigia").start()
+        if not self.conf["token"]:
+            self.fase = "login"
+            self.mudou()
+            return
+        threading.Thread(target=self._retomar, daemon=True, name="ls-retomar").start()
+
+    def _retomar(self):
+        try:
+            eu, jogos = self.site.eu(), self.site.jogos()
+        except SemInternet:
+            self._sem_internet_ao_abrir()
+        except ErroSite as exc:
+            self.log(f"O site não aceitou o login salvo ({exc}).")
+            self._esquecer_login()
+            self.fase = "login"
+        except Exception as exc:  # nunca travar na tela de abertura
+            self.log(traceback.format_exc())
+            self.log(f"Erro inesperado ao abrir: {exc}")
+            self._esquecer_login()
+            self.fase = "login"
+        else:
+            erro = self._sessao_ok(eu, jogos)
+            if erro:
+                self.log(erro)
+        self.mudou()
+
+    def _sem_internet_ao_abrir(self):
+        self.online = False
+        cache = dict(self.conf["cache_eu"] or {})
+        if self.conf["token"] and cache.get("superusuario"):
+            self.log("Sem internet: abrindo com os dados salvos.")
+            self.eu = cache
+            self.jogos = list(self.conf["cache_jogos"] or [])
+            self.modo_offline = True
+            self.fase = "app"
+        else:
+            self.fase = "login"
+
+    def _sessao_ok(self, eu, jogos) -> str:
+        """Entra no app. Devolve "" se entrou, ou o motivo de não entrar."""
+        if not (eu or {}).get("superusuario"):  # o site também exige; aqui é a segunda tranca
+            self._esquecer_login()
+            self.fase = "login"
+            return SO_SUPER
+        self.eu, self.jogos = eu, jogos or []
+        self.online = True
+        self.modo_offline = False
+        self.fase = "app"
+        try:  # para conseguir abrir sem internet da próxima vez
+            self.conf["cache_eu"] = self.eu
+            self.conf["cache_jogos"] = self.jogos
+            self.conf.salvar()
+        except OSError:
+            pass
+        if not self.eu.get("github_configurado", True):
+            self.log("Aviso: o site está sem o token do GitHub; só código de repositório público baixa.")
+        self.sincronizar()
+        return ""
+
+    def entrar(self, usuario, senha) -> dict:
+        usuario = (usuario or "").strip()
+        if not usuario or not senha:
+            return {"ok": False, "erro": "Digite o usuário e a senha."}
+        site = self._fabrica_site(self._base_do_site())
+        try:
+            site.entrar(usuario, senha)
+            eu, jogos = site.eu(), site.jogos()
+        except SemInternet:
+            self._definir_online(False)
+            return {"ok": False, "offline": True, "erro": LOGIN_SEM_INTERNET}
+        except ErroSite as exc:
+            self._definir_online(True)
+            texto = str(exc)
+            if exc.status in (400, 401) and "senha" not in texto.lower():
+                texto = "Usuário ou senha incorretos."
+            return {"ok": False, "erro": texto}
+        if not (eu or {}).get("superusuario"):
+            try:
+                site.sair()
+            except ErroSite:
+                pass
+            return {"ok": False, "erro": SO_SUPER}
+        self.site = site
+        self.conf["usuario"] = usuario
+        self.conf["token"] = site.token
+        try:
+            self.conf.salvar()
+        except OSError:
+            pass
+        self._sessao_ok(eu, jogos)
+        self.log(f"Entrou: {self.eu.get('nome') or usuario}.")
+        self.mudou()
+        return {"ok": True}
+
+    def sair(self) -> dict:
+        if self.tarefa:
+            return {"ok": False, "erro": "Espere terminar o que está rodando (ou cancele) antes de sair."}
+        try:
+            self.site.sair()
+        except ErroSite:
+            pass
+        self._esquecer_login()
+        self.fase = "login"
+        self.mudou()
+        return {"ok": True}
+
+    def _esquecer_login(self):
+        self._cancelar_sync.set()
+        self.site.token = ""
+        self.conf["token"] = ""
+        try:
+            self.conf.salvar()
+        except OSError:
+            pass
+        self.eu, self.jogos = None, []
+        self.modo_offline = False
+        self.resultado = None
+        self._maquinas_cache = None
+
+    # ================================================================ internet
+    def _definir_online(self, ligado: bool):
+        antes = self.online
+        self.online = bool(ligado)
+        if ligado:
+            self.modo_offline = False
+        if antes != self.online:
+            self.mudou()
+
+    def reconectar(self) -> dict:
+        """Fala com o site de novo (o botão da faixa "sem internet" e o vigia chamam)."""
+        if not self.conf["token"]:
+            self.fase = "login"
+            self.mudou()
+            return {"ok": False, "erro": "Entre na sua conta."}
+        try:
+            eu, jogos = self.site.eu(), self.site.jogos()
+        except SemInternet as exc:
+            self._definir_online(False)
+            return {"ok": False, "offline": True, "erro": str(exc)}
+        except ErroSite as exc:
+            if exc.status in (401, 403):
+                self._esquecer_login()
+                self.fase = "login"
+                self.mudou()
+                return {"ok": False, "erro": "Seu login venceu. Entre de novo."}
+            return {"ok": False, "erro": str(exc)}
+        erro = self._sessao_ok(eu, jogos)
+        self.mudou()
+        return {"ok": not erro, "erro": erro}
+
+    def _vigia(self):
+        """Sem internet, tenta voltar sozinho de tempos em tempos (sem ninguém clicar)."""
+        while not self._fim.wait(20):
+            try:
+                if self.fase == "app" and self.online is False and self.conf["token"] and not self.tarefa:
+                    if self.site.alcancavel(4):
+                        self.log("A internet voltou: reconectando…")
+                        self.reconectar()
+                elif self.fase == "login" and self.online is False:
+                    if self.site.alcancavel(4):
+                        self._definir_online(True)
+                elif self.fase == "app" and self.online and not self.tarefa and self.auto_sincronizar:
+                    # app aberto o dia todo: reconfere os jogos no GitHub de tempos em tempos
+                    espera = INTERVALO_SYNC_PENDENTE if self.sync.get("pendente") else INTERVALO_SYNC
+                    if time.monotonic() - self._ultima_sync >= espera:
+                        self.sincronizar()
+            except Exception:  # o vigia nunca pode derrubar o app
+                pass
+
+    # ================================================================ sincronização dos jogos
+    def sincronizar(self, forcar=False) -> dict:
+        """Baixa/atualiza o código de todas as versões em segundo plano.
+
+        Roda sozinha ao entrar e a cada reconexão. O cache é por commit: o
+        que já está atual não baixa nada. Não trava a tela e cede a vez ao
+        GERAR pela trava_fonte.
+        """
+        if not (self.auto_sincronizar or forcar):
+            return {"ok": False, "erro": ""}
+        if self.modo_offline or self.online is False or not self.site.token:
+            return {"ok": False, "offline": True, "erro": "Sem internet. A atualização dos jogos precisa de conexão."}
+        if self._sync_thread is not None and self._sync_thread.is_alive():
+            return {"ok": True}
+        variantes = [v for j in (self.jogos or []) for v in j.get("variantes", [])]
+        if not variantes:
+            return {"ok": True}
+        self._cancelar_sync.clear()
+        self._ultima_sync = time.monotonic()
+        with self._trava:
+            self.sync.update(ativo=True, feitos=0, total=len(variantes), pendente=False)
+
+        def _trabalho():
+            site = self.site
+            feitos = 0
+            completo = True
+            for v in variantes:
+                if self._cancelar_sync.is_set() or site is not self.site:
+                    completo = False
+                    break
+                try:
+                    with self.trava_fonte:
+                        if self._cancelar_sync.is_set():
+                            completo = False
+                            break
+                        preparar_fonte(site, v, self.pastas, lambda _t: None, cancelar=self._cancelar_sync)
+                    feitos += 1
+                except Cancelado:
+                    completo = False
+                    break
+                except SemInternet:
+                    self.log("Atualização dos jogos pausada: sem internet. Continua quando a conexão voltar.")
+                    self._definir_online(False)
+                    completo = False
+                    break
+                except Exception as exc:  # um jogo com problema não pode parar os outros
+                    completo = False
+                    self.log(f"Não consegui atualizar “{v.get('nome', v.get('id', '?'))}”: {exc}")
+                with self._trava:
+                    self.sync["feitos"] = feitos
+                self.mudou()
+            with self._trava:
+                self.sync["ativo"] = False
+                self.sync["pendente"] = not completo
+                if completo:
+                    self.sync["quando"] = time.strftime("%H:%M")
+            if completo:
+                self.log(f"Jogos atualizados ({feitos} de {len(variantes)}).")
+            self.mudou()
+
+        self._sync_thread = threading.Thread(target=_trabalho, daemon=True, name="ls-sync")
+        self._sync_thread.start()
+        self.mudou()
+        return {"ok": True}
+
+    # ================================================================ tarefas (uma por vez)
+    def _iniciar_tarefa(self, tipo, titulo, func, passos=None) -> dict:
+        with self._trava:
+            if self.tarefa is not None:
+                return {"ok": False, "erro": "Espere terminar o que está rodando (ou cancele)."}
+            self._n_tarefa += 1
+            self.cancelar.clear()
+            self.tarefa = {
+                "id": self._n_tarefa, "tipo": tipo, "titulo": titulo, "etapa": titulo, "feito": 0, "total": 0,
+                "inicio": time.time(), "passo": None,
+                "passos": [{"chave": c, "nome": n} for c, n in (passos or [])],
+            }
+        self.log(f"=== {titulo} ===")
+        self.mudou()
+        threading.Thread(target=self._rodar, args=(tipo, func), daemon=True, name=f"ls-{tipo}").start()
+        return {"ok": True}
+
+    def _rodar(self, tipo, func):
+        fim = {"tipo": tipo, "ok": False, "erro": "", "cancelado": False, "offline": False, "expirou": False}
+        try:
+            fim["dados"] = func()
+            fim["ok"] = True
+        except Cancelado:
+            fim["erro"], fim["cancelado"] = "Cancelado.", True
+        except SemInternet as exc:
+            fim["erro"], fim["offline"] = str(exc), True
+        except ErroSite as exc:
+            fim["erro"], fim["expirou"] = str(exc), exc.status == 401
+        except ErroGerador as exc:
+            fim["erro"] = str(exc)
+        except Exception as exc:
+            self.log(traceback.format_exc())
+            fim["erro"] = f"Erro inesperado: {exc}"
+        extra = getattr(func, "ao_falhar", None)
+        if not fim["ok"] and extra:
+            try:
+                fim.update(extra() or {})
+            except Exception:
+                pass
+        with self._trava:
+            self.tarefa = None
+        if fim["ok"]:
+            if tipo in ("gerar", "compilar"):  # falou com o site: a internet está boa
+                self._definir_online(True)
+        else:
+            self.log("✖ " + fim["erro"])
+            if fim["offline"]:
+                self._definir_online(False)
+            if fim["expirou"]:
+                self._esquecer_login()
+                self.fase = "login"
+        self.emitir("fim", fim)
+        self.mudou()
+
+    def cancelar_tarefa(self) -> dict:
+        if self.tarefa:
+            self.cancelar.set()
+            self.log("Cancelando…")
+        return {"ok": True}
+
+    # ---------------------------------------------------------------- GERAR
+    def gerar(self, d: dict) -> dict:
+        if self.fase != "app" or not self.site.token:
+            return {"ok": False, "erro": "Entre na sua conta."}
+        if self.online is False:
+            resp = self.reconectar()  # última tentativa antes de recusar
+            if not resp.get("ok"):
+                return {"ok": False, "offline": True,
+                        "erro": "Sem internet. Para montar, preciso registrar o serial e conferir o código do "
+                                "jogo no site. Conecte e tente de novo."}
+        jogo = next((j for j in self.jogos if j.get("slug") == d.get("jogo")), None)
+        v = next((x for x in (jogo or {}).get("variantes", []) if x.get("id") == d.get("variante")), None)
+        if not jogo or not v:
+            return {"ok": False, "erro": "Escolha o jogo e a versão."}
+        nova = bool(d.get("nova", True))
+        estab = (d.get("estabelecimento") or "").strip() if nova else ""
+        apelido = (d.get("apelido") or "").strip() if nova else ""
+        busca = "" if nova else (d.get("busca") or "").strip()
+        if nova and not estab:
+            return {"ok": False, "campo": "estabelecimento", "erro": "Digite o nome do estabelecimento."}
+        if not nova and not busca:
+            return {"ok": False, "campo": "busca", "erro": "Digite o serial ou o Nº da máquina."}
+        cripto = bool(d.get("criptografar", True))
+        modo_chave = "unica" if d.get("modo_chave") == "unica" else "pool"
+        pasta = (d.get("pasta_saida") or "").strip()
+        if self._godot_cmd is None and not eh_windows():
+            return {"ok": False, "erro": "Montar APK/EXE só funciona no Windows."}
+
+        self.conf["ultimo_jogo"] = jogo["slug"]
+        self.conf["ultima_variante"] = v["id"]
+        self.conf["modo_chave"] = modo_chave
+        if nova:
+            self.conf["ultimo_estabelecimento"] = estab
+        if pasta:
+            self.conf["pasta_saida"] = pasta
+        try:
+            self.conf.salvar()
+        except OSError:
+            pass
+
+        pedido = Pedido(variante=v, jogo=jogo["slug"], nova=nova, estabelecimento=estab, apelido=apelido,
+                        busca=busca, criptografar=cripto, modo_chave=modo_chave,
+                        pasta_saida=Path(pasta) if pasta else None)
+        montador = Montador(self.site, self.ferramentas(), self.pastas, self.conf, log=self.log,
+                            progresso=self.progresso, cancelar=self.cancelar, trava_fonte=self.trava_fonte,
+                            godot_cmd=self._godot_cmd, compilar_fn=self._compilar_fn or compilar_template,
+                            passo=self._passo)
+
+        def _tarefa():
+            res = montador.montar(pedido)
+            for aviso in res.avisos:
+                self.log("⚠ " + aviso)
+            self.resultado = self._resultado_dict(res, jogo, v)
+            self._maquinas_cache = None
+            return self.resultado
+
+        def _ao_falhar():
+            lic = montador.ultima_licenca
+            if lic and pedido.nova:  # o serial já foi criado: a tela oferece tentar de novo com ele
+                return {"maquina": {"numero": lic.get("numero_maquina"), "serial": lic.get("serial", "")}}
+            return {}
+
+        _tarefa.ao_falhar = _ao_falhar
+        self.resultado = None
+        passos = [p for p in PASSOS_GERAR if cripto or p[0] != "cripto"]
+        return self._iniciar_tarefa("gerar", f"Montando {v.get('nome', v['id'])}", _tarefa, passos)
+
+    @staticmethod
+    def _resultado_dict(res, jogo, v) -> dict:
+        try:
+            tamanho = tamanho_legivel(res.arquivo.stat().st_size)
+        except OSError:
+            tamanho = ""
+        return {
+            "numero": f"{int(res.numero):04d}" if res.numero else "",
+            "serial": res.serial,
+            "arquivo": str(res.arquivo),
+            "nome_arquivo": res.arquivo.name,
+            "pasta": str(res.arquivo.parent),
+            "tamanho": tamanho,
+            "criptografado": bool(res.criptografado),
+            "jogo": jogo.get("titulo", ""),
+            "slug": jogo.get("slug", ""),
+            "versao": v.get("nome", ""),
+            "tipo": rotulo_plataforma(v.get("plataforma", "")),
+            "avisos": list(res.avisos),
+            "quando": time.strftime("%H:%M"),
+        }
+
+    # ---------------------------------------------------------------- Este PC
+    def preparar(self) -> dict:
+        if not eh_windows():
+            return {"ok": False, "erro": "Esta parte só funciona no Windows."}
+
+        def _tarefa():
+            self.ferramentas().preparar_para_montar()
+
+        return self._iniciar_tarefa("preparar", "Baixando as ferramentas deste PC", _tarefa)
+
+    def compilar(self, combinacoes) -> dict:
+        if not eh_windows():
+            return {"ok": False, "erro": "Esta parte só funciona no Windows."}
+        if not self.site.token:
+            return {"ok": False, "erro": "Entre na sua conta."}
+        if self.online is False:
+            return {"ok": False, "offline": True, "erro": "Sem internet. Preciso do site para pegar a chave."}
+        pedidas = {tuple(c) for c in (combinacoes or []) if isinstance(c, (list, tuple)) and len(c) == 2}
+        validas = [c for c in COMBINACOES if c in pedidas]
+        if not validas:
+            return {"ok": False, "erro": "Marque pelo menos um item."}
+        n_pool = self._tamanho_pool()
+
+        def _tarefa():
+            mestra = self.site.chave()["chave"]
+            fer = self.ferramentas()
+            for motor, plat in validas:
+                self.log(f"### Chaves de criptografia: Godot {motor} — {rotulo_plataforma(plat)}")
+                fer.preparar_para(motor, plat)
+                compilar_pool(fer, motor, plat, mestra, n_pool)
+            return {"feitos": [f"Godot {m} — {rotulo_plataforma(p)}" for m, p in validas]}
+
+        return self._iniciar_tarefa("compilar", "Compilando as chaves de criptografia", _tarefa)
+
+    # ================================================================ consultas
+    def maquinas(self, q="") -> dict:
+        if not self.site.token:
+            return {"ok": False, "erro": "Entre na sua conta."}
+        try:
+            dados = self.site.listar_licencas(q=(q or "").strip())
+        except SemInternet as exc:
+            self._definir_online(False)
+            cache = self._maquinas_cache if not q else None
+            return {"ok": False, "offline": True, "erro": str(exc), "licencas": (cache or {}).get("licencas", []),
+                    "total": (cache or {}).get("total", 0)}
+        except ErroSite as exc:
+            return {"ok": False, "erro": str(exc), "licencas": [], "total": 0}
+        self._definir_online(True)
+        if not q:
+            self._maquinas_cache = dados
+        return {"ok": True, "licencas": dados.get("licencas", []), "total": dados.get("total", 0),
+                "mostrando": dados.get("mostrando", len(dados.get("licencas", [])))}
+
+    def historico(self) -> dict:
+        linhas = []
+        for linha in ler_historico(self.pastas):
+            arquivo = linha.get("arquivo", "")
+            linhas.append({**linha, "existe": bool(arquivo) and Path(arquivo).exists()})
+        return {"ok": True, "linhas": linhas}
+
+    # ================================================================ coisas do Windows
+    def escolher_pasta(self) -> dict:
+        inicial = str(self.conf.pasta_de_saida())
+        if self.dialogo_pasta is None:
+            return {"ok": False, "erro": "Digite o caminho da pasta."}
+        try:
+            pasta = self.dialogo_pasta(inicial)
+        except Exception as exc:
+            return {"ok": False, "erro": f"Não consegui abrir a escolha de pasta: {exc}"}
+        if not pasta:
+            return {"ok": False, "erro": ""}
+        self.conf["pasta_saida"] = str(pasta)
+        try:
+            self.conf.salvar()
+        except OSError:
+            pass
+        return {"ok": True, "pasta": str(pasta)}
+
+    def abrir_pasta(self, pasta="", selecionar="") -> dict:
+        alvo = Path(pasta) if pasta else self.pastas.raiz
+        if pasta == "@saida":
+            alvo = self.conf.pasta_de_saida()
+        elif pasta == "@logs":
+            alvo = self.pastas.logs
+        try:
+            if selecionar and Path(selecionar).exists() and eh_windows():
+                subprocess.Popen(["explorer", "/select,", str(Path(selecionar))])
+                return {"ok": True}
+            alvo.mkdir(parents=True, exist_ok=True)
+            if eh_windows():
+                os.startfile(str(alvo))  # noqa: S606
+            else:
+                subprocess.Popen(["xdg-open", str(alvo)])
+        except OSError as exc:
+            return {"ok": False, "erro": f"Não consegui abrir a pasta: {exc}"}
+        return {"ok": True}
+
+    def baixar_versao_nova(self) -> dict:
+        link = (self.eu or {}).get("link_app") or ""
+        if not link.startswith("https://"):
+            return {"ok": False, "erro": "O site não informou de onde baixar. Peça o instalador novo."}
+        webbrowser.open(link)
+        return {"ok": True}
+
+    def encerrar(self):
+        self._fim.set()
+        self._cancelar_sync.set()
+        self.cancelar.set()

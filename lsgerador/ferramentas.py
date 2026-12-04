@@ -288,6 +288,15 @@ class Ferramentas:
         self.garantir_keystore()
         self.log("PC pronto para montar APK e EXE.")
 
+    def preparar_para(self, motor: str, plataforma: str):
+        """Só o que ESTA montagem precisa (o GERAR chama quando falta algo)."""
+        self.p.criar()
+        self.garantir_godot(motor)
+        if plataforma == "android":
+            self.garantir_jdk()
+            self.garantir_sdk()
+            self.garantir_keystore()
+
     def garantir_python_scons(self):
         if not self.python():
             self._baixar_e_extrair(URL_PYTHON, "python.nupkg", self.pasta_python, False, "o Python (~15 MB)")

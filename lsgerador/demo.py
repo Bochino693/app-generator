@@ -1,0 +1,261 @@
+"""Modo DEMONSTRAÇÃO (GeradorLazerSport --demo): a tela inteira, sem site e sem Godot.
+
+Serve para mostrar o programa, tirar as fotos de tela e mexer no visual.
+Nada aqui fala com a internet nem monta arquivo de verdade: o login aceita
+qualquer coisa, os jogos são de exemplo e o GERAR só faz de conta.
+"""
+from __future__ import annotations
+
+import time
+
+from .nucleo import PASSOS_GERAR, Nucleo, rotulo_plataforma
+from .site import ErroSite
+from .util import Cancelado, ErroGerador
+
+
+def _v(ident, nome, motor, plataforma, aparelho):
+    return {"id": ident, "nome": nome, "repo": "exemplo/jogo", "ref": "main", "pasta": "", "motor": motor,
+            "preset": "Android", "plataforma": plataforma, "aparelho": aparelho}
+
+
+JOGOS = [
+    {"slug": "strike-kids", "titulo": "Strike Kids", "maquina": "Boliche infantil", "cor": "#ffb703", "variantes": [
+        _v("strike-kids", "Strike Kids — TV Box", "3.6", "android", "TV Box Android (GLES2)"),
+        _v("strike-kids-windows", "Strike Kids — Windows (.exe)", "3.6", "windows", "PC Windows 64 bits")]},
+    {"slug": "dragon-bowling", "titulo": "Dragon Bowling", "maquina": "Boliche", "cor": "#ff6b1a", "variantes": [
+        _v("dragon-bowling-tvbox", "Dragon Bowling — TV Box Android 7", "3.6", "android", "TV Box Android 7.1"),
+        _v("dragon-bowling-pro-ultra", "Dragon Bowling — Pro Ultra 4K", "4.6.1", "android", "TV Box Android 10 (4K)"),
+        _v("dragon-bowling-windows", "Dragon Bowling — Windows (.exe)", "4.6.1", "windows", "PC Windows 64 bits")]},
+    {"slug": "lazer-shot", "titulo": "Lazer Shot", "maquina": "Tiro ao alvo", "cor": "#ff2d3d", "variantes": [
+        _v("lazer-shot", "Lazer Shot — TV Box", "3.6", "android", "TV Box Android (Mali-450)")]},
+    {"slug": "super-boxing", "titulo": "Super Boxing", "maquina": "Boxe", "cor": "#8a5cff", "variantes": [
+        _v("super-boxing", "Super Boxing — TV Box Android 7", "3.6", "android", "TV Box Android 7")]},
+    {"slug": "slam-arena", "titulo": "Slam Arena", "maquina": "Basquete", "cor": "#ff8a00", "variantes": [
+        _v("slam-arena", "Slam Arena — TV Box", "3.6", "android", "TV Box Android (GLES2)"),
+        _v("slam-arena-windows", "Slam Arena — Windows (.exe)", "3.6", "windows", "PC Windows 64 bits")]},
+    {"slug": "swish-arena", "titulo": "Swish Arena", "maquina": "Basquete", "cor": "#ff5a1f", "variantes": [
+        _v("swish-arena", "Swish Arena — TV Box", "3.6", "android", "TV Box Android (S905L)")]},
+    {"slug": "gol-flash-arena", "titulo": "Gol Flash Arena", "maquina": "Futebol", "cor": "#a6e22e", "variantes": [
+        _v("gol-flash-arena", "Gol Flash Arena — TV Box", "4.6.1", "android", "TV Box Android"),
+        _v("gol-flash-arena-windows", "Gol Flash Arena — Windows (.exe)", "4.6.1", "windows", "PC Windows 64 bits")]},
+    {"slug": "craque-de-botao", "titulo": "Craque de Botão", "maquina": "Futebol de botão", "cor": "#1fbf5b",
+     "variantes": [_v("craque-de-botao", "Craque de Botão — TV Box", "3.6", "android", "TV Box Android")]},
+    {"slug": "hit-music", "titulo": "Hit Music", "maquina": "Música", "cor": "#ff3df2", "variantes": [
+        _v("hit-music-windows", "Hit Music — Windows (.exe)", "4.6.1", "windows", "PC Windows 64 bits (quiosque)")]},
+    {"slug": "grid-blast", "titulo": "GRID BLAST", "maquina": "Jogo novo (em teste)", "cor": "#22d3ee", "variantes": [
+        _v("grid-blast", "GRID BLAST — TV Box", "3.6", "android", "TV Box Android")]},
+]
+
+_ESTABS = ["Bar do Zé", "Shopping Estação", "Parque da Criança", "Buffet Alegria", "Boliche Center", "Arena Kids",
+           "Lanchonete Central", "Clube Náutico"]
+
+
+class SiteDemo:
+    def __init__(self, base="", token=""):
+        self.base, self.token = base, token
+        self._n = 41
+        self._licencas = []
+        for i in range(1, 42):
+            jogo = JOGOS[i % len(JOGOS)]
+            self._licencas.append(self._lic(i, jogo, _ESTABS[i % len(_ESTABS)], f"Pista {i % 4 + 1}" if i % 3 else ""))
+
+    @staticmethod
+    def _serial(n):
+        letras = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+        x, saida = n * 2654435761 + 97, ""
+        for _ in range(16):
+            x = (x * 6364136223846793005 + 1442695040888963407) % (1 << 64)
+            saida += letras[(x >> 33) % len(letras)]
+        return "-".join(saida[i:i + 4] for i in range(0, 16, 4))
+
+    def _lic(self, n, jogo, estab, apelido=""):
+        return {"id": n, "serial": self._serial(n), "numero_maquina": n, "jogo": jogo["slug"],
+                "jogo_titulo": jogo["titulo"], "estabelecimento": estab, "apelido": apelido, "ativo": True,
+                "criado": f"2026-{(n % 11) + 1:02d}-{(n % 27) + 1:02d}T10:00:00",
+                "ultimo_apk": f"2026-{(n % 11) + 1:02d}-{(n % 27) + 1:02d}T10:30:00" if n % 5 else None,
+                "ultimo_apk_criptografado": True, "ultima_variante": ""}
+
+    def entrar(self, login, senha):
+        if senha == "errada":
+            raise ErroSite("Usuário ou senha incorretos.", 400)
+        self.token = "demo"
+        return self.token
+
+    def sair(self):
+        self.token = ""
+
+    def alcancavel(self, timeout=5.0):
+        return True
+
+    def eu(self):
+        return {"usuario": "demo", "nome": "Leandro (demonstração)", "superusuario": True, "chave_configurada": True,
+                "digital_chave": "", "github_configurado": True, "versao_minima_app": "1.0.0", "link_app": "",
+                "motores": ["3.6", "4.6.1"]}
+
+    def jogos(self):
+        return JOGOS
+
+    def listar_licencas(self, jogo="", q="", limite=300):
+        linhas = list(reversed(self._licencas))
+        if q:
+            ql = q.lower()
+            linhas = [l for l in linhas if ql in l["serial"].lower() or ql in l["estabelecimento"].lower()
+                      or ql in (l["apelido"] or "").lower() or ql == str(l["numero_maquina"])]
+        return {"licencas": linhas[:limite], "total": len(linhas), "mostrando": min(len(linhas), limite)}
+
+    def criar_licenca(self, jogo, estabelecimento, apelido=""):
+        self._n += 1
+        info = next(j for j in JOGOS if j["slug"] == jogo)
+        lic = self._lic(self._n, info, estabelecimento, apelido)
+        self._licencas.append(lic)
+        return lic
+
+    def buscar_licenca(self, texto):
+        t = texto.strip().upper()
+        for lic in self._licencas:
+            if t == str(lic["numero_maquina"]) or t.replace("-", "") == lic["serial"].replace("-", ""):
+                return lic
+        raise ErroSite("Nenhuma máquina com esse serial ou Nº.", 404)
+
+
+class NucleoDemo(Nucleo):
+    """O núcleo de verdade, com o site de exemplo e as tarefas de faz de conta."""
+
+    def __init__(self, pastas, conf, rapido=False):
+        super().__init__(pastas, conf, fabrica_site=SiteDemo, auto_sincronizar=False, vigiar_conexao=False)
+        self._rapido = rapido
+        self._pool_demo = {}
+
+    def _dormir(self, segundos):
+        fim = time.monotonic() + (segundos * (0.12 if self._rapido else 1))
+        while time.monotonic() < fim:
+            if self.cancelar.is_set():
+                raise Cancelado()
+            time.sleep(0.04)
+
+    def estado(self):
+        e = super().estado()
+        for item in e["pc"]["itens"]:
+            item["ok"] = True
+        for jogo in e["jogos"]:
+            for v in jogo["variantes"]:
+                v["pc_pronto"] = True
+                v["pool"] = self._pool_demo.get((v["motor"], v["plataforma"]), 0)
+        for p in e["pc"]["pool"]:
+            p["compiladas"] = self._pool_demo.get((p["motor"], p["plataforma"]), 0)
+        e["sync"] = {"ativo": False, "feitos": 14, "total": 14, "quando": time.strftime("%H:%M"), "pendente": False}
+        e["demo"] = True
+        return e
+
+    def sincronizar(self, forcar=False):
+        return {"ok": True}
+
+    def gerar(self, d):
+        jogo = next((j for j in self.jogos if j["slug"] == d.get("jogo")), None)
+        v = next((x for x in (jogo or {}).get("variantes", []) if x["id"] == d.get("variante")), None)
+        if not jogo or not v:
+            return {"ok": False, "erro": "Escolha o jogo e a versão."}
+        nova = bool(d.get("nova", True))
+        estab = (d.get("estabelecimento") or "").strip()
+        if nova and not estab:
+            return {"ok": False, "campo": "estabelecimento", "erro": "Digite o nome do estabelecimento."}
+        if not nova and not (d.get("busca") or "").strip():
+            return {"ok": False, "campo": "busca", "erro": "Digite o serial ou o Nº da máquina."}
+        cripto = bool(d.get("criptografar", True))
+        tipo = rotulo_plataforma(v["plataforma"])
+        chave_pool = (v["motor"], v["plataforma"])
+
+        def _tarefa():
+            self._passo("pc")
+            self.progresso("Conferindo o PC")
+            self._dormir(0.7)
+            if cripto:
+                self._passo("cripto")
+                if not self._pool_demo.get(chave_pool):
+                    etapa = (f"Preparando a criptografia do Godot {v['motor']} "
+                             "(só na primeira vez neste PC)")
+                    self.log("── " + etapa)
+                    for i in range(0, 101, 2):
+                        self.progresso(etapa, i, 100)
+                        self._dormir(0.09)
+                    self._pool_demo[chave_pool] = 1
+                else:
+                    self.progresso("Conferindo a criptografia")
+                    self._dormir(0.6)
+            self._passo("serial")
+            self.progresso("Gerando o serial da máquina no site")
+            self._dormir(0.8)
+            if nova:
+                lic = self.site.criar_licenca(jogo["slug"], estab, (d.get("apelido") or "").strip())
+            else:
+                try:
+                    lic = self.site.buscar_licenca(d.get("busca") or "")
+                except ErroSite as exc:
+                    raise ErroGerador(str(exc)) from exc
+            self.log(f"Máquina Nº {lic['numero_maquina']:04d} — serial {lic['serial']}")
+            self._passo("codigo")
+            for i in range(0, 101, 5):
+                self.progresso("Baixando o código do jogo", i, 100)
+                self._dormir(0.05)
+            self._passo("montar")
+            self.progresso(f"Montando o {tipo} no Godot {v['motor']}")
+            self._dormir(2.2)
+            self._passo("conferir")
+            self.progresso("Conferindo o arquivo pronto")
+            self._dormir(0.8)
+            nome = f"{v['id'].upper()}-N{lic['numero_maquina']:04d}." + ("apk" if tipo == "APK" else "exe")
+            pasta = str(self.conf.pasta_de_saida())
+            self.resultado = {
+                "numero": f"{lic['numero_maquina']:04d}", "serial": lic["serial"], "arquivo": f"{pasta}\\{nome}",
+                "nome_arquivo": nome, "pasta": pasta, "tamanho": "48,3 MB", "criptografado": cripto,
+                "jogo": jogo["titulo"], "slug": jogo["slug"], "versao": v["nome"], "tipo": tipo, "avisos": [],
+                "quando": time.strftime("%H:%M"),
+            }
+            return self.resultado
+
+        self.resultado = None
+        passos = [p for p in PASSOS_GERAR if cripto or p[0] != "cripto"]
+        return self._iniciar_tarefa("gerar", f"Montando {v['nome']}", _tarefa, passos)
+
+    def preparar(self):
+        def _tarefa():
+            for nome in ("Java 17", "Android SDK", "Godot 3.6", "Godot 4.6.1"):
+                for i in range(0, 101, 4):
+                    self.progresso(f"Baixando {nome}", i, 100)
+                    self._dormir(0.03)
+
+        return self._iniciar_tarefa("preparar", "Baixando as ferramentas deste PC", _tarefa)
+
+    def compilar(self, combinacoes):
+        pedidas = [tuple(c) for c in (combinacoes or [])]
+        if not pedidas:
+            return {"ok": False, "erro": "Marque pelo menos um item."}
+
+        def _tarefa():
+            for motor, plat in pedidas:
+                for n in range(self._pool_demo.get((motor, plat), 0), 8):
+                    etapa = f"Godot {motor} — {rotulo_plataforma(plat)}: chave {n + 1} de 8"
+                    for i in range(0, 101, 10):
+                        self.progresso(etapa, i, 100)
+                        self._dormir(0.05)
+                    self._pool_demo[(motor, plat)] = n + 1
+                    self.mudou()
+            return {"feitos": [f"Godot {m} — {rotulo_plataforma(p)}" for m, p in pedidas]}
+
+        return self._iniciar_tarefa("compilar", "Compilando as chaves de criptografia", _tarefa)
+
+    def historico(self):
+        linhas = []
+        for lic in list(reversed(self.site._licencas))[:12]:
+            linhas.append({"data": time.strftime("%d/%m/%Y") + " 10:30", "numero": f"{lic['numero_maquina']:04d}",
+                           "serial": lic["serial"], "jogo": lic["jogo_titulo"], "plataforma": "APK",
+                           "criptografado": "sim", "estabelecimento": lic["estabelecimento"],
+                           "arquivo": f"C:\\Jogos\\{lic['jogo'].upper()}-N{lic['numero_maquina']:04d}.apk",
+                           "existe": True})
+        return {"ok": True, "linhas": linhas}
+
+    def abrir_pasta(self, pasta="", selecionar=""):
+        return {"ok": True}
+
+    def escolher_pasta(self):
+        return {"ok": False, "erro": ""}

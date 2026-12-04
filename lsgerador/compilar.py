@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 from pathlib import Path
 
@@ -26,8 +27,47 @@ from .chaves import chave_valida, digital_da_chave, pool_de
 from .ferramentas import GODOT, versoes_gradle
 from .util import Cancelado, ErroGerador, apagar_pasta, baixar, extrair_zip, rodar
 
+#: Quantas linhas uma compilação COMPLETA imprime (por arquitetura), para a barra
+#: de progresso andar de verdade. É uma estimativa: a barra nunca passa de 98%
+#: sozinha, e uma recompilação (só religar) termina bem antes.
+LINHAS_ESPERADAS = {
+    ("3.6", "android"): 3300,
+    ("3.6", "windows"): 3300,
+    ("4.6.1", "android"): 4300,
+    ("4.6.1", "windows"): 4300,
+}
+
 URL_FONTE_GODOT = "https://github.com/godotengine/godot/archive/refs/tags/{tag}.zip"
 MARCA_OK = ".lsgerador_extraido"
+
+#: Consertos no código-fonte do Godot, sem os quais ele não compila com o
+#: compilador que o Gerador usa. Cada um: (arquivo, texto antigo, texto novo).
+#: São reaplicados a cada compilação (quem já tem o conserto é pulado).
+REMENDOS = {
+    # Godot 3.6 + mingw novo: o driver de áudio define PKEY_Device_FriendlyName, que o
+    # mingw também define -> "duplicate symbol" na hora de ligar o .exe. O Godot 4
+    # resolveu trocando o nome; aqui é o mesmo conserto.
+    "3.6": [
+        ("drivers/wasapi/audio_driver_wasapi.cpp", "PKEY_Device_FriendlyName", "PKEY_Device_FriendlyNameGodot"),
+    ],
+}
+
+
+def remendar_fonte(fonte: Path, motor: str, log=None) -> int:
+    """Aplica os consertos do `motor` em `fonte`. Devolve quantos arquivos mudou."""
+    mudados = 0
+    for relativo, antigo, novo in REMENDOS.get(motor, []):
+        arquivo = fonte / relativo
+        if not arquivo.exists():
+            continue
+        texto = arquivo.read_text(encoding="utf-8", errors="surrogateescape")
+        consertado = re.sub(re.escape(antigo) + r"(?![A-Za-z0-9_])", novo, texto)
+        if consertado != texto:
+            arquivo.write_text(consertado, encoding="utf-8", errors="surrogateescape", newline="")
+            mudados += 1
+            if log:
+                log(f"Conserto aplicado no código do Godot {motor}: {relativo}")
+    return mudados
 
 
 def _codigo_godot(fer, motor: str) -> Path:
@@ -50,12 +90,14 @@ def _codigo_godot(fer, motor: str) -> Path:
     return destino
 
 
-def _scons(fer, py, fonte, args, env, log_arquivo):
+def _scons(fer, py, fonte, args, env, log_arquivo, etapa="", esperado=0):
+    """Roda o scons. `esperado` = quantas linhas uma compilação completa imprime (para a barra)."""
     jobs = max(1, os.cpu_count() or 2)
     cmd = [py, "-m", "SCons", *args, f"-j{jobs}"]
     fer.log("> scons " + " ".join(args))
     inicio = time.monotonic()
     linhas = {"n": 0}
+    ultimas = []  # as últimas linhas com cara de erro, para a mensagem dizer o motivo
 
     def _saida(linha):
         log_arquivo.write(linha + "\n")
@@ -64,13 +106,21 @@ def _scons(fer, py, fonte, args, env, log_arquivo):
         baixa = linha.lower()
         if "error" in baixa or "erro" in baixa or "warning: " in baixa and "deprecated" not in baixa:
             fer.log(linha[:300])
+            if "error" in baixa or "erro" in baixa:
+                ultimas.append(linha.strip()[:200])
+                del ultimas[:-3]
         elif linhas["n"] % 400 == 0:
             fer.log(f"   ... compilando ({linhas['n']} passos, {int((time.monotonic() - inicio) // 60)} min)")
+        if fer.progresso and etapa and linhas["n"] % 20 == 0:
+            # nunca chega a 100% sozinho: quem fecha a barra é o fim do scons
+            fer.progresso(etapa, min(linhas["n"], int(esperado * 0.98)) if esperado else 0, esperado)
 
     codigo = rodar(cmd, cwd=fonte, env=env, saida=_saida, cancelar=fer.cancelar, timeout=4 * 3600)
+    fer.log(f"   scons terminou: {linhas['n']} linhas em {(time.monotonic() - inicio) / 60:.1f} min")
     if codigo != 0:
-        raise ErroGerador(f"A compilação do Godot falhou (scons {' '.join(args[:3])}). "
-                          f"Veja o log completo em {log_arquivo.name}.")
+        motivo = (" Motivo: " + " | ".join(ultimas)) if ultimas else ""
+        raise ErroGerador(f"A compilação do Godot falhou (scons {' '.join(args[:3])}).{motivo} "
+                          f"O log completo está em {log_arquivo.name} (pasta “logs”).")
 
 
 def _achar_saida(pasta: Path, padrao: str) -> Path:
@@ -92,6 +142,7 @@ def compilar_template(fer, motor: str, plataforma: str, chave: str) -> Path:
     godot3 = motor.startswith("3.")
     py = fer.garantir_python_scons()
     fonte = _codigo_godot(fer, motor)
+    remendar_fonte(fonte, motor, fer.log)
     env = fer.env()
     env["SCRIPT_AES256_ENCRYPTION_KEY"] = chave
     fer.p.logs.mkdir(parents=True, exist_ok=True)
@@ -110,11 +161,15 @@ def compilar_template(fer, motor: str, plataforma: str, chave: str) -> Path:
             apagar_pasta(fonte / "platform/android/java/lib/libs")
             (fonte / "bin" / "android_release.apk").unlink(missing_ok=True)
             if godot3:
-                for arch in ("armv7", "arm64v8"):
-                    _scons(fer, py, fonte, ["platform=android", "target=release", f"android_arch={arch}"], env, log_arquivo)
+                for n, arch in enumerate(("armv7", "arm64v8"), 1):
+                    _scons(fer, py, fonte, ["platform=android", "target=release", f"android_arch={arch}"], env,
+                           log_arquivo, f"Compilando o motor do Godot {motor} (parte {n} de 2)",
+                           LINHAS_ESPERADAS[(motor, plataforma)])
             else:
-                for arch in ("arm32", "arm64"):
-                    _scons(fer, py, fonte, ["platform=android", "target=template_release", f"arch={arch}"], env, log_arquivo)
+                for n, arch in enumerate(("arm32", "arm64"), 1):
+                    _scons(fer, py, fonte, ["platform=android", "target=template_release", f"arch={arch}"], env,
+                           log_arquivo, f"Compilando o motor do Godot {motor} (parte {n} de 2)",
+                           LINHAS_ESPERADAS[(motor, plataforma)])
             java = fonte / "platform/android/java"
             gradlew = java / ("gradlew.bat" if os.name == "nt" else "gradlew")
             fer.log("> gradlew generateGodotTemplates (o Gradle baixa o que precisa na 1ª vez)")
@@ -137,12 +192,14 @@ def compilar_template(fer, motor: str, plataforma: str, chave: str) -> Path:
             if godot3:
                 env["MINGW64_PREFIX"] = str(llvm / "bin" / "x86_64-w64-mingw32-")
                 _scons(fer, py, fonte, ["platform=windows", "tools=no", "target=release", "bits=64",
-                                        "use_mingw=yes", "use_llvm=yes"], env, log_arquivo)
+                                        "use_mingw=yes", "use_llvm=yes"], env, log_arquivo,
+                       f"Compilando o motor do Godot {motor}", LINHAS_ESPERADAS[(motor, plataforma)])
                 saida = _achar_saida(fonte / "bin", "godot.windows.opt.64*.exe")
             else:
                 _scons(fer, py, fonte, ["platform=windows", "target=template_release", "arch=x86_64",
                                         "use_mingw=yes", "use_llvm=yes", f"mingw_prefix={llvm}", "d3d12=no"],
-                       env, log_arquivo)
+                       env, log_arquivo, f"Compilando o motor do Godot {motor}",
+                       LINHAS_ESPERADAS[(motor, plataforma)])
                 saida = _achar_saida(fonte / "bin", "godot.windows.template_release.x86_64*.exe")
 
     fer.instalar_template(saida, motor, plataforma, digital)

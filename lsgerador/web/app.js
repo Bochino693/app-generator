@@ -1,0 +1,817 @@
+/* Gerador Lazer & Sport — a tela.
+   Só desenha o que o programa (núcleo) informa em /api/estado e pede as coisas por /api/... */
+(() => {
+"use strict";
+
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = (t) => String(t ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const ico = (nome) => `<svg><use href="#i-${nome}"/></svg>`;
+
+// capas que vêm no programa (jogo novo sem capa ganha um cartão com a cor e as iniciais)
+const CAPAS = new Set(["strike-kids", "dragon-bowling", "lazer-shot", "super-boxing", "slam-arena", "swish-arena",
+  "gol-flash-arena", "craque-de-botao", "hit-music"]);
+const CAPA_INTEIRA = new Set(["strike-kids", "slam-arena"]);  // arte com fundo transparente: mostra inteira
+
+let E = null;                 // o retrato do programa
+let pagina = "gerar";
+let vista = "form";           // na página Gerar: form | andamento | pronto | falha
+const sel = { jogo: "", variante: "", modo: "nova" };
+let assinaturaJogos = "";
+let ultimoPedido = null;
+let ultimaFalha = null;
+let prefsAplicadas = false;
+let demora = false;
+let logLinhas = [];
+let maquinas = { carregado: false, sujo: true, linhas: [] };
+let avisouPronta = false;
+
+// ------------------------------------------------------------------ falar com o programa
+async function pedir(metodo, caminho, dados) {
+  const opcoes = { method: metodo, headers: {}, cache: "no-store" };
+  if (metodo === "POST") {
+    opcoes.headers["Content-Type"] = "application/json";
+    opcoes.body = JSON.stringify(dados || {});
+  }
+  try {
+    const r = await fetch(caminho, opcoes);
+    return await r.json();
+  } catch (e) {
+    return { ok: false, erro: "O programa não respondeu. Feche e abra o Gerador de novo." };
+  }
+}
+const GET = (c) => pedir("GET", c);
+const POST = (c, d) => pedir("POST", c, d);
+
+// ------------------------------------------------------------------ avisos, diálogo, copiar
+function toast(texto, tipo = "") {
+  const el = document.createElement("div");
+  el.className = `toast ${tipo}`;
+  el.innerHTML = `${ico(tipo === "ruim" ? "alerta" : tipo === "bom" ? "ok" : "info")}<span>${esc(texto)}</span>`;
+  $("#toasts").append(el);
+  setTimeout(() => { el.classList.add("saindo"); setTimeout(() => el.remove(), 320); }, tipo === "ruim" ? 6000 : 3200);
+}
+
+function confirmar({ titulo, texto = "", sim = "Continuar", nao = "Cancelar", atencao = false, soAviso = false }) {
+  return new Promise((resolver) => {
+    $("#dlg-titulo").textContent = titulo;
+    $("#dlg-texto").textContent = texto;
+    $("#dlg-sim").textContent = sim;
+    $("#dlg-nao").textContent = nao;
+    $("#dlg-nao").hidden = soAviso;
+    $("#dlg-ico").className = "dialogo-ico" + (atencao ? " atencao" : "");
+    $("#dlg-ico").innerHTML = ico(atencao ? "alerta" : "info");
+    $("#veu").hidden = false;
+    const fechar = (valor) => {
+      $("#veu").hidden = true;
+      $("#dlg-sim").onclick = $("#dlg-nao").onclick = null;
+      document.removeEventListener("keydown", tecla);
+      resolver(valor);
+    };
+    const tecla = (e) => { if (e.key === "Escape") fechar(false); if (e.key === "Enter") fechar(true); };
+    $("#dlg-sim").onclick = () => fechar(true);
+    $("#dlg-nao").onclick = () => fechar(false);
+    document.addEventListener("keydown", tecla);
+    $("#dlg-sim").focus();
+  });
+}
+
+async function copiar(texto, mensagem = "Copiado.") {
+  let ok = false;
+  try { await navigator.clipboard.writeText(texto); ok = true; } catch (e) { /* cai no jeito antigo */ }
+  if (!ok) {
+    const t = document.createElement("textarea");
+    t.value = texto; t.style.position = "fixed"; t.style.opacity = "0";
+    document.body.append(t); t.select();
+    try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
+    t.remove();
+  }
+  toast(ok ? mensagem : "Não consegui copiar. Selecione e use Ctrl+C.", ok ? "bom" : "ruim");
+  return ok;
+}
+
+// ------------------------------------------------------------------ estado
+let pedidoEstado = null;
+function carregarEstado() {
+  clearTimeout(pedidoEstado);
+  pedidoEstado = setTimeout(async () => {
+    const novo = await GET("/api/estado");
+    if (!novo || novo.fase === undefined) return;
+    E = novo;
+    desenhar();
+    if (!avisouPronta) {
+      avisouPronta = true;
+      let fonte = false;
+      try { fonte = document.fonts.check("16px Poppins"); } catch (e) { /* tanto faz */ }
+      POST("/api/ui-pronta", { fase: E.fase, largura: innerWidth, altura: innerHeight, fonte });
+    }
+  }, 40);
+}
+
+function desenhar() {
+  document.body.className = `fase-${E.fase}`;
+  document.title = E.app.nome;
+  if (E.fase === "login") desenharLogin();
+  if (E.fase === "app") desenharApp();
+}
+
+// ------------------------------------------------------------------ login
+function desenharLogin() {
+  $("#login-versao").textContent = `versão ${E.app.versao}`;
+  $("#login-offline").hidden = E.online !== false;
+  const usuario = $("#login-usuario");
+  if (!usuario.dataset.posto) {
+    usuario.dataset.posto = "1";
+    usuario.value = E.usuario || "";
+    setTimeout(() => (usuario.value ? $("#login-senha") : usuario).focus(), 60);
+  }
+  prefsAplicadas = false;
+  vista = "form";
+  maquinas = { carregado: false, sujo: true, linhas: [] };
+}
+
+$("#login-olho").addEventListener("click", () => {
+  const senha = $("#login-senha");
+  const mostrar = senha.type === "password";
+  senha.type = mostrar ? "text" : "password";
+  $("#login-olho").innerHTML = ico(mostrar ? "olho-fechado" : "olho");
+  senha.focus();
+});
+
+$("#form-login").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const botao = $("#login-entrar");
+  if (botao.classList.contains("carregando")) return;
+  const erro = $("#login-erro");
+  erro.hidden = true;
+  botao.classList.add("carregando");
+  $(".btn-texto", botao).textContent = "Entrando…";
+  const r = await POST("/api/entrar", { usuario: $("#login-usuario").value, senha: $("#login-senha").value });
+  botao.classList.remove("carregando");
+  $(".btn-texto", botao).textContent = "Entrar";
+  if (r.ok) {
+    $("#login-senha").value = "";
+    carregarEstado();
+    return;
+  }
+  erro.textContent = r.erro || "Não consegui entrar.";
+  erro.hidden = false;
+  erro.style.animation = "none"; void erro.offsetWidth; erro.style.animation = "";
+  $("#login-offline").hidden = !r.offline;
+  $("#login-senha").select();
+});
+
+// ------------------------------------------------------------------ app: moldura
+function iniciais(nome) {
+  const partes = String(nome || "?").trim().split(/\s+/).filter((p) => /^[\p{L}\p{N}]/u.test(p));
+  return ((partes[0] || "?")[0] + (partes.length > 1 ? partes[partes.length - 1][0] : "")).toUpperCase();
+}
+
+function desenharApp() {
+  $("#conta-nome").textContent = E.nome || E.usuario || "—";
+  $("#conta-avatar").textContent = iniciais(E.nome || E.usuario);
+  const semRede = E.online === false || E.offline;
+  $(".conta").classList.toggle("sem-rede", semRede);
+  $("#conta-estado span").textContent = semRede ? "Sem internet" : "Online";
+  $("#faixa-offline").hidden = !semRede;
+  $(".lateral-marca span").textContent = E.demo ? "Lazer & Sport · demonstração" : "Lazer & Sport";
+
+  // jogos sempre atualizados
+  const s = E.sync || {};
+  const icone = $("#sync-ico");
+  icone.className = "sync-ico" + (s.ativo ? " rodando" : (semRede || s.pendente) ? " parado" : "");
+  $("#sync-titulo").textContent = s.ativo ? "Atualizando os jogos" : (semRede || s.pendente) ? "Jogos: aguardando" : "Jogos atualizados";
+  $("#sync-sub").textContent = s.ativo ? `${s.feitos} de ${s.total}` :
+    semRede ? "volta com a internet" : s.pendente ? "tento de novo em instantes" : s.quando ? `conferido às ${s.quando}` : "confere sozinho";
+
+  // avisos importantes
+  $("#avisos").innerHTML = (E.avisos || []).map((a) => `
+    <div class="faixa faixa-aviso">${ico("alerta")}<span>${esc(a.texto)}</span>
+    ${a.tipo === "versao" ? '<button class="btn btn-fantasma btn-pequeno" data-acao="versao">Baixar a nova</button>' : ""}</div>`).join("");
+
+  desenharGerar();
+  desenharPC();
+  desenharDoca();
+  if (pagina === "maquinas" && maquinas.sujo) carregarMaquinas();
+}
+
+function irPara(nova) {
+  pagina = nova;
+  $$("#nav button").forEach((b) => b.classList.toggle("ativo", b.dataset.pagina === nova));
+  $$(".pagina").forEach((p) => p.classList.toggle("ativa", p.id === `pagina-${nova}`));
+  $(".principal").scrollTop = 0;
+  if (nova === "maquinas") carregarMaquinas();
+  if (nova === "historico") carregarHistorico();
+  if (nova === "pc") { desenharPC(); pintarLog(); }
+  desenharDoca();
+}
+$("#nav").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-pagina]");
+  if (b) irPara(b.dataset.pagina);
+});
+
+$("#btn-sair").addEventListener("click", async () => {
+  if (!(await confirmar({ titulo: "Sair da conta?", texto: "Para usar o Gerador de novo será preciso entrar com usuário e senha.", sim: "Sair" }))) return;
+  const r = await POST("/api/sair");
+  if (!r.ok) toast(r.erro || "Não consegui sair.", "ruim");
+  $("#login-usuario").dataset.posto = "";
+  carregarEstado();
+});
+
+$("#btn-reconectar").addEventListener("click", async (e) => {
+  const b = e.currentTarget;
+  b.disabled = true; b.textContent = "Tentando…";
+  const r = await POST("/api/reconectar");
+  b.disabled = false; b.textContent = "Tentar agora";
+  toast(r.ok ? "Conectado de novo." : (r.offline ? "Ainda sem internet." : r.erro || "Não consegui reconectar."), r.ok ? "bom" : "ruim");
+  carregarEstado();
+});
+
+$("#sync-cartao").addEventListener("click", async () => {
+  const r = await POST("/api/sincronizar");
+  toast(r.ok ? "Conferindo se há versão nova dos jogos…" : (r.erro || "Não consegui atualizar agora."), r.ok ? "" : "ruim");
+});
+
+$("#avisos").addEventListener("click", async (e) => {
+  if (e.target.closest('[data-acao="versao"]')) {
+    const r = await POST("/api/versao-nova");
+    if (!r.ok) toast(r.erro, "ruim");
+  }
+});
+
+// ------------------------------------------------------------------ GERAR: formulário
+const jogoAtual = () => (E?.jogos || []).find((j) => j.slug === sel.jogo);
+const varianteAtual = () => (jogoAtual()?.variantes || []).find((v) => v.id === sel.variante);
+const tipoDe = (v) => (v?.plataforma === "android" ? "APK" : "EXE");
+
+function siglaDe(titulo) {
+  const p = String(titulo).trim().split(/\s+/);
+  return (p[0][0] + (p[1] ? p[1][0] : p[0][1] || "")).toUpperCase();
+}
+
+function capaHtml(jogo) {
+  if (CAPAS.has(jogo.slug)) {
+    return `<img src="img/capas/${esc(jogo.slug)}.webp" alt="" draggable="false">`;
+  }
+  return `<span class="jogo-sigla">${esc(siglaDe(jogo.titulo))}</span>`;
+}
+
+function desenharGerar() {
+  const jogos = E.jogos || [];
+  if (!prefsAplicadas && jogos.length) {
+    prefsAplicadas = true;
+    const comVersao = jogos.filter((j) => j.variantes.length);
+    const preferido = comVersao.find((j) => j.slug === E.prefs.jogo) || comVersao[0];
+    sel.jogo = preferido ? preferido.slug : "";
+    const v = preferido?.variantes.find((x) => x.id === E.prefs.variante) || preferido?.variantes[0];
+    sel.variante = v ? v.id : "";
+    $("#g-estab").value = E.prefs.estabelecimento || "";
+    $("#g-pasta").value = E.prefs.pasta_saida || "";
+    $("#g-unica").checked = E.prefs.modo_chave === "unica";
+  }
+  const assinatura = JSON.stringify(jogos.map((j) => [j.slug, j.variantes.map((v) => v.id)]));
+  if (assinatura !== assinaturaJogos) {
+    assinaturaJogos = assinatura;
+    if (!jogoAtual() || !jogoAtual().variantes.length) {
+      const primeiro = jogos.find((j) => j.variantes.length);
+      sel.jogo = primeiro ? primeiro.slug : "";
+      sel.variante = primeiro ? primeiro.variantes[0].id : "";
+    }
+    $("#jogos").innerHTML = jogos.map((j, i) => `
+      <button class="jogo${j.variantes.length ? "" : " sem"}" data-slug="${esc(j.slug)}" style="--cor:${esc(j.cor)};animation-delay:${i * 35}ms"
+              title="${esc(j.variantes.length ? j.titulo : j.sem_montagem || j.titulo)}" ${j.variantes.length ? "" : "disabled"}>
+        <span class="jogo-ok">${ico("ok")}</span>
+        <span class="jogo-capa${CAPA_INTEIRA.has(j.slug) || !CAPAS.has(j.slug) ? "" : " cheia"}">${capaHtml(j)}</span>
+        <span class="jogo-nome">${esc(j.titulo)}</span>
+      </button>`).join("") || `<p class="suave">Nenhum jogo disponível ainda.</p>`;
+    desenharVersoes();
+  }
+  $$("#jogos .jogo").forEach((b) => b.classList.toggle("ativo", b.dataset.slug === sel.jogo));
+  atualizarOpcoes();
+
+  // qual das quatro vistas mostrar
+  const t = E.tarefa && E.tarefa.tipo === "gerar" ? E.tarefa : null;
+  if (t) vista = "andamento";
+  else if (vista === "andamento") vista = E.resultado ? "pronto" : (ultimaFalha ? "falha" : "form");
+  $("#gerar-form").hidden = vista !== "form";
+  $("#gerar-andamento").hidden = vista !== "andamento";
+  $("#gerar-pronto").hidden = vista !== "pronto";
+  $("#gerar-falha").hidden = vista !== "falha";
+  if (t) desenharAndamento(t);
+  if (vista === "pronto" && E.resultado) desenharPronto(E.resultado);
+}
+
+function desenharVersoes() {
+  const jogo = jogoAtual();
+  $("#versoes").innerHTML = (jogo?.variantes || []).map((v, i) => `
+    <button class="versao${v.id === sel.variante ? " ativo" : ""}" data-id="${esc(v.id)}" style="animation-delay:${i * 50}ms">
+      <span class="versao-ico${v.plataforma === "android" ? "" : " win"}">${ico(v.plataforma === "android" ? "android" : "windows")}</span>
+      <span><b>${esc(v.aparelho || v.nome)}</b><small>${tipoDe(v)} · Godot ${esc(v.motor)}</small></span>
+      <i class="versao-radio"></i>
+    </button>`).join("");
+}
+
+function atualizarOpcoes() {
+  const v = varianteAtual();
+  const cripto = $("#g-cripto").checked;
+  const unica = $("#g-unica").checked;
+  const info = $("#cripto-info");
+  $("#g-cripto").closest(".linha-opcao").classList.toggle("desligada", !cripto);
+  if (!cripto) {
+    info.className = "atencao"; info.textContent = "Desligada: o código do jogo fica legível. Só em emergência.";
+  } else if (unica) {
+    info.className = "info"; info.textContent = "Chave única: o motor é recompilado só para esta máquina.";
+  } else if (v && v.pool > 0) {
+    info.className = "bom"; info.textContent = "Pronta neste PC. Cada máquina usa uma chave.";
+  } else {
+    info.className = "info"; info.textContent = "Primeira vez deste motor: o Gerador prepara sozinho (30 a 60 min, uma vez só).";
+  }
+  $("#btn-gerar-texto").textContent = v ? `Gerar ${tipoDe(v)}` : "Gerar";
+  $("#btn-gerar").disabled = !v;
+  const jogo = jogoAtual();
+  $("#gerar-resumo").textContent = v && jogo
+    ? `${jogo.titulo} · ${v.aparelho || v.nome} — sai pronto para instalar, com o serial dentro.`
+    : "Escolha um jogo para começar.";
+}
+
+$("#jogos").addEventListener("click", (e) => {
+  const b = e.target.closest(".jogo:not(.sem)");
+  if (!b) return;
+  sel.jogo = b.dataset.slug;
+  sel.variante = jogoAtual()?.variantes[0]?.id || "";
+  $$("#jogos .jogo").forEach((x) => x.classList.toggle("ativo", x === b));
+  desenharVersoes();
+  atualizarOpcoes();
+});
+$("#versoes").addEventListener("click", (e) => {
+  const b = e.target.closest(".versao");
+  if (!b) return;
+  sel.variante = b.dataset.id;
+  $$("#versoes .versao").forEach((x) => x.classList.toggle("ativo", x === b));
+  atualizarOpcoes();
+});
+
+function definirModo(modo) {
+  sel.modo = modo;
+  $("#seg-maquina").dataset.valor = modo;
+  $$("#seg-maquina button").forEach((b) => b.classList.toggle("ativo", b.dataset.valor === modo));
+  $("#campos-nova").hidden = modo !== "nova";
+  $("#campos-existe").hidden = modo !== "existe";
+  limparErroGerar();
+}
+$("#seg-maquina").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-valor]");
+  if (b) { definirModo(b.dataset.valor); (b.dataset.valor === "nova" ? $("#g-estab") : $("#g-busca")).focus(); }
+});
+$("#g-cripto").addEventListener("change", atualizarOpcoes);
+$("#g-unica").addEventListener("change", atualizarOpcoes);
+["g-estab", "g-apelido", "g-busca"].forEach((id) => $("#" + id).addEventListener("input", limparErroGerar));
+["g-estab", "g-apelido", "g-busca"].forEach((id) => $("#" + id).addEventListener("keydown", (e) => { if (e.key === "Enter") gerar(); }));
+
+$("#btn-pasta").addEventListener("click", async () => {
+  const r = await POST("/api/escolher-pasta");
+  if (r.ok) $("#g-pasta").value = r.pasta;
+  else if (r.erro) toast(r.erro, "ruim");
+});
+
+function limparErroGerar() {
+  $("#gerar-erro").hidden = true;
+  $$(".gerar-dir .campo").forEach((c) => c.classList.remove("invalido"));
+}
+function erroGerar(texto, campo) {
+  const el = $("#gerar-erro");
+  el.textContent = texto; el.hidden = false;
+  el.style.animation = "none"; void el.offsetWidth; el.style.animation = "";
+  const alvo = campo === "estabelecimento" ? $("#g-estab") : campo === "busca" ? $("#g-busca") : null;
+  if (alvo) { alvo.closest(".campo").classList.add("invalido"); alvo.focus(); }
+}
+
+function montarPedido() {
+  const nova = sel.modo === "nova";
+  return {
+    jogo: sel.jogo, variante: sel.variante, nova,
+    estabelecimento: $("#g-estab").value.trim(), apelido: $("#g-apelido").value.trim(),
+    busca: $("#g-busca").value.trim(),
+    criptografar: $("#g-cripto").checked, modo_chave: $("#g-unica").checked ? "unica" : "pool",
+    pasta_saida: $("#g-pasta").value.trim(),
+  };
+}
+
+async function gerar() {
+  if (E?.tarefa) { toast("Espere terminar o que está rodando.", "ruim"); return; }
+  limparErroGerar();
+  const jogo = jogoAtual(), v = varianteAtual();
+  if (!jogo || !v) return erroGerar("Escolha o jogo e o aparelho.");
+  const p = montarPedido();
+  if (p.nova && !p.estabelecimento) return erroGerar("Digite o nome do estabelecimento.", "estabelecimento");
+  if (!p.nova && !p.busca) return erroGerar("Digite o Nº da máquina ou o serial.", "busca");
+
+  if (!p.criptografar && !(await confirmar({
+    titulo: "Gerar sem criptografia?", atencao: true, sim: "Gerar assim mesmo",
+    texto: "O código do jogo fica legível para quem abrir o arquivo. Use só em emergência." }))) return;
+  if (p.criptografar && p.modo_chave === "unica" && !(await confirmar({
+    titulo: "Chave única desta máquina", sim: "Continuar",
+    texto: "O motor do Godot será recompilado só para esta máquina. É o mais seguro, mas demora bastante." }))) return;
+
+  const primeiraVez = p.criptografar && p.modo_chave !== "unica" && !(v.pool > 0);
+  const linhas = [];
+  if (p.nova) linhas.push(`Vou criar uma máquina nova de ${jogo.titulo} em “${p.estabelecimento}” e gerar o ${tipoDe(v)}.`);
+  else linhas.push(`Vou gerar de novo o ${tipoDe(v)} de ${jogo.titulo} para a máquina ${p.busca} (o serial continua o mesmo).`);
+  if (primeiraVez) linhas.push("\nÉ a primeira vez deste motor neste PC: antes, preparo a criptografia (30 a 60 minutos, uma vez só). Pode deixar aberto.");
+  if (!(await confirmar({ titulo: p.nova ? "Criar a máquina e gerar?" : "Gerar de novo?", texto: linhas.join("\n"),
+    sim: p.nova ? "Criar e gerar" : "Gerar" }))) return;
+  enviarPedido(p);
+}
+
+async function enviarPedido(p) {
+  ultimoPedido = p;
+  ultimaFalha = null;
+  demora = false;
+  const botao = $("#btn-gerar");
+  botao.disabled = true;
+  const r = await POST("/api/gerar", p);
+  botao.disabled = false;
+  if (!r.ok) {
+    if (vista !== "form") { vista = "form"; desenharGerar(); }
+    erroGerar(r.erro || "Não consegui começar.", r.campo);
+    if (r.offline) carregarEstado();
+    return;
+  }
+  maquinas.sujo = true;
+  vista = "andamento";
+  carregarEstado();
+}
+$("#btn-gerar").addEventListener("click", gerar);
+
+// ------------------------------------------------------------------ GERAR: andamento
+function tempoFmt(seg) {
+  seg = Math.max(0, Math.floor(seg));
+  const h = Math.floor(seg / 3600), m = Math.floor((seg % 3600) / 60), s = seg % 60;
+  const dd = (n) => String(n).padStart(2, "0");
+  return h ? `${h}:${dd(m)}:${dd(s)}` : `${dd(m)}:${dd(s)}`;
+}
+
+function desenharAndamento(t) {
+  const pedido = ultimoPedido || {};
+  const jogo = (E.jogos || []).find((j) => j.slug === (pedido.jogo || sel.jogo)) || jogoAtual();
+  const v = jogo?.variantes.find((x) => x.id === (pedido.variante || sel.variante));
+  const capa = $("#and-capa");
+  if (jogo && capa.dataset.slug !== jogo.slug) {
+    capa.dataset.slug = jogo.slug;
+    capa.style.setProperty("--cor", jogo.cor);
+    capa.innerHTML = `${capaHtml(jogo)}<div class="capa-rotulo"><b>${esc(jogo.titulo)}</b>${esc(v ? (v.aparelho || v.nome) : "")}</div>`;
+  }
+  $("#and-sobre").textContent = v ? `Gerando ${tipoDe(v)}` : "Gerando";
+  $("#and-titulo").textContent = pedido.nova === false ? `Máquina ${pedido.busca}` : (pedido.estabelecimento || t.titulo);
+  const lista = $("#and-passos");
+  const chaves = t.passos.map((p) => p.chave).join(",");
+  if (lista.dataset.chaves !== chaves) {
+    lista.dataset.chaves = chaves;
+    lista.innerHTML = t.passos.map((p) => `<li data-chave="${esc(p.chave)}"><span class="passo-marca">${ico("ok")}</span>${esc(p.nome)}</li>`).join("");
+  }
+  atualizarProgresso(t);
+}
+
+function atualizarProgresso(t) {
+  const indice = t.passos.findIndex((p) => p.chave === t.passo);
+  $$("#and-passos li").forEach((li, i) => {
+    li.classList.toggle("feito", indice > i);
+    li.classList.toggle("atual", indice === i);
+  });
+  const barra = $("#and-barra");
+  const temTotal = t.total > 0;
+  barra.classList.toggle("indefinida", !temTotal);
+  $("i", barra).style.width = temTotal ? `${Math.min(100, Math.max(2, (t.feito / t.total) * 100)).toFixed(1)}%` : "";
+  let etapa = t.etapa || "";
+  if (temTotal && /Baixando|Extraindo/.test(etapa)) etapa += ` — ${Math.round((t.feito / t.total) * 100)}%`;
+  else if (temTotal) etapa += ` — ${Math.round((t.feito / t.total) * 100)}%`;
+  $("#and-etapa").textContent = etapa;
+  if (/primeira vez|Compilando o motor|chave única/i.test(t.etapa || "")) demora = true;
+  if (!["pc", "cripto"].includes(t.passo)) demora = false;
+  $("#and-demora").hidden = !demora;
+}
+
+setInterval(() => {
+  const t = E?.tarefa;
+  if (!t) return;
+  const texto = tempoFmt(Date.now() / 1000 - t.inicio);
+  if (t.tipo === "gerar") $("#and-tempo").textContent = texto;
+}, 500);
+
+$("#btn-cancelar").addEventListener("click", cancelarTarefa);
+$("#doca-cancelar").addEventListener("click", (e) => { e.stopPropagation(); cancelarTarefa(); });
+async function cancelarTarefa() {
+  if (!(await confirmar({ titulo: "Cancelar?", texto: "O que está rodando será interrompido.", sim: "Cancelar agora", nao: "Continuar rodando", atencao: true }))) return;
+  await POST("/api/cancelar");
+  toast("Cancelando…");
+}
+
+// ------------------------------------------------------------------ GERAR: pronto / falha
+function desenharPronto(r) {
+  const caixa = $("#gerar-pronto");
+  if (caixa.dataset.arquivo === r.arquivo + r.quando) return;
+  caixa.dataset.arquivo = r.arquivo + r.quando;
+  $("#pronto-jogo").textContent = r.jogo;
+  $("#pronto-numero").textContent = r.numero ? `Nº ${r.numero}` : "Sem Nº";
+  $("#pronto-serial span").textContent = r.serial;
+  $("#pronto-serial").classList.remove("copiado");
+  $("#pronto-chips").innerHTML = [
+    `<span class="chip chip-azul">${ico(r.tipo === "APK" ? "android" : "windows")}${esc(r.tipo)}</span>`,
+    r.criptografado ? `<span class="chip chip-verde">${ico("cadeado")}Criptografado</span>`
+                    : `<span class="chip chip-amarelo">${ico("cadeado-aberto")}Sem criptografia</span>`,
+    r.tamanho ? `<span class="chip">${esc(r.tamanho)}</span>` : "",
+    `<span class="chip chip-mono">${esc(r.nome_arquivo)}</span>`,
+  ].join("");
+  $("#pronto-lembrete").textContent = r.numero ? `Escreva o Nº ${r.numero} dentro da máquina.` : "Anote o serial junto da máquina.";
+  $("#pronto-avisos").innerHTML = (r.avisos || []).map((a) => `<div>⚠ ${esc(a)}</div>`).join("");
+  // confete
+  const cores = ["#3fd0ff", "#2f8bff", "#2ee59d", "#ffd23f", "#ff2d46", "#ffffff"];
+  $("#confete").innerHTML = Array.from({ length: 34 }, (_, i) =>
+    `<i style="left:${(i * 37 + 11) % 100}%;background:${cores[i % cores.length]};animation-delay:${(i % 9) * 0.07}s;` +
+    `animation-duration:${1.7 + (i % 5) * 0.22}s;width:${6 + (i % 3) * 2}px"></i>`).join("");
+}
+
+$("#pronto-serial").addEventListener("click", async () => {
+  if (await copiar($("#pronto-serial span").textContent, "Serial copiado.")) $("#pronto-serial").classList.add("copiado");
+});
+$("#pronto-abrir").addEventListener("click", async () => {
+  const r = E?.resultado; if (!r) return;
+  const resp = await POST("/api/abrir-pasta", { pasta: r.pasta, selecionar: r.arquivo });
+  if (!resp.ok) toast(resp.erro, "ruim");
+});
+$("#pronto-outra").addEventListener("click", () => {
+  vista = "form";
+  definirModo("nova");
+  $("#g-apelido").value = "";
+  $("#g-busca").value = "";
+  desenharGerar();
+  $("#g-estab").focus(); $("#g-estab").select();
+});
+
+function mostrarFalha(fim) {
+  ultimaFalha = fim;
+  vista = "falha";
+  const texto = String(fim.erro || "").split("\n\nO serial desta máquina JÁ FOI CRIADO")[0];
+  $("#falha-titulo").textContent = fim.cancelado ? "Cancelado" : fim.offline ? "A internet caiu" : "Não deu para gerar";
+  $("#falha-texto").textContent = fim.cancelado ? "A montagem foi interrompida." : texto;
+  const maq = fim.maquina;
+  $("#falha-maquina").hidden = !maq;
+  if (maq) {
+    const ref = maq.numero ? `Nº ${String(maq.numero).padStart(4, "0")}` : maq.serial;
+    $("#falha-maquina-texto").innerHTML = `A máquina <b>${esc(ref)}</b> já foi criada no site. “Tentar de novo” aproveita o mesmo serial — não cria outra.`;
+  }
+  desenharGerar();
+}
+$("#falha-denovo").addEventListener("click", () => {
+  const maq = ultimaFalha?.maquina;
+  const p = { ...(ultimoPedido || montarPedido()) };
+  if (maq) {
+    p.nova = false;
+    p.busca = String(maq.numero || maq.serial);
+    definirModo("existe");
+    $("#g-busca").value = p.busca;
+  }
+  enviarPedido(p);
+});
+$("#falha-voltar").addEventListener("click", () => {
+  const maq = ultimaFalha?.maquina;
+  if (maq) { definirModo("existe"); $("#g-busca").value = String(maq.numero || maq.serial); }
+  ultimaFalha = null; vista = "form"; desenharGerar();
+});
+
+// ------------------------------------------------------------------ Máquinas
+let buscaTimer = null;
+async function carregarMaquinas() {
+  if (!E || E.fase !== "app") return;
+  maquinas.sujo = false;
+  const q = $("#maq-busca").value.trim();
+  $("#maq-atualizar").classList.add("rodando");
+  const r = await GET("/api/maquinas?q=" + encodeURIComponent(q));
+  $("#maq-atualizar").classList.remove("rodando");
+  maquinas.carregado = true;
+  const linhas = r.licencas || [];
+  const cores = Object.fromEntries((E.jogos || []).map((j) => [j.slug, j.cor]));
+  $("#maq-corpo").innerHTML = linhas.map((l, i) => {
+    const num = l.numero_maquina ? String(l.numero_maquina).padStart(4, "0") : "—";
+    const ultimo = l.ultimo_apk
+      ? `<span class="chip ${l.ultimo_apk_criptografado ? "chip-verde" : "chip-amarelo"}">${ico(l.ultimo_apk_criptografado ? "cadeado" : "cadeado-aberto")}${esc(dataBr(l.ultimo_apk))}</span>`
+      : `<span class="suave">ainda não gerado</span>`;
+    return `<tr style="animation-delay:${Math.min(i, 14) * 18}ms" data-serial="${esc(l.serial)}" data-numero="${esc(l.numero_maquina || "")}" data-jogo="${esc(l.jogo || "")}" data-variante="${esc(l.ultima_variante || "")}">
+      <td><span class="n-maq">${esc(num)}</span></td>
+      <td class="mono">${esc(l.serial)}</td>
+      <td><span class="jogo-cel" style="--cor:${esc(cores[l.jogo] || "#2f8bff")}"><i></i>${esc(l.jogo_titulo || l.jogo || "")}</span></td>
+      <td title="${esc(l.estabelecimento)}">${esc(l.estabelecimento || "—")}</td>
+      <td title="${esc(l.apelido)}">${esc(l.apelido || "—")}</td>
+      <td>${ultimo}</td>
+      <td class="c-acao"><span class="acoes-linha">
+        <button class="btn-icone" data-acao="copiar" title="Copiar o serial">${ico("copiar")}</button>
+        <button class="btn-icone" data-acao="regerar" title="Gerar de novo o jogo desta máquina">${ico("raio")}</button>
+      </span></td></tr>`;
+  }).join("");
+  const vazio = $("#maq-vazio");
+  vazio.hidden = linhas.length > 0;
+  if (!linhas.length) {
+    vazio.innerHTML = r.ok === false && !r.offline
+      ? `${ico("alerta")}<b>Não consegui carregar</b>${esc(r.erro || "")}`
+      : r.offline ? `${ico("sem-wifi")}<b>Sem internet</b>A lista de máquinas vem do site. Ela aparece quando a conexão voltar.`
+      : q ? `${ico("busca")}<b>Nada encontrado</b>Nenhuma máquina com “${esc(q)}”.`
+      : `${ico("maquinas")}<b>Nenhuma máquina ainda</b>Gere o primeiro jogo e ela aparece aqui.`;
+  }
+  const total = r.total || linhas.length;
+  $("#maq-sub").textContent = r.offline && linhas.length ? `Sem internet: mostrando a última lista (${linhas.length}).`
+    : total ? `${total} máquina${total > 1 ? "s" : ""}${total > linhas.length ? ` — mostrando as ${linhas.length} mais novas` : ""}.`
+    : "Todas as máquinas e os seriais delas.";
+}
+function dataBr(iso) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso || "");
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : "";
+}
+$("#maq-busca").addEventListener("input", () => { clearTimeout(buscaTimer); buscaTimer = setTimeout(carregarMaquinas, 350); });
+$("#maq-atualizar").addEventListener("click", carregarMaquinas);
+$("#maq-corpo").addEventListener("click", (e) => {
+  const botao = e.target.closest("button[data-acao]");
+  const tr = e.target.closest("tr");
+  if (!botao || !tr) return;
+  if (botao.dataset.acao === "copiar") return void copiar(tr.dataset.serial, `Serial ${tr.dataset.serial} copiado.`);
+  const jogo = (E.jogos || []).find((j) => j.slug === tr.dataset.jogo && j.variantes.length);
+  if (!jogo) return void toast("Este jogo não tem montagem cadastrada no Gerador.", "ruim");
+  sel.jogo = jogo.slug;
+  sel.variante = (jogo.variantes.find((v) => v.id === tr.dataset.variante) || jogo.variantes[0]).id;
+  assinaturaJogos = "";
+  vista = "form";
+  definirModo("existe");
+  $("#g-busca").value = tr.dataset.numero || tr.dataset.serial;
+  irPara("gerar");
+  desenharGerar();
+});
+$("#maq-corpo").addEventListener("dblclick", (e) => {
+  const tr = e.target.closest("tr");
+  if (tr && !e.target.closest("button")) copiar(tr.dataset.serial, `Serial ${tr.dataset.serial} copiado.`);
+});
+
+// ------------------------------------------------------------------ Histórico
+async function carregarHistorico() {
+  const r = await GET("/api/historico");
+  const linhas = r.linhas || [];
+  $("#hist-corpo").innerHTML = linhas.map((l, i) => `
+    <tr style="animation-delay:${Math.min(i, 14) * 18}ms" data-arquivo="${esc(l.arquivo)}">
+      <td>${esc(l.data)}</td>
+      <td><span class="n-maq">${esc(l.numero || "—")}</span></td>
+      <td class="mono">${esc(l.serial)}</td>
+      <td>${esc(l.jogo)}</td>
+      <td><span class="chip chip-azul">${ico(l.plataforma === "APK" ? "android" : "windows")}${esc(l.plataforma)}</span>
+          ${l.criptografado === "sim" ? "" : `<span class="chip chip-amarelo">sem cripto</span>`}</td>
+      <td title="${esc(l.estabelecimento)}">${esc(l.estabelecimento || "—")}</td>
+      <td class="c-acao"><span class="acoes-linha">
+        <button class="btn-icone" data-acao="copiar" data-serial="${esc(l.serial)}" title="Copiar o serial">${ico("copiar")}</button>
+        ${l.existe ? `<button class="btn-icone" data-acao="abrir" title="Mostrar o arquivo na pasta">${ico("pasta")}</button>` : ""}
+      </span></td></tr>`).join("");
+  const vazio = $("#hist-vazio");
+  vazio.hidden = linhas.length > 0;
+  if (!linhas.length) vazio.innerHTML = `${ico("relogio")}<b>Nada por aqui ainda</b>O que este computador gerar aparece nesta lista.`;
+}
+$("#hist-corpo").addEventListener("click", async (e) => {
+  const b = e.target.closest("button[data-acao]");
+  if (!b) return;
+  if (b.dataset.acao === "copiar") return void copiar(b.dataset.serial, "Serial copiado.");
+  const arquivo = b.closest("tr").dataset.arquivo;
+  const r = await POST("/api/abrir-pasta", { pasta: arquivo.replace(/[\\/][^\\/]*$/, ""), selecionar: arquivo });
+  if (!r.ok) toast(r.erro, "ruim");
+});
+$("#hist-pasta").addEventListener("click", async () => {
+  const r = await POST("/api/abrir-pasta", { pasta: "@saida" });
+  if (!r.ok) toast(r.erro, "ruim");
+});
+
+// ------------------------------------------------------------------ Este PC
+function desenharPC() {
+  if (!E || E.fase !== "app") return;
+  $("#pc-itens").innerHTML = E.pc.itens.map((i) =>
+    `<li class="${i.ok ? "ok" : ""}"><i>${ico(i.ok ? "ok" : "baixar")}</i>${esc(i.nome.replace(" (compilar)", ""))}</li>`).join("");
+  $("#pc-livre").textContent = E.pc.livre ? `${E.pc.livre} livres no disco` : "";
+  const marcados = new Set($$("#pc-pool input:checked").map((c) => c.value));
+  const jaDesenhou = $("#pc-pool").childElementCount > 0;
+  $("#pc-pool").innerHTML = E.pc.pool.map((p) => {
+    const valor = `${p.motor}|${p.plataforma}`;
+    const cheio = p.compiladas >= p.tamanho;
+    const marcado = jaDesenhou ? marcados.has(valor) : !cheio && p.motor === "3.6" && p.plataforma === "android";
+    return `<label class="pool-linha">
+      <input type="checkbox" value="${esc(valor)}" ${marcado && !cheio ? "checked" : ""} ${cheio ? "disabled" : ""}>
+      <span class="pool-nome">Godot ${esc(p.motor)}<small>${p.plataforma === "android" ? "APK · TV Box" : "EXE · Windows"}</small></span>
+      <span class="pool-dentes">${Array.from({ length: p.tamanho }, (_, i) => `<i class="${i < p.compiladas ? "ok" : ""}"></i>`).join("")}</span>
+      <span class="pool-conta">${Math.min(p.compiladas, p.tamanho)}/${p.tamanho}</span></label>`;
+  }).join("");
+  const ocupado = !!E.tarefa;
+  $("#pc-preparar").disabled = ocupado || E.pc.itens.slice(0, 5).every((i) => i.ok);
+  $("#pc-compilar").disabled = ocupado;
+}
+$("#pc-preparar").addEventListener("click", async () => {
+  if (!(await confirmar({ titulo: "Baixar as ferramentas agora?", sim: "Baixar",
+    texto: "Java, Android SDK e os dois Godot (uns 1,2 GB). Não é obrigatório: o Gerador baixa sozinho o que faltar na hora de gerar." }))) return;
+  const r = await POST("/api/preparar");
+  if (!r.ok) toast(r.erro, "ruim");
+});
+$("#pc-compilar").addEventListener("click", async () => {
+  const combinacoes = $$("#pc-pool input:checked").map((c) => c.value.split("|"));
+  if (!combinacoes.length) return void toast("Marque pelo menos um item.", "ruim");
+  if (!(await confirmar({ titulo: "Completar as chaves marcadas?", sim: "Começar",
+    texto: "A primeira chave de cada motor leva de 30 a 60 minutos; as outras, poucos minutos cada. O PC precisa ficar ligado e com internet. O que já está pronto é pulado." }))) return;
+  const r = await POST("/api/compilar", { combinacoes });
+  if (!r.ok) toast(r.erro, "ruim");
+});
+$("#pc-pasta").addEventListener("click", () => POST("/api/abrir-pasta", {}));
+$("#pc-logs").addEventListener("click", () => POST("/api/abrir-pasta", { pasta: "@logs" }));
+
+// ------------------------------------------------------------------ doca (tarefa fora da tela do Gerar)
+function desenharDoca() {
+  const t = E?.tarefa;
+  const doca = $("#doca");
+  const mostrar = !!t && !(t.tipo === "gerar" && pagina === "gerar");
+  doca.hidden = !mostrar;
+  if (!mostrar) return;
+  doca.classList.toggle("clicavel", t.tipo === "gerar");
+  $("#doca-titulo").textContent = t.titulo;
+  atualizarDoca(t);
+}
+function atualizarDoca(t) {
+  const temTotal = t.total > 0;
+  $("#doca-etapa").textContent = (t.etapa || "") + (temTotal ? ` — ${Math.round((t.feito / t.total) * 100)}%` : "");
+  const barra = $("#doca-barra");
+  barra.classList.toggle("indefinida", !temTotal);
+  $("i", barra).style.width = temTotal ? `${Math.min(100, (t.feito / t.total) * 100).toFixed(1)}%` : "";
+}
+$("#doca").addEventListener("click", () => { if (E?.tarefa?.tipo === "gerar") irPara("gerar"); });
+
+// ------------------------------------------------------------------ detalhes (log)
+function pintarLog() {
+  for (const alvo of [$("#console"), $("#console-gaveta")]) {
+    if (!alvo || alvo.offsetParent === null) continue;
+    const noFim = alvo.scrollHeight - alvo.scrollTop - alvo.clientHeight < 60;
+    alvo.textContent = logLinhas.join("\n");
+    if (noFim || !alvo.dataset.visto) alvo.scrollTop = alvo.scrollHeight;
+    alvo.dataset.visto = "1";
+  }
+}
+let logTimer = null;
+function novaLinhaDeLog(linha) {
+  logLinhas.push(linha);
+  if (logLinhas.length > 800) logLinhas = logLinhas.slice(-600);
+  if (!logTimer) logTimer = setTimeout(() => { logTimer = null; pintarLog(); }, 150);
+}
+function abrirGaveta() { $("#gaveta").hidden = false; $("#console-gaveta").dataset.visto = ""; pintarLog(); }
+$("#btn-detalhes").addEventListener("click", abrirGaveta);
+$("#falha-detalhes").addEventListener("click", abrirGaveta);
+$("#gaveta-fechar").addEventListener("click", () => { $("#gaveta").hidden = true; });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && $("#veu").hidden) $("#gaveta").hidden = true; });
+
+// ------------------------------------------------------------------ o que acontece ao vivo
+function aoTerminar(fim) {
+  if (fim.tipo === "gerar") {
+    if (fim.ok) { ultimaFalha = null; vista = "pronto"; maquinas.sujo = true; }
+    else if (fim.cancelado && !fim.maquina) { ultimaFalha = null; vista = "form"; toast("Cancelado."); }
+    else mostrarFalha(fim);
+  } else if (fim.tipo === "preparar") {
+    toast(fim.ok ? "Ferramentas prontas neste PC." : (fim.cancelado ? "Cancelado." : fim.erro), fim.ok ? "bom" : "ruim");
+  } else if (fim.tipo === "compilar") {
+    if (fim.ok) toast("Chaves de criptografia prontas.", "bom");
+    else if (fim.cancelado) toast("Cancelado.");
+    else confirmar({ titulo: "A compilação parou", texto: fim.erro, sim: "Entendi", soAviso: true, atencao: true });
+  }
+  carregarEstado();
+}
+
+function ligarEventos() {
+  const fonte = new EventSource("/api/eventos");
+  fonte.addEventListener("estado", carregarEstado);
+  fonte.addEventListener("log", (e) => novaLinhaDeLog(JSON.parse(e.data).t));
+  fonte.addEventListener("progresso", (e) => {
+    const d = JSON.parse(e.data);
+    const t = E?.tarefa;
+    if (!t) return;
+    Object.assign(t, { etapa: d.etapa, feito: d.feito, total: d.total, passo: d.passo ?? t.passo });
+    if (t.tipo === "gerar") atualizarProgresso(t);
+    if (!$("#doca").hidden) atualizarDoca(t);
+  });
+  fonte.addEventListener("fim", (e) => aoTerminar(JSON.parse(e.data)));
+}
+
+// a janela pergunta antes de fechar no meio de uma montagem
+window.LS = {
+  async pedirFechar() {
+    if (!(await confirmar({ titulo: "Fechar o Gerador?", atencao: true, sim: "Cancelar e fechar", nao: "Continuar aberto",
+      texto: "Tem uma tarefa em andamento. Se fechar agora ela é interrompida." }))) return;
+    POST("/api/fechar", { forcar: true });
+  },
+};
+
+// nada de menu de navegador nem de arrastar imagem: é um programa
+document.addEventListener("contextmenu", (e) => { if (!e.target.closest("input,.console,.mono,.falha-texto")) e.preventDefault(); });
+document.addEventListener("dragstart", (e) => e.preventDefault());
+
+(async () => {
+  const log = await GET("/api/log");
+  logLinhas = log.linhas || [];
+  ligarEventos();
+  carregarEstado();
+})();
+})();

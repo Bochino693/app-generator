@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <!-- Ícone do GERADOR Lazer & Sport: as cores e os anéis do alvo da marca, mas em forma de
+       ENGRENAGEM com o raio de "gerar" no meio -- para não se confundir com o logo do site. -->
+  <defs>
+    <linearGradient id="fundo" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#12307a"/>
+      <stop offset=".55" stop-color="#0a1740"/>
+      <stop offset="1" stop-color="#050b1f"/>
+    </linearGradient>
+    <radialGradient id="luz" cx=".22" cy=".12" r=".9">
+      <stop offset="0" stop-color="#3f8cff" stop-opacity=".55"/>
+      <stop offset=".5" stop-color="#2f6bff" stop-opacity=".12"/>
+      <stop offset="1" stop-color="#2f6bff" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="brasa" cx=".5" cy=".55" r=".5">
+      <stop offset="0" stop-color="#ff2d46" stop-opacity=".42"/>
+      <stop offset="1" stop-color="#ff2d46" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="vermelho" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ff5068"/>
+      <stop offset="1" stop-color="#e3102d"/>
+    </linearGradient>
+    <linearGradient id="branco" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#e3eaf6"/>
+    </linearGradient>
+    <linearGradient id="miolo" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#132b6b"/>
+      <stop offset="1" stop-color="#070f2b"/>
+    </linearGradient>
+    <linearGradient id="raio" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#a5ecff"/>
+      <stop offset=".5" stop-color="#3fd0ff"/>
+      <stop offset="1" stop-color="#1e86f5"/>
+    </linearGradient>
+    <clipPath id="forma"><rect x="16" y="16" width="480" height="480" rx="112"/></clipPath>
+  </defs>
+
+  <g clip-path="url(#forma)">
+    <rect x="16" y="16" width="480" height="480" fill="url(#fundo)"/>
+    <rect x="16" y="16" width="480" height="480" fill="url(#luz)"/>
+    <rect x="16" y="16" width="480" height="480" fill="url(#brasa)"/>
+
+    <!-- engrenagem (o volume escuro atrás lembra o alvo em 3D da marca) -->
+    <path d="M235.0 128.0 L241.7 90.5 L288.3 90.5 L295.0 128.0 L327.2 138.5 L354.6 112.0 L392.3 139.4 L375.6 173.7 L395.5 201.1 L433.3 195.8 L447.7 240.1 L414.0 258.1 L414.0 291.9 L447.7 309.9 L433.3 354.2 L395.5 348.9 L375.6 376.3 L392.3 410.6 L354.6 438.0 L327.2 411.5 L295.0 422.0 L288.3 459.5 L241.7 459.5 L235.0 422.0 L202.8 411.5 L175.4 438.0 L137.7 410.6 L154.4 376.3 L134.5 348.9 L96.7 354.2 L82.3 309.9 L116.0 291.9 L116.0 258.1 L82.3 240.1 L96.7 195.8 L134.5 201.1 L154.4 173.7 L137.7 139.4 L175.4 112.0 L202.8 138.5Z" fill="#8a0b1f" stroke="#8a0b1f" stroke-width="16" stroke-linejoin="round"/>
+    <path d="M226.0 115.0 L232.7 77.5 L279.3 77.5 L286.0 115.0 L318.2 125.5 L345.6 99.0 L383.3 126.4 L366.6 160.7 L386.5 188.1 L424.3 182.8 L438.7 227.1 L405.0 245.1 L405.0 278.9 L438.7 296.9 L424.3 341.2 L386.5 335.9 L366.6 363.3 L383.3 397.6 L345.6 425.0 L318.2 398.5 L286.0 409.0 L279.3 446.5 L232.7 446.5 L226.0 409.0 L193.8 398.5 L166.4 425.0 L128.7 397.6 L145.4 363.3 L125.5 335.9 L87.7 341.2 L73.3 296.9 L107.0 278.9 L107.0 245.1 L73.3 227.1 L87.7 182.8 L125.5 188.1 L145.4 160.7 L128.7 126.4 L166.4 99.0 L193.8 125.5Z" fill="url(#vermelho)" stroke="url(#vermelho)" stroke-width="16" stroke-linejoin="round"/>
+    <circle cx="256" cy="262" r="124" fill="url(#branco)"/>
+    <circle cx="256" cy="262" r="94" fill="url(#miolo)"/>
+    <circle cx="256" cy="262" r="94" fill="none" stroke="#3fd0ff" stroke-opacity=".35" stroke-width="3"/>
+
+    <!-- o raio de "gerar" -->
+    <path d="M292 118 188 280h60l-30 124 112-166h-62z" fill="#050b1f" fill-opacity=".4" transform="translate(6 8)"/>
+    <path d="M292 118 188 280h60l-30 124 112-166h-62z" fill="url(#raio)" stroke="#06102c" stroke-width="9" stroke-linejoin="round"/>
+    <path d="M278 160 218 262h42" fill="none" stroke="#ffffff" stroke-opacity=".6" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <rect x="17" y="17" width="478" height="478" rx="111" fill="none" stroke="#ffffff" stroke-opacity=".14" stroke-width="2"/>
+</svg>

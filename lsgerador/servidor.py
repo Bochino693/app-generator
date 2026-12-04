@@ -1,0 +1,286 @@
+"""O servidor LOCAL que liga a tela (web/) ao núcleo.
+
+Só escuta em 127.0.0.1, numa porta sorteada, e só responde a quem tem o
+cookie da sessão -- que é entregue uma única vez, pelo endereço de entrada
+que o próprio programa abre na janela dele. Outro programa (ou uma página
+aberta no navegador) não consegue pedir nada daqui.
+
+  /entrar?t=...   entrega o cookie e manda para a tela
+  /               a tela (index.html, app.css, app.js, fontes, imagens)
+  /api/estado     o retrato do app (GET)
+  /api/eventos    o que acontece ao vivo: log, progresso, fim (SSE)
+  /api/...        os pedidos da tela (POST, JSON)
+"""
+from __future__ import annotations
+
+import json
+import queue
+import secrets
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+TIPOS = {
+    ".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
+    ".js": "application/javascript; charset=utf-8", ".json": "application/json; charset=utf-8",
+    ".woff2": "font/woff2", ".png": "image/png", ".webp": "image/webp", ".svg": "image/svg+xml",
+    ".ico": "image/x-icon", ".jpg": "image/jpeg",
+}
+COOKIE = "ls_sessao"
+LIMITE_CORPO = 64 * 1024
+
+
+def pasta_web() -> Path:
+    """Onde está a tela: ao lado deste arquivo, ou dentro do .exe (PyInstaller)."""
+    base = getattr(sys, "_MEIPASS", None)
+    if base:
+        return Path(base) / "lsgerador" / "web"
+    return Path(__file__).resolve().parent / "web"
+
+
+class Servidor:
+    def __init__(self, nucleo, porta=0, web=None):
+        self.nucleo = nucleo
+        self.token = secrets.token_urlsafe(32)
+        self.web = Path(web) if web else pasta_web()
+        self.arquivos = self._mapear_arquivos()
+        self.ao_pedir_fechar = None       # a janela diz como fechar
+        self.ao_ui_pronta = None          # a tela avisa que carregou (autoteste)
+        self.ultimo_contato = time.monotonic()
+        self.teve_tela = False
+        self._http = ThreadingHTTPServer(("127.0.0.1", porta), self._fabrica())
+        self._http.daemon_threads = True
+        self.porta = self._http.server_address[1]
+        self._thread = None
+        self.rotas_get = {
+            "/api/estado": lambda q: nucleo.estado(),
+            "/api/log": lambda q: {"linhas": nucleo.linhas_do_log()},
+            "/api/maquinas": lambda q: nucleo.maquinas(q.get("q", "")),
+            "/api/historico": lambda q: nucleo.historico(),
+        }
+        self.rotas_post = {
+            "/api/entrar": lambda d: nucleo.entrar(d.get("usuario"), d.get("senha")),
+            "/api/sair": lambda d: nucleo.sair(),
+            "/api/reconectar": lambda d: nucleo.reconectar(),
+            "/api/gerar": nucleo.gerar,
+            "/api/cancelar": lambda d: nucleo.cancelar_tarefa(),
+            "/api/preparar": lambda d: nucleo.preparar(),
+            "/api/compilar": lambda d: nucleo.compilar(d.get("combinacoes")),
+            "/api/sincronizar": lambda d: nucleo.sincronizar(forcar=True),
+            "/api/escolher-pasta": lambda d: nucleo.escolher_pasta(),
+            "/api/abrir-pasta": lambda d: nucleo.abrir_pasta(d.get("pasta", ""), d.get("selecionar", "")),
+            "/api/versao-nova": lambda d: nucleo.baixar_versao_nova(),
+            "/api/ui-pronta": self._ui_pronta,
+            "/api/fechar": self._fechar,
+        }
+
+    # ------------------------------------------------------------ endereços
+    @property
+    def origem(self) -> str:
+        return f"http://127.0.0.1:{self.porta}"
+
+    def url_de_entrada(self) -> str:
+        return f"{self.origem}/entrar?t={self.token}"
+
+    def _mapear_arquivos(self) -> dict:
+        """Lista fechada do que pode ser servido (nada de caminho montado pelo pedido)."""
+        mapa = {}
+        if self.web.is_dir():
+            for arq in self.web.rglob("*"):
+                if arq.is_file() and arq.suffix.lower() in TIPOS:
+                    mapa["/" + arq.relative_to(self.web).as_posix()] = arq
+        if "/index.html" in mapa:
+            mapa["/"] = mapa["/index.html"]
+        return mapa
+
+    # ------------------------------------------------------------ vida
+    def iniciar(self):
+        self._thread = threading.Thread(target=self._http.serve_forever, daemon=True, name="ls-servidor")
+        self._thread.start()
+        return self
+
+    def parar(self):
+        try:
+            self._http.shutdown()
+            self._http.server_close()
+        except OSError:
+            pass
+
+    def segundos_sem_tela(self) -> float:
+        """Há quanto tempo nenhuma tela está ligada (0 se há uma agora)."""
+        if self.nucleo.ouvintes() > 0:
+            self.ultimo_contato = time.monotonic()
+            return 0.0
+        return time.monotonic() - self.ultimo_contato
+
+    def _ui_pronta(self, dados):
+        self.teve_tela = True
+        if self.ao_ui_pronta:
+            self.ao_ui_pronta(dados)
+        return {"ok": True}
+
+    def _fechar(self, dados):
+        if self.nucleo.tarefa and not dados.get("forcar"):
+            return {"ok": False, "ocupado": True}
+        if self.ao_pedir_fechar:
+            threading.Timer(0.15, self.ao_pedir_fechar).start()
+        return {"ok": True}
+
+    # ------------------------------------------------------------ pedidos
+    def _fabrica(self):
+        servidor = self
+
+        class Pedido(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+            server_version = "LS"
+            sys_version = ""
+
+            def log_message(self, *_a):  # sem barulho no console
+                pass
+
+            # ---- respostas
+            def _enviar(self, codigo, corpo=b"", tipo="text/plain; charset=utf-8", extras=None):
+                self.send_response(codigo)
+                self.send_header("Content-Type", tipo)
+                self.send_header("Content-Length", str(len(corpo)))
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("Referrer-Policy", "no-referrer")
+                for nome, valor in (extras or {}).items():
+                    self.send_header(nome, valor)
+                self.end_headers()
+                if corpo and self.command != "HEAD":
+                    self.wfile.write(corpo)
+
+            def _json(self, dados, codigo=200):
+                self._enviar(codigo, json.dumps(dados, ensure_ascii=False).encode("utf-8"), TIPOS[".json"])
+
+            # ---- quem está pedindo
+            def _host_ok(self) -> bool:
+                host = (self.headers.get("Host") or "").lower()
+                return host in (f"127.0.0.1:{servidor.porta}", f"localhost:{servidor.porta}")
+
+            def _tem_cookie(self) -> bool:
+                for parte in (self.headers.get("Cookie") or "").split(";"):
+                    nome, _, valor = parte.strip().partition("=")
+                    if nome == COOKIE and secrets.compare_digest(valor, servidor.token):
+                        return True
+                return False
+
+            def _origem_ok(self) -> bool:
+                origem = self.headers.get("Origin")
+                return origem is None or origem in (servidor.origem, f"http://localhost:{servidor.porta}")
+
+            # ---- GET
+            def do_GET(self):
+                url = urlparse(self.path)
+                if not self._host_ok():
+                    return self._enviar(403, b"proibido")
+                if url.path == "/entrar":
+                    t = (parse_qs(url.query).get("t") or [""])[0]
+                    if not secrets.compare_digest(t, servidor.token):
+                        return self._enviar(403, b"proibido")
+                    return self._enviar(302, extras={
+                        "Location": "/",
+                        "Set-Cookie": f"{COOKIE}={servidor.token}; Path=/; HttpOnly; SameSite=Strict",
+                    })
+                if not self._tem_cookie():
+                    return self._enviar(403, b"proibido")
+                servidor.ultimo_contato = time.monotonic()
+                if url.path == "/api/eventos":
+                    return self._eventos()
+                rota = servidor.rotas_get.get(url.path)
+                if rota:
+                    consulta = {k: v[0] for k, v in parse_qs(url.query).items()}
+                    return self._responder(rota, consulta)
+                arquivo = servidor.arquivos.get(url.path)
+                if arquivo is None:
+                    return self._enviar(404, b"nao achei")
+                try:
+                    corpo = arquivo.read_bytes()
+                except OSError:
+                    return self._enviar(404, b"nao achei")
+                extras = {}
+                if arquivo.suffix == ".html":
+                    extras["Content-Security-Policy"] = (
+                        "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
+                        "connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; "
+                        "frame-ancestors 'none'")
+                self._enviar(200, corpo, TIPOS[arquivo.suffix.lower()], extras)
+
+            do_HEAD = do_GET
+
+            # ---- POST
+            def do_POST(self):
+                url = urlparse(self.path)
+                if not (self._host_ok() and self._tem_cookie() and self._origem_ok()):
+                    return self._enviar(403, b"proibido")
+                servidor.ultimo_contato = time.monotonic()
+                rota = servidor.rotas_post.get(url.path)
+                if rota is None:
+                    return self._enviar(404, b"nao achei")
+                try:
+                    tamanho = int(self.headers.get("Content-Length") or 0)
+                except ValueError:
+                    tamanho = 0
+                if tamanho > LIMITE_CORPO:
+                    return self._enviar(413, b"grande demais")
+                bruto = self.rfile.read(tamanho) if tamanho else b""
+                try:
+                    dados = json.loads(bruto.decode("utf-8")) if bruto else {}
+                except (ValueError, UnicodeDecodeError):
+                    return self._json({"ok": False, "erro": "Pedido inválido."}, 400)
+                if not isinstance(dados, dict):
+                    return self._json({"ok": False, "erro": "Pedido inválido."}, 400)
+                self._responder(rota, dados)
+
+            def _responder(self, rota, dados):
+                try:
+                    resposta = rota(dados)
+                except Exception as exc:  # a tela nunca fica sem resposta
+                    servidor.nucleo.log(f"Erro inesperado ao atender a tela: {exc!r}")
+                    return self._json({"ok": False, "erro": f"Erro inesperado: {exc}"}, 500)
+                self._json(resposta if resposta is not None else {"ok": True})
+
+            # ---- eventos ao vivo (SSE)
+            def _eventos(self):
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Connection", "keep-alive")
+                self.send_header("X-Accel-Buffering", "no")
+                self.end_headers()
+                fila = servidor.nucleo.assinar()
+                servidor.teve_tela = True
+                try:
+                    self.wfile.write(b"retry: 1000\n\nevent: estado\ndata: {}\n\n")
+                    self.wfile.flush()
+                    while True:
+                        try:
+                            tipo, dados = fila.get(timeout=10)
+                        except queue.Empty:
+                            self.wfile.write(b": ping\n\n")
+                            self.wfile.flush()
+                            continue
+                        corpo = json.dumps(dados if dados is not None else {}, ensure_ascii=False)
+                        self.wfile.write(f"event: {tipo}\ndata: {corpo}\n\n".encode("utf-8"))
+                        # junta o que já estiver na fila antes de descarregar (log em rajada)
+                        for _ in range(200):
+                            try:
+                                tipo, dados = fila.get_nowait()
+                            except queue.Empty:
+                                break
+                            corpo = json.dumps(dados if dados is not None else {}, ensure_ascii=False)
+                            self.wfile.write(f"event: {tipo}\ndata: {corpo}\n\n".encode("utf-8"))
+                        self.wfile.flush()
+                except (BrokenPipeError, ConnectionError, OSError):
+                    pass
+                finally:
+                    servidor.nucleo.desassinar(fila)
+                    servidor.ultimo_contato = time.monotonic()
+                    self.close_connection = True
+
+        return Pedido

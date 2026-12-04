@@ -6,7 +6,7 @@ import unittest
 import zipfile
 from unittest import mock
 
-from ajuda import (CHAVE, GODOT_FALSO, OUTRA_CHAVE, SHA, CasoComPasta, SiteFalso, arquivos_de_jogo,
+from ajuda import (chave_pool, CHAVE, GODOT_FALSO, OUTRA_CHAVE, SHA, CasoComPasta, SiteFalso, arquivos_de_jogo,
                    chave_do_build, fixture, instalar_pool_falso, instalar_template_falso, zip_github)
 from lsgerador.chaves import chave_do_serial, digital_da_chave
 from lsgerador.ferramentas import Ferramentas
@@ -227,12 +227,14 @@ class TestMontar(CasoComPasta):
             self.montador.montar(self.pedido())
         self.assertEqual(self.vistos(), [])  # nem chamou o Godot
 
-    def test_chave_do_site_mudou_para_antes_de_criar_serial(self):
-        # pool compilado com OUTRA chave-mestra: nenhuma digital casa com a mestra atual
+    def test_chave_do_site_mudou_compila_a_primeira_chave_sozinho(self):
+        # pool compilado com OUTRA chave-mestra: nenhuma digital casa com a mestra atual.
+        # Em vez de mandar a pessoa para outra tela, o GERAR compila a 1ª chave do pool novo.
         self.preparar("4.6.1-android", pool_de_outra_chave=True)
-        with self.assertRaisesRegex(ErroGerador, "chave do site mudou"):
-            self.montador.montar(self.pedido())
-        self.assertEqual(self.site.criadas, [])  # não gastou um serial à toa
+        res = self.montador.montar(self.pedido())
+        self.assertTrue(res.criptografado)
+        self.assertEqual(self.compilados, [("4.6.1", "android", chave_pool(CHAVE, 0))])
+        self.assertEqual(self.site.registrados[0]["digital_chave"], digital_da_chave(chave_pool(CHAVE, 0)))
 
     def test_chave_ruim_do_site_para_antes_de_criar_serial(self):
         self.preparar("3.6-android")
@@ -241,11 +243,36 @@ class TestMontar(CasoComPasta):
             self.montador.montar(self.pedido())
         self.assertEqual(self.site.criadas, [])
 
-    def test_sem_template_compilado_para_antes_de_criar_serial(self):
+    def test_sem_pool_compila_a_primeira_chave_antes_de_criar_o_serial(self):
         self.preparar("3.6-windows", sem_template=True)
-        with self.assertRaisesRegex(ErroGerador, "Compilar a criptografia"):
+        ordem = []
+        compilar = self.montador._compilar_fn
+        criar = self.site.criar_licenca
+        self.montador._compilar_fn = lambda *a: (ordem.append("compilar"), compilar(*a))[1]
+        self.site.criar_licenca = lambda *a: (ordem.append("serial"), criar(*a))[1]
+        passos = []
+        self.montador._passo = passos.append
+        res = self.montador.montar(self.pedido())
+        self.assertTrue(res.criptografado)
+        # compilou UMA chave (a primeira do pool), e antes de gastar o serial
+        self.assertEqual(self.compilados, [("3.6", "windows", chave_pool(CHAVE, 0))])
+        self.assertEqual(ordem, ["compilar", "serial"])
+        self.assertEqual([p for i, p in enumerate(passos) if i == 0 or passos[i - 1] != p],
+                         ["pc", "cripto", "serial", "codigo", "montar", "conferir"])
+        # a montagem seguinte reaproveita: não compila de novo
+        self.montador.montar(self.pedido(nova=False, busca="0007"))
+        self.assertEqual(len(self.compilados), 1)
+
+    def test_compilacao_que_falha_nao_gasta_serial(self):
+        self.preparar("3.6-android", sem_template=True)
+
+        def _falha(*_a):
+            raise ErroGerador("A compilação do Godot falhou (scons).")
+
+        self.montador._compilar_fn = _falha
+        with self.assertRaisesRegex(ErroGerador, "compilação do Godot falhou"):
             self.montador.montar(self.pedido())
-        self.assertEqual(self.site.criadas, [])
+        self.assertEqual(self.site.criadas, [])  # não gastou um serial à toa
 
     def test_estabelecimento_obrigatorio_para_maquina_nova(self):
         self.preparar("3.6-android")
