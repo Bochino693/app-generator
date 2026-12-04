@@ -1,0 +1,82 @@
+name: Validar compilação real (Godot)
+
+# Roda num Windows de verdade o que o PC do dono faz: prepara as ferramentas,
+# compila o template criptografado do Godot (com uma chave de TESTE), monta um
+# mini-jogo com serial e confere o arquivo. Demora (compila o Godot inteiro),
+# por isso só roda quando alguém pede (Actions → este workflow → Run workflow).
+on:
+  workflow_dispatch:
+    inputs:
+      alvos:
+        description: "Quais combinações (ex.: 3.6-android,3.6-windows) — vazio = todas"
+        required: false
+        default: ""
+
+jobs:
+  validar:
+    name: Godot ${{ matrix.motor }} · ${{ matrix.plataforma }}
+    runs-on: windows-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { motor: "3.6", plataforma: android }
+          - { motor: "3.6", plataforma: windows }
+          - { motor: "4.6.1", plataforma: android }
+          - { motor: "4.6.1", plataforma: windows }
+    env:
+      LSGERADOR_RAIZ: C:\lsg
+      SCONS_CACHE: C:\scons-cache
+      SCONS_CACHE_LIMIT: "6144"
+      PYTHONUTF8: "1"
+      ALVO: ${{ matrix.motor }}-${{ matrix.plataforma }}
+    steps:
+      - name: Este alvo foi pedido?
+        id: alvo
+        shell: bash
+        run: |
+          pedidos="${{ github.event.inputs.alvos }}"
+          if [ -z "$pedidos" ] || echo ",$pedidos," | grep -q ",$ALVO,"; then
+            echo "rodar=sim" >> "$GITHUB_OUTPUT"
+          else
+            echo "rodar=nao" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.alvo.outputs.rodar == 'sim'
+
+      - uses: actions/setup-python@v5
+        if: steps.alvo.outputs.rodar == 'sim'
+        with:
+          python-version: "3.12"
+
+      - name: Cache do SCons (recompilar depois de um conserto fica rápido)
+        if: steps.alvo.outputs.rodar == 'sim'
+        uses: actions/cache/restore@v4
+        with:
+          path: C:\scons-cache
+          key: scons-${{ env.ALVO }}-${{ github.run_id }}
+          restore-keys: scons-${{ env.ALVO }}-
+
+      - name: Preparar, compilar, montar e conferir
+        if: steps.alvo.outputs.rodar == 'sim'
+        run: python tests/real/validar_real.py --motor "${{ matrix.motor }}" --plataforma ${{ matrix.plataforma }}
+
+      - name: Guardar o cache do SCons
+        if: always() && steps.alvo.outputs.rodar == 'sim'
+        uses: actions/cache/save@v4
+        with:
+          path: C:\scons-cache
+          key: scons-${{ env.ALVO }}-${{ github.run_id }}
+
+      - name: Logs e arquivo montado
+        if: always() && steps.alvo.outputs.rodar == 'sim'
+        uses: actions/upload-artifact@v4
+        with:
+          name: validacao-${{ env.ALVO }}
+          path: |
+            C:\lsg\logs
+            C:\lsg\saida
+          if-no-files-found: ignore
+          retention-days: 7
