@@ -19,13 +19,22 @@ consegue usar: entra com o login do site, escolhe o jogo e clica em GERAR.
 
 ## Baixar
 
-Direto da última versão publicada aqui no GitHub (não precisa instalar: é só abrir):
+Pelo **painel interno do site**, com o login de superadministrador:
+**Licenças das máquinas → Baixar o Gerador (APK e EXE)** (ao lado tem o
+**.zip**, com o programa + a conferência SHA-256). Não precisa instalar: é
+só abrir.
 
-- **Programa:** <https://github.com/Bochino693/app-generator/releases/latest/download/GeradorLazerSport.exe>
-- **Ou em .zip** (com o programa + a conferência SHA-256): <https://github.com/Bochino693/app-generator/releases/latest/download/GeradorLazerSport.zip>
+O download é protegido. O site confere quem está logado e só então busca
+o arquivo aqui, na release `app`, com o acesso que só ele tem — o
+navegador recebe um link que vale poucos minutos. Não existe link fixo
+para repassar, e este repositório pode ficar **privado** sem ninguém
+perder o download (veja “Deixar este repositório privado”, abaixo).
 
-No painel interno do site também tem o botão **“Baixar o Gerador (APK e EXE)”**,
-que aponta para o mesmo lugar.
+Enquanto o repositório estiver aberto, os links diretos da release também
+funcionam (para qualquer pessoa, sem login):
+
+- <https://github.com/Bochino693/app-generator/releases/latest/download/GeradorLazerSport.exe>
+- <https://github.com/Bochino693/app-generator/releases/latest/download/GeradorLazerSport.zip>
 
 > O Windows pode mostrar “O Windows protegeu o computador” (o programa não
 > tem assinatura digital paga). Clique em **Mais informações → Executar assim mesmo**.
@@ -159,8 +168,9 @@ deploy**. O processo `worker` do Procfile não precisa delas.
 | Variável | O que é |
 |---|---|
 | `GERADOR_CHAVE_CRIPTO` | a chave da criptografia: 64 caracteres de `0-9a-f` |
-| `GERADOR_GITHUB_TOKEN` | token *fine-grained* do GitHub, só **Contents: Read-only** nos repositórios dos jogos |
-| `GERADOR_APP_URL` | (opcional) link de download do Gerador; o padrão é a release `app` deste repositório (os links de “Baixar”, acima) |
+| `GERADOR_GITHUB_TOKEN` | token *fine-grained* do GitHub, só **Contents: Read-only**, nos repositórios dos jogos **e neste** (`app-generator`) — é com ele que o site busca o código dos jogos e o próprio Gerador |
+| `GERADOR_APP_REPO`, `GERADOR_APP_TAG` | (opcionais) de qual repositório e release o site busca o Gerador; o padrão é `Bochino693/app-generator` e `app` |
+| `GERADOR_APP_URL` | (opcional) saída de emergência: um endereço fixo de download, sem passar pelo login do painel. Deixe **sem criar** para valer o download protegido |
 
 A tabela nova (`core/migrations/0243_gerador_apk.py`) precisa do
 `migrate`. O Build Command do Render não roda migração: use o **Shell** do
@@ -178,6 +188,27 @@ banco é o mesmo do Render.
 Com o token configurado os repositórios dos jogos podem (e devem) ser
 **privados**: o código só sai por um link temporário que o site gera para
 quem está logado com a permissão. O token nunca sai do site.
+
+### Deixar este repositório privado
+
+O download do Gerador só fica protegido de verdade quando este repositório
+(`app-generator`) também é privado: enquanto ele for aberto, a release tem
+um endereço público. Para fechar sem quebrar nada, nesta ordem:
+
+1. **Dê ao token do site acesso a este repositório.** No GitHub: foto do
+   perfil → *Settings* → *Developer settings* → *Personal access tokens* →
+   *Fine-grained tokens* → o token do site → em *Repository access*, inclua
+   `app-generator` → em *Permissions*, **Contents: Read-only** → salvar.
+   (Se o token já vale para “All repositories”, não precisa mexer.)
+2. **Feche o repositório:** `app-generator` → *Settings* → *General* → no
+   fim da página, *Danger Zone* → *Change repository visibility* → *Private*.
+3. **Confira:** no painel interno, **Licenças das máquinas → Baixar o
+   Gerador**. Se o token não alcançar o repositório, o painel avisa na hora
+   (pede acesso de leitura para o `GERADOR_GITHUB_TOKEN`) em vez de baixar.
+
+Em repositório privado, os minutos das Actions (o build do `.exe` e o
+“validar-real”, que rodam em Windows) passam a contar na cota da conta do
+GitHub.
 
 ## Segurança — o que protege e o que não protege
 
