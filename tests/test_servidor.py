@@ -2,8 +2,11 @@
 import http.client
 import json
 import queue
+import socket
 import threading
+import time
 import unittest
+from unittest import mock
 
 import ajuda  # noqa: F401  (põe a pasta do projeto no caminho)
 
@@ -282,6 +285,77 @@ class TestPedidos(CasoServidor):
                                  cabecalhos={"Content-Length": str(LIMITE_CORPO + 1)})
         self.assertEqual(resposta.status, 413)
         self.assertEqual(self.nucleo.chamadas, [])
+
+    def _cabecalho_grande_demais(self):
+        return (
+            "POST /api/gerar HTTP/1.1\r\n"
+            f"Host: 127.0.0.1:{self.servidor.porta}\r\n"
+            f"Cookie: {COOKIE}={self.servidor.sessao}\r\n"
+            f"Content-Length: {LIMITE_CORPO + 1}\r\n\r\n"
+        ).encode("ascii")
+
+    def _ler_ate_o_fim(self, con):
+        resposta = b""
+        while True:
+            pedaco = con.recv(4096)
+            if not pedaco:
+                return resposta
+            resposta += pedaco
+
+    def test_recusa_chega_mesmo_com_o_corpo_atrasado(self):
+        """Recusar sem ler o corpo não pode cortar a conexão antes de a resposta ser lida.
+
+        A ordem ruim, forçada aqui: o servidor lê o cabeçalho, recusa e fecha
+        ANTES de o corpo chegar. Se ele fechar de vez, o corpo atrasado bate
+        numa conexão fechada, volta um corte seco, e o Windows joga fora a
+        resposta que quem pediu ainda não leu ("conexão abortada", WinError
+        10053, no lugar do 413). Sem forçar, isso acontecia uma vez ou outra,
+        conforme o tempo entre as duas partes do pedido.
+        """
+        con = socket.create_connection(("127.0.0.1", self.servidor.porta), timeout=10)
+        self.addCleanup(con.close)
+        con.sendall(self._cabecalho_grande_demais())
+        time.sleep(0.25)          # o servidor já respondeu
+        con.sendall(b"x" * 10)    # e só agora chega o corpo
+        time.sleep(0.25)          # tempo de um corte seco voltar, se fosse o caso
+        resposta = self._ler_ate_o_fim(con)
+        self.assertRegex(resposta[:12], rb"^HTTP/1\.[01] 413")
+        self.assertIn(b"grande demais", resposta)
+
+    def test_recusar_nao_demora(self):
+        """Quem pediu leu a recusa e fechou: o servidor larga a conexão na hora."""
+        inicio = time.monotonic()
+        for _ in range(20):
+            resposta, _ = self.pedir("POST", "/api/gerar", b"x" * 10,
+                                     cabecalhos={"Content-Length": str(LIMITE_CORPO + 1)})
+            self.assertEqual(resposta.status, 413)
+            resposta, _ = self.pedir("POST", "/api/apagar-tudo", {"corpo": "que ninguém lê"})
+            self.assertEqual(resposta.status, 404)
+            resposta, _ = self.pedir("POST", "/api/gerar", {"corpo": "que ninguém lê"}, cookie=False)
+            self.assertEqual(resposta.status, 403)
+        self.assertEqual(self.nucleo.chamadas, [])
+        # Se cada recusa esperasse o tempo máximo (1 s), as 60 levariam um minuto.
+        self.assertLess(time.monotonic() - inicio, 20)
+
+    def test_recusa_nao_segura_a_conexao_de_quem_nao_fecha(self):
+        """O "fechar com calma" tem teto: quem recebe a recusa e não fecha é largado."""
+        with mock.patch("lsgerador.servidor.ESPERA_AO_RECUSAR", 0.3):
+            con = socket.create_connection(("127.0.0.1", self.servidor.porta), timeout=10)
+            self.addCleanup(con.close)
+            con.sendall(self._cabecalho_grande_demais() + b"x" * 10)
+            resposta = self._ler_ate_o_fim(con)  # chega inteira e o servidor avisa que acabou
+            self.assertRegex(resposta[:12], rb"^HTTP/1\.[01] 413")
+            # Daqui em diante este lado continua aberto e mandando: depois do
+            # teto o servidor fecha de vez, e mandar passa a dar erro.
+            largou = False
+            fim = time.monotonic() + 8
+            while time.monotonic() < fim and not largou:
+                try:
+                    con.sendall(b"x")
+                except OSError:
+                    largou = True
+                time.sleep(0.05)
+            self.assertTrue(largou, "o servidor ficou segurando a conexão de quem não fechou")
 
     def test_rota_que_nao_existe(self):
         resposta, _ = self.pedir("POST", "/api/apagar-tudo", {})

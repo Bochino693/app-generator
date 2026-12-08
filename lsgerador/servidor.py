@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import queue
 import secrets
+import socket
 import sys
 import threading
 import time
@@ -32,6 +33,10 @@ TIPOS = {
 }
 COOKIE = "ls_sessao"
 LIMITE_CORPO = 64 * 1024
+#: Ao recusar um pedido sem ler o corpo: quanto tempo (s) e quanto dado, no
+#: máximo, o servidor ainda joga fora antes de fechar (ver _despedir).
+ESPERA_AO_RECUSAR = 1.0
+SOBRA_AO_RECUSAR = 1024 * 1024
 
 
 def pasta_web() -> Path:
@@ -194,6 +199,37 @@ class Servidor:
                 self.end_headers()
                 if corpo and self.command != "HEAD":
                     self.wfile.write(corpo)
+                if fechar:
+                    self._despedir()
+
+            def _despedir(self):
+                """Fecha com calma depois de recusar um pedido sem ler o corpo dele.
+
+                Fechar a conexão com dado ainda por ler faz o sistema mandar um
+                corte seco no lugar do encerramento normal -- e o Windows, ao
+                receber o corte, joga fora a resposta que quem pediu ainda não
+                leu: em vez do 403/404/413 aparece "conexão abortada". Era uma
+                corrida de tempo (acontecia uma vez ou outra). Então: avisa que
+                a resposta acabou e joga fora o que ainda chegar, até quem pediu
+                fechar o lado dele. Com teto de tempo e de tamanho, para um
+                pedido torto não segurar a conexão.
+                """
+                try:
+                    self.wfile.flush()
+                    self.connection.shutdown(socket.SHUT_WR)
+                    fim = time.monotonic() + ESPERA_AO_RECUSAR
+                    resta = SOBRA_AO_RECUSAR
+                    while resta > 0:
+                        falta = fim - time.monotonic()
+                        if falta <= 0:
+                            break
+                        self.connection.settimeout(falta)
+                        pedaco = self.connection.recv(min(resta, 64 * 1024))
+                        if not pedaco:  # quem pediu já leu a resposta e fechou
+                            break
+                        resta -= len(pedaco)
+                except OSError:
+                    pass
 
             def _json(self, dados, codigo=200):
                 self._enviar(codigo, json.dumps(dados, ensure_ascii=False).encode("utf-8"), TIPOS[".json"])
