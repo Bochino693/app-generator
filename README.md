@@ -172,18 +172,9 @@ deploy**. O processo `worker` do Procfile não precisa delas.
 | `GERADOR_APP_REPO`, `GERADOR_APP_TAG` | (opcionais) de qual repositório e release o site busca o Gerador; o padrão é `Bochino693/app-generator` e `app` |
 | `GERADOR_APP_URL` | (opcional) saída de emergência: um endereço fixo de download, sem passar pelo login do painel. Deixe **sem criar** para valer o download protegido |
 
-A tabela nova (`core/migrations/0243_gerador_apk.py`) precisa do
-`migrate`. O Build Command do Render não roda migração: use o **Shell** do
-serviço web no Render (ou o **Pre-Deploy Command**, se já estiver
-configurado com ele):
-
-```bash
-python manage.py migrate core
-```
-
-Sem Shell no plano do Render? Rode o mesmo comando no seu PC, na pasta do
-site, com o `.env` apontando para o Supabase (`SUPABASE_DATABASE_URL`): o
-banco é o mesmo do Render.
+As tabelas do Gerador (`core/migrations/0243_gerador_apk.py` e seguintes)
+entram sozinhas: o site aplica as migrações que faltarem ao subir no Render
+(`gunicorn.conf.py`, `on_starting`). Não precisa rodar nada à mão.
 
 Com o token configurado os repositórios dos jogos podem (e devem) ser
 **privados**: o código só sai por um link temporário que o site gera para

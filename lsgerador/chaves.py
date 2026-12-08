@@ -14,9 +14,11 @@ Dois jeitos:
   - ÚNICA: uma chave só daquela máquina (derivada da mestra + o serial). O
     motor é recompilado para cada máquina. Mais seguro, mais lento.
 
-A derivação (HMAC-SHA256 com a mestra como segredo) é IDÊNTICA no site
-(core/gerador_apk.py). A `digital_da_chave` também — é a impressão curta
-que casa a chave com o template compilado, sem expor a chave.
+A derivação (HMAC-SHA256 com a mestra como segredo) é feita SÓ AQUI, no
+Gerador: o site entrega a mestra (GET /api/v1/gerador/chave/) e não deriva
+nada. O que é IDÊNTICO no site (core/gerador_apk.py) é a `digital_da_chave`
+— a impressão curta que casa a chave com o template compilado, sem expor a
+chave (o teste core/tests_gerador_cadeia.py confere as duas).
 """
 from __future__ import annotations
 
