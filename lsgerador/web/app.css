@@ -457,7 +457,7 @@ tr:hover .acoes-linha{opacity:1}
 .vazio b{display:block;color:var(--texto);font-size:0.9375rem;font-weight:600;margin-bottom:2px}
 
 /* ------------------------------------------------------------ Este PC */
-.pc-grade{flex:1 0 auto;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:auto minmax(12.5rem,1fr);gap:1rem}
+.pc-grade{flex:1 0 auto;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:auto auto minmax(12.5rem,1fr);gap:1rem}
 .cartao{padding:1.25rem 1.375rem}
 .cartao-largo{grid-column:1/-1;display:flex;flex-direction:column;min-height:0}
 .cartao-topo{display:flex;gap:0.875rem;align-items:flex-start;margin-bottom:1rem}
@@ -674,3 +674,36 @@ tr:hover .acoes-linha{opacity:1}
 .resumo-texto b{display:block;font-size:0.875rem;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .resumo-texto small{display:block;font-size:0.7188rem;color:var(--suave);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .resumo.vazio-resumo{opacity:.55}
+
+/* ------------------------------------------------------------ a versão do próprio Gerador */
+.marca-texto{min-width:0}
+.marca-linha{display:flex;align-items:center;gap:0.4375rem}
+.versao-chip{position:relative;flex:none;height:1.125rem;padding:0 0.4375rem;border-radius:6.1875rem;font:600 0.5938rem/1 var(--mono);letter-spacing:.02em;
+  color:var(--ciano);background:rgba(63,208,255,.10);border:1px solid rgba(63,208,255,.26);transition:.15s var(--suavidade)}
+.versao-chip:hover{background:rgba(63,208,255,.22);color:#fff}
+.versao-chip.nova{color:var(--amarelo);background:rgba(255,210,63,.12);border-color:rgba(255,210,63,.42)}
+.versao-chip.nova::after{content:"";position:absolute;top:-0.1875rem;right:-0.1875rem;width:0.4375rem;height:0.4375rem;border-radius:50%;
+  background:var(--amarelo);box-shadow:0 0 0.5rem var(--amarelo);animation:pulsar 1.6s ease-in-out infinite}
+.faixa-versao{color:#d6e9ff;background:linear-gradient(90deg,rgba(47,139,255,.20),rgba(63,208,255,.07));border:1px solid rgba(63,208,255,.36);
+  width:100%;margin:0 auto 0.875rem;max-width:85rem;animation:entrar .35s var(--suavidade)}
+.faixa-versao>svg{color:var(--ciano)}
+.faixa-versao>span{flex:1;min-width:0}
+.faixa-versao b{color:#fff;font-weight:600}
+.faixa-versao .btn{flex:none}
+.faixa-versao.ruim{color:#ffe9a6;background:rgba(255,210,63,.10);border-color:rgba(255,210,63,.3)}
+.faixa-versao.ruim>svg{color:var(--amarelo)}
+.cartao-versao{flex-direction:row;align-items:center;gap:0.875rem;padding:0.875rem 1.375rem}
+.cartao-versao.nova{border-color:rgba(63,208,255,.42);box-shadow:0 1.125rem 2.75rem -1.5rem rgba(47,170,255,.75)}
+.cartao-versao.ruim{border-color:rgba(255,210,63,.36)}
+.cartao-versao.ruim .cartao-ico{color:var(--amarelo)}
+.cartao-versao .cartao-ico.rodando svg{animation:girar 1.2s linear infinite}
+.versao-texto{flex:1;min-width:0}
+.versao-texto p{font-size:0.7812rem;color:var(--suave);line-height:1.5;margin-top:1px}
+.barra-versao{height:0.3125rem;max-width:22rem;margin-top:0.4375rem}
+.versao-botoes{display:flex;gap:0.5rem;flex:none}
+.veu-versao{z-index:60;background:rgba(2,6,20,.78)}
+.veu-versao .dialogo-ico svg{animation:girar 1.4s linear infinite}
+.veu-versao .barra{margin-top:1.125rem}
+.veu-versao small{display:block;margin-top:0.5rem;min-height:1.2em;font-size:0.75rem;color:var(--apagado);font-family:var(--mono)}
+.veu-versao .btn{margin-top:0.875rem}
+.btn.rodando svg{animation:girar .8s linear infinite}

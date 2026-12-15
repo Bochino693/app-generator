@@ -122,7 +122,10 @@
   <aside class="lateral">
     <div class="lateral-marca">
       <img src="img/icone-256.png" alt="">
-      <div><strong>Gerador</strong><span>Lazer &amp; Sport</span></div>
+      <div class="marca-texto">
+        <div class="marca-linha"><strong>Gerador</strong><button class="versao-chip" id="versao-chip" data-dica="Versão do Gerador" aria-label="Versão do Gerador">—</button></div>
+        <span>Lazer &amp; Sport</span>
+      </div>
     </div>
     <nav class="nav" id="nav">
       <button data-pagina="gerar" class="ativo"><svg><use href="#i-raio"/></svg><span>Gerar</span></button>
@@ -150,6 +153,7 @@
       <span><b>Sem internet.</b> Estou tentando reconectar sozinho. Dá para ver o histórico; gerar precisa de conexão.</span>
       <button class="btn btn-fantasma btn-pequeno" id="btn-reconectar">Tentar agora</button>
     </div>
+    <div id="faixa-versao"></div>
     <div id="avisos"></div>
 
     <!-- ---------- GERAR ---------- -->
@@ -349,6 +353,19 @@
         <div><h1>Este PC</h1><p>O Gerador cuida de tudo sozinho. Aqui dá para adiantar ou conferir.</p></div>
       </header>
       <div class="pc-grade">
+        <div class="cartao vidro cartao-largo cartao-versao" id="pc-versao">
+          <span class="cartao-ico" id="ver-ico"><svg><use href="#i-brilho"/></svg></span>
+          <div class="versao-texto">
+            <h3 id="ver-titulo">Gerador</h3>
+            <p id="ver-estado">—</p>
+            <div class="barra barra-versao" id="ver-barra" hidden><i></i></div>
+          </div>
+          <div class="versao-botoes">
+            <button class="btn btn-fantasma btn-pequeno" id="ver-conferir"><svg><use href="#i-atualizar"/></svg><span>Conferir agora</span></button>
+            <button class="btn btn-primario btn-pequeno" id="ver-aplicar" hidden><svg><use href="#i-raio"/></svg><span>Reiniciar e atualizar</span></button>
+          </div>
+        </div>
+
         <div class="cartao vidro">
           <div class="cartao-topo"><span class="cartao-ico"><svg><use href="#i-caixa"/></svg></span>
             <div><h3>Ferramentas</h3><p>Ficam numa pasta do Gerador. Nada é instalado no Windows.</p></div></div>
@@ -417,6 +434,18 @@
       <button class="btn btn-fantasma" id="dlg-nao">Cancelar</button>
       <button class="btn btn-primario" id="dlg-sim">Continuar</button>
     </div>
+  </div>
+</div>
+
+<!-- o Gerador trocando a si mesmo pela versão nova -->
+<div class="veu veu-versao" id="veu-versao" hidden>
+  <div class="dialogo vidro" role="alertdialog" aria-modal="true" aria-labelledby="vv-titulo">
+    <div class="dialogo-ico"><svg><use href="#i-atualizar"/></svg></div>
+    <h3 id="vv-titulo">Atualizando o Gerador</h3>
+    <p id="vv-texto">—</p>
+    <div class="barra" id="vv-barra"><i></i></div>
+    <small id="vv-conta"></small>
+    <button class="btn btn-fantasma btn-pequeno" id="vv-depois">Atualizar depois</button>
   </div>
 </div>
 

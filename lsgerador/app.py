@@ -11,10 +11,15 @@ Opções, todas para desenvolvimento e teste — o uso normal é sem nenhuma:
   --autoteste=ARQ     abre, espera a tela carregar, grava o resultado em ARQ e fecha
   --autoteste-espera=S   segundos com a tela aberta antes de fechar (padrão 3)
   --autoteste-entrar  (com --demo) já abre logado, na tela principal
+
+E três que o próprio programa usa ao se atualizar (ver atualizar.py): a versão
+nova é aberta pela antiga com --atualizado-de=VERSÃO --esperar-pid=N
+--sinal-de-vida=ARQ.
 """
 from __future__ import annotations
 
 import argparse
+import importlib
 import json
 import os
 import sys
@@ -109,6 +114,9 @@ def _opcoes(argv=None):
     p.add_argument("--autoteste", default="")
     p.add_argument("--autoteste-espera", type=float, default=3.0, dest="autoteste_espera")
     p.add_argument("--autoteste-entrar", action="store_true", dest="autoteste_entrar")
+    p.add_argument("--atualizado-de", default="", dest="atualizado_de")
+    p.add_argument("--esperar-pid", type=int, default=0, dest="esperar_pid")
+    p.add_argument("--sinal-de-vida", default="", dest="sinal_de_vida")
     opcoes, _resto = p.parse_known_args(argv)
     return opcoes
 
@@ -128,7 +136,8 @@ class _Autoteste:
         threading.Thread(target=self._vigiar, args=(limite,), daemon=True, name="ls-autoteste").start()
 
     def _gravar(self, dados):
-        dados = {"app": NOME, "versao": VERSAO, "janela": getattr(self.nucleo, "janela", ""), **dados}
+        dados = {"app": NOME, "versao": VERSAO, "janela": getattr(self.nucleo, "janela", ""),
+                 "atualizado_de": getattr(self.nucleo, "atualizado_de", ""), **dados}
         try:
             self.arquivo.parent.mkdir(parents=True, exist_ok=True)
             self.arquivo.write_text(json.dumps(dados, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -169,7 +178,56 @@ class _Autoteste:
                       "log": self._log()})
 
 
-def _rodar(opcoes) -> int:
+# ------------------------------------------------------------------ a atualização do próprio programa
+def _chegada_da_versao_nova(opcoes) -> bool:
+    """Este é o programa NOVO, que o antigo acabou de abrir no meio de uma atualização.
+
+    Carrega o programa inteiro e só então dá o sinal de vida: é o que o antigo
+    espera para fechar (sem o sinal, ele desfaz a troca e continua valendo).
+    Depois espera o antigo terminar, para os dois não ficarem abertos juntos.
+    False = não carregou; aí é melhor sair calado e deixar o antigo no lugar.
+    """
+    from . import atualizar
+    if opcoes.sinal_de_vida:
+        try:
+            for parte in ("nucleo", "servidor", "janela"):
+                importlib.import_module(f"{__package__}.{parte}")
+        except Exception:
+            return False
+        atualizar.dar_sinal(opcoes.sinal_de_vida)
+    if opcoes.esperar_pid:
+        atualizar.esperar_processo(opcoes.esperar_pid)
+    return True
+
+
+def _trocar_ao_abrir(pastas, argv) -> bool:
+    """Se já há uma versão nova baixada e conferida, troca antes de mostrar a tela.
+    True = a versão nova abriu; este processo só precisa fechar."""
+    from . import atualizar
+    try:
+        return atualizar.aplicar_ao_abrir(pastas, list(sys.argv[1:] if argv is None else argv))
+    except Exception:  # atualização nunca pode impedir o programa de abrir
+        return False
+
+
+def _limpar_restos_da_troca(pastas):
+    from . import atualizar
+    try:
+        atualizar.insistir_na_limpeza(atualizar.limpar(pastas))
+    except Exception:
+        pass
+
+
+def _fechar_para_a_versao_nova(servidor):
+    """A versão nova já está no lugar e aberta, esperando esta fechar."""
+    if servidor.ao_pedir_fechar:
+        threading.Timer(1.5, servidor.ao_pedir_fechar).start()  # a tela mostra "abrindo a versão nova"
+    garantia = threading.Timer(15.0, os._exit, [0])             # a janela não fechou: fecha assim mesmo
+    garantia.daemon = True
+    garantia.start()
+
+
+def _rodar(opcoes, argv=None) -> int:
     if opcoes.demo:
         from .demo import NucleoDemo
         pastas = Pastas(Path(tempfile.mkdtemp(prefix="lsgerador-demo-"))).criar()
@@ -177,12 +235,16 @@ def _rodar(opcoes) -> int:
     else:
         from .nucleo import Nucleo
         pastas = Pastas(pasta_raiz()).criar()
-        nucleo = Nucleo(pastas, Config(pastas.config))
+        if not opcoes.atualizado_de and _trocar_ao_abrir(pastas, argv):
+            return 0
+        _limpar_restos_da_troca(pastas)
+        nucleo = Nucleo(pastas, Config(pastas.config), atualizado_de=opcoes.atualizado_de)
 
     from . import janela
     from .servidor import Servidor
 
     servidor = Servidor(nucleo, porta=opcoes.porta).iniciar()
+    nucleo.ao_reiniciar = lambda: _fechar_para_a_versao_nova(servidor)
     autoteste = _Autoteste(opcoes.autoteste, opcoes.autoteste_espera, nucleo, servidor) if opcoes.autoteste else None
     modo = (opcoes.janela or os.environ.get("LSGERADOR_JANELA", "")).strip().lower()
     if modo == "nenhuma":
@@ -208,10 +270,12 @@ def _rodar(opcoes) -> int:
 def main(argv=None) -> int:
     opcoes = _opcoes(argv)
     _preparar_windows()
+    if (opcoes.sinal_de_vida or opcoes.esperar_pid) and not _chegada_da_versao_nova(opcoes):
+        return 1
     if not (opcoes.demo or opcoes.autoteste) and _ja_esta_aberto():
         return 0
     try:
-        return _rodar(opcoes)
+        return _rodar(opcoes, argv)
     except KeyboardInterrupt:
         return 0
     except Exception:

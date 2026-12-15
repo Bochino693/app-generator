@@ -120,6 +120,7 @@ function desenhar() {
   document.title = E.app.nome;
   if (E.fase === "login") desenharLogin();
   if (E.fase === "app") desenharApp();
+  desenharTroca();
 }
 
 // ------------------------------------------------------------------ login
@@ -190,10 +191,10 @@ function desenharApp() {
   // a conferência dos jogos: o cartão diz só o que é verdade agora
   desenharConferencia(semRede);
 
-  // avisos importantes
+  // a versão do próprio Gerador e os avisos importantes
+  desenharVersao(semRede);
   $("#avisos").innerHTML = (E.avisos || []).map((a) => `
-    <div class="faixa faixa-aviso">${ico("alerta")}<span>${esc(a.texto)}</span>
-    ${a.tipo === "versao" ? '<button class="btn btn-fantasma btn-pequeno" data-acao="versao">Baixar a nova</button>' : ""}</div>`).join("");
+    <div class="faixa faixa-aviso">${ico("alerta")}<span>${esc(a.texto)}</span></div>`).join("");
 
   desenharGerar();
   desenharPC();
@@ -305,11 +306,151 @@ $("#sync-cartao").addEventListener("click", async () => {
   conferencia.pedida = true;   // o resultado aparece quando a conferência terminar
 });
 
-$("#avisos").addEventListener("click", async (e) => {
-  if (e.target.closest('[data-acao="versao"]')) {
-    const r = await POST("/api/versao-nova");
-    if (!r.ok) toast(r.erro, "ruim");
+// ---- a versão do próprio Gerador
+// O programa confere sozinho (ao entrar e de tempos em tempos) se o site publicou versão nova,
+// baixa, confere o arquivo e se troca. Aqui a tela só mostra em que pé isso está.
+const TEM_NOVA = new Set(["manual", "baixando", "pronta", "aplicando", "reabrindo", "erro"]);
+let avisouAtualizado = false;
+
+const megas = (n) => `${(n / 1048576).toFixed(1).replace(".", ",")} MB`;
+const porcento = (a) => (a.total ? Math.min(100, Math.floor((a.feito / a.total) * 100)) : 0);
+
+function textoDaVersao(a, semRede) {
+  const v = E.app.versao, veio = E.app.atualizado_de;
+  switch (a.fase) {
+    case "manual": return `Saiu a versão ${a.versao}. Este programa não se troca sozinho: baixe a nova.`;
+    case "baixando": return `Saiu a versão ${a.versao}. Baixando… ${a.total ? porcento(a) + "%" : ""}`;
+    case "pronta": return `A versão ${a.versao} está baixada e conferida. A troca leva alguns segundos.`;
+    case "aplicando": return `Trocando o programa pela versão ${a.versao}…`;
+    case "reabrindo": return `Abrindo a versão ${a.versao}…`;
+    case "erro": return a.erro || `Não consegui atualizar para a versão ${a.versao}.`;
+    default:
+      if (a.obrigatoria) return "Esta versão não funciona mais com o site. Baixe a nova para continuar.";
+      if (a.sabe) return `Você está na versão mais nova${veio ? ` (atualizada agora; era a ${veio})` : ""}. Conferido às ${a.conferido}.`;
+      if (semRede) return `Versão ${v}. Sem internet não dá para conferir se saiu outra.`;
+      return a.conferido ? `Versão ${v}. O site não informou qual é a versão publicada.` : `Versão ${v}.`;
   }
+}
+
+function desenharVersao(semRede) {
+  const a = E.atualizacao || {}, v = E.app.versao;
+  const nova = TEM_NOVA.has(a.fase), ruim = a.fase === "erro" || (!nova && a.obrigatoria);
+  const ocupado = a.fase === "aplicando" || a.fase === "reabrindo";
+
+  // a etiqueta ao lado do nome
+  const chip = $("#versao-chip");
+  chip.textContent = `v${v}`;
+  chip.classList.toggle("nova", nova || !!a.obrigatoria);
+  chip.dataset.dica = nova ? `Saiu a versão ${a.versao} do Gerador` : a.sabe ? "Você está na versão mais nova" : "Versão do Gerador";
+
+  // a faixa no alto (só quando há o que fazer; o download em segundo plano não incomoda)
+  const botao = (acao, texto, primario) => `<button class="btn ${primario ? "btn-primario" : "btn-fantasma"} btn-pequeno" data-acao="${acao}">${texto}</button>`;
+  const fimDaFrase = a.obrigatoria ? " Esta versão já não funciona com o site." : "";
+  let faixa = "";
+  if (a.fase === "pronta") {
+    faixa = `${ico("brilho")}<span><b>A versão ${esc(a.versao)} do Gerador está pronta.</b> A troca leva alguns segundos e o programa reabre sozinho.${fimDaFrase}</span>${botao("aplicar", "Reiniciar e atualizar", true)}`;
+  } else if (a.fase === "erro") {
+    faixa = `${ico("alerta")}<span><b>${a.etapa === "trocar" ? "Não consegui trocar para a" : "Não consegui baixar a"} versão ${esc(a.versao)} do Gerador.</b> ${esc(a.erro)}${fimDaFrase}</span>` +
+      botao("aplicar", "Tentar de novo") + (a.etapa === "trocar" || a.obrigatoria ? botao("site", "Baixar pelo site") : "");
+  } else if (a.fase === "manual") {
+    faixa = `${ico("brilho")}<span><b>Saiu a versão ${esc(a.versao)} do Gerador.</b>${fimDaFrase}</span>${botao("site", "Baixar a nova", true)}`;
+  } else if (a.fase === "baixando" && !a.ao_entrar && a.obrigatoria) {
+    faixa = `${ico("baixar")}<span><b>Baixando a versão ${esc(a.versao)} do Gerador.</b>${fimDaFrase}</span>`;
+  } else if (!nova && a.obrigatoria) {
+    faixa = `${ico("alerta")}<span><b>Esta versão do Gerador não funciona mais com o site.</b> Baixe a nova para continuar.</span>${botao("site", "Baixar a nova")}`;
+  }
+  $("#faixa-versao").innerHTML = faixa ? `<div class="faixa faixa-versao${ruim ? " ruim" : ""}">${faixa}</div>` : "";
+
+  // o cartão em Este PC
+  $("#pc-versao").className = `cartao vidro cartao-largo cartao-versao${ruim ? " ruim" : nova ? " nova" : ""}`;
+  $("#ver-ico").className = `cartao-ico${a.fase === "baixando" || ocupado ? " rodando" : ""}`;
+  $("#ver-ico").innerHTML = ico(ruim ? "alerta" : a.fase === "baixando" || ocupado ? "atualizar" : nova ? "brilho" : "ok");
+  $("#ver-titulo").textContent = `Gerador ${v}`;
+  $("#ver-estado").textContent = textoDaVersao(a, semRede);
+  $("#ver-barra").hidden = a.fase !== "baixando";
+  $("#ver-barra").classList.toggle("indefinida", !a.total);
+  $("#ver-barra i").style.width = `${porcento(a)}%`;
+  const aplicar = $("#ver-aplicar"), conferir = $("#ver-conferir");
+  const rotulo = { pronta: "Reiniciar e atualizar", erro: "Tentar de novo", manual: "Baixar a nova" }[a.fase] || (a.obrigatoria ? "Baixar a nova" : "");
+  aplicar.hidden = !rotulo;
+  aplicar.dataset.acao = a.fase === "manual" || (!nova && a.obrigatoria) ? "site" : "aplicar";
+  $("span", aplicar).textContent = rotulo;
+  conferir.hidden = a.fase === "baixando" || ocupado;
+  conferir.disabled = !!semRede;
+}
+
+// a troca em andamento (vale em qualquer tela) e o aviso de que o programa acabou de se atualizar
+function desenharTroca() {
+  const a = E.atualizacao || {};
+  const baixando = a.fase === "baixando" && a.ao_entrar && E.fase === "app";
+  const trocando = a.fase === "aplicando" || a.fase === "reabrindo";
+  const veu = $("#veu-versao");
+  veu.hidden = !(baixando || trocando);
+  if (!veu.hidden) {
+    $("#vv-texto").textContent = baixando ? `Saiu a versão ${a.versao}. Baixando…`
+      : a.fase === "aplicando" ? `Trocando o programa pela versão ${a.versao}…`
+        : `Pronto. Abrindo a versão ${a.versao}…`;
+    $("#vv-depois").hidden = !baixando;
+    pintarDownloadDaVersao();
+  }
+  if (E.app.atualizado_de && !avisouAtualizado && E.fase !== "abrindo") {
+    avisouAtualizado = true;
+    toast(`Gerador atualizado para a versão ${E.app.versao}.`, "bom");
+  }
+}
+
+function pintarDownloadDaVersao() {
+  const a = E?.atualizacao || {};
+  const baixando = a.fase === "baixando";
+  const barra = $("#vv-barra");
+  barra.classList.toggle("indefinida", !(baixando && a.total));
+  $("i", barra).style.width = baixando ? `${porcento(a)}%` : "";
+  $("#vv-conta").textContent = baixando && a.total ? `${megas(a.feito)} de ${megas(a.total)}` : "";
+  if (baixando) {
+    $("#ver-barra i").style.width = `${porcento(a)}%`;
+    if (E.fase === "app") $("#ver-estado").textContent = textoDaVersao(a, false);
+  }
+}
+
+async function pedirTroca(botao) {
+  if (botao) botao.disabled = true;
+  const r = await POST("/api/atualizacao-aplicar");
+  if (botao) botao.disabled = false;
+  if (!r.ok) toast(r.erro || "Não consegui atualizar agora.", "ruim");
+  carregarEstado();
+}
+
+async function baixarPeloSite() {
+  const r = await POST("/api/versao-nova");
+  if (!r.ok) toast(r.erro || "Não consegui abrir o download.", "ruim");
+}
+
+$("#faixa-versao").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-acao]");
+  if (!b) return;
+  if (b.dataset.acao === "aplicar") pedirTroca(b);
+  else baixarPeloSite();
+});
+$("#ver-aplicar").addEventListener("click", (e) => {
+  if (e.currentTarget.dataset.acao === "site") baixarPeloSite();
+  else pedirTroca(e.currentTarget);
+});
+$("#ver-conferir").addEventListener("click", async (e) => {
+  const b = e.currentTarget;
+  b.disabled = true; b.classList.add("rodando");
+  const r = await POST("/api/atualizacao-conferir");
+  b.disabled = false; b.classList.remove("rodando");
+  if (!r.ok) toast(r.erro || "Não consegui conferir agora.", "ruim");
+  else if (r.fase) toast(`Saiu a versão ${r.versao} do Gerador.`, "bom");
+  else if (r.sabe) toast(`Você já está na versão mais nova (${E.app.versao}).`, "bom");
+  else toast("O site não informou qual é a versão publicada.");
+  carregarEstado();
+});
+$("#versao-chip").addEventListener("click", () => irPara("pc"));
+$("#vv-depois").addEventListener("click", async () => {
+  await POST("/api/atualizacao-depois");
+  toast("Tudo bem. A versão nova fica pronta e entra na próxima vez que o Gerador abrir.");
+  carregarEstado();
 });
 
 // ------------------------------------------------------------------ GERAR: formulário
@@ -1167,6 +1308,13 @@ function ligarEventos() {
     if (!$("#doca").hidden) atualizarDoca(t);
   });
   fonte.addEventListener("fim", (e) => aoTerminar(JSON.parse(e.data)));
+  fonte.addEventListener("atualizacao", (e) => {
+    const d = JSON.parse(e.data);
+    if (d.falhou) return void toast(d.erro || "Não consegui trocar para a versão nova.", "ruim");
+    if (!E?.atualizacao) return;
+    Object.assign(E.atualizacao, { feito: d.feito, total: d.total });
+    pintarDownloadDaVersao();
+  });
 }
 
 // a janela pergunta antes de fechar no meio de uma montagem

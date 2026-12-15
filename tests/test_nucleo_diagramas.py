@@ -1,0 +1,89 @@
+"""O núcleo entregando os diagramas para a tela: só com login, só o que saiu do código baixado."""
+from unittest import mock
+
+from test_diagramas import PNG, criar
+from test_nucleo import SHA, CasoNucleo
+
+from lsgerador import nucleo as modulo_nucleo
+from lsgerador.fonte import MARCA_OK, nome_da_obra
+
+
+class TestDiagramasNoNucleo(CasoNucleo):
+    def obra(self, arquivos):
+        pasta = criar(self.pastas.obras / nome_da_obra("Bochino693/grid-blast", SHA), arquivos)
+        (pasta / MARCA_OK).write_text("x", encoding="utf-8")
+        return pasta
+
+    def com_placa(self):
+        self.obra({"arduino/ligacao.png": PNG, "arduino/ligacao.pdf": b"%PDF",
+                   "arduino/mesa/mesa.ino": "#define PINO_SENSOR 4\n"})
+        n = self.logado()
+        jogo = next(j for j in n.diagramas()["jogos"] if j["slug"] == "grid-blast")
+        return n, jogo
+
+    def test_sem_login_nada_aparece(self):
+        self.obra({"arduino/ligacao.png": PNG})
+        n = self.nucleo()
+        n.iniciar()
+        self.assertEqual(n.diagramas(), {"ok": False, "erro": "Entre na sua conta.", "jogos": []})
+        self.assertIsNone(n.imagem_de_diagrama("a" * 24))
+        self.assertEqual(n.abrir_diagrama("a" * 24), {"ok": False, "erro": "Entre na sua conta."})
+
+    def test_lista_o_que_o_codigo_baixado_traz(self):
+        n, jogo = self.com_placa()
+        r = n.diagramas()
+        self.assertEqual((r["ok"], r["sincronizando"]), (True, False))
+        self.assertEqual((jogo["baixado"], jogo["tem"]), (True, True))
+        self.assertEqual([d["titulo"] for d in jogo["desenhos"]], ["Ligação"])
+        self.assertEqual(jogo["sketches"][0]["pinos"][0]["pino"], "D4")
+        sem = next(j for j in r["jogos"] if j["slug"] == "sem-nada")
+        self.assertEqual((sem["baixado"], sem["tem"]), (False, False))
+
+    def test_jogo_ainda_nao_baixado(self):
+        n = self.logado()
+        jogo = next(j for j in n.diagramas()["jogos"] if j["slug"] == "grid-blast")
+        self.assertEqual((jogo["baixado"], jogo["tem"]), (False, False))
+
+    def test_a_imagem_sai_pelo_id(self):
+        n, jogo = self.com_placa()
+        arquivo, tipo = n.imagem_de_diagrama(jogo["desenhos"][0]["id"])
+        self.assertEqual((arquivo.name, tipo), ("ligacao.png", "image/png"))
+        self.assertIsNone(n.imagem_de_diagrama(jogo["sketches"][0]["id"]))   # programa de placa não é imagem
+        self.assertIsNone(n.imagem_de_diagrama("0" * 24))
+
+    def test_depois_de_sair_os_ids_nao_valem(self):
+        n, jogo = self.com_placa()
+        ident = jogo["desenhos"][0]["id"]
+        self.assertTrue(n.sair()["ok"])
+        self.assertIsNone(n.imagem_de_diagrama(ident))
+        self.assertFalse(n.abrir_diagrama(ident)["ok"])
+
+    def test_abrir_fora_documento_abre_e_programa_mostra_na_pasta(self):
+        n, jogo = self.com_placa()
+        pdf = jogo["desenhos"][0]["extras"][0]["id"]
+        ino = jogo["sketches"][0]["id"]
+        with mock.patch.object(modulo_nucleo, "eh_windows", return_value=False), \
+                mock.patch.object(modulo_nucleo.subprocess, "Popen") as abrir:
+            self.assertEqual(n.abrir_diagrama(pdf), {"ok": True})
+            self.assertEqual(n.abrir_diagrama(ino), {"ok": True})
+            self.assertEqual(n.abrir_diagrama(pdf, pasta=True), {"ok": True})
+        alvos = [c.args[0][1] for c in abrir.call_args_list]
+        self.assertTrue(alvos[0].endswith("ligacao.pdf"))      # documento: abre o arquivo
+        self.assertTrue(alvos[1].endswith("mesa"))             # programa da placa: mostra a pasta
+        self.assertTrue(alvos[2].endswith("arduino"))          # pediu a pasta: mostra a pasta
+
+    def test_abrir_o_que_nao_existe(self):
+        n, _ = self.com_placa()
+        with mock.patch.object(modulo_nucleo.subprocess, "Popen") as abrir:
+            for chute in ("0" * 24, "", None, "../config.json"):
+                r = n.abrir_diagrama(chute)
+                self.assertFalse(r["ok"], chute)
+                self.assertIn("Não achei mais este arquivo", r["erro"])
+        abrir.assert_not_called()
+
+    def test_sistema_que_nao_consegue_abrir(self):
+        n, jogo = self.com_placa()
+        with mock.patch.object(modulo_nucleo, "eh_windows", return_value=False), \
+                mock.patch.object(modulo_nucleo.subprocess, "Popen", side_effect=OSError("sem programa")):
+            r = n.abrir_diagrama(jogo["desenhos"][0]["id"])
+        self.assertEqual(r, {"ok": False, "erro": "Não consegui abrir: sem programa"})

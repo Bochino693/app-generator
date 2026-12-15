@@ -22,6 +22,7 @@ class NucleoFalso:
         self.chamadas = []
         self.filas = []
         self.linhas = []
+        self.desenhos = {}
 
     def log(self, texto):
         self.linhas.append(texto)
@@ -75,6 +76,32 @@ class NucleoFalso:
         return {"ok": True}
 
     def baixar_versao_nova(self):
+        return {"ok": True}
+
+    def conferir_versao(self):
+        self.chamadas.append(("conferir_versao",))
+        return {"ok": True, "fase": "", "versao": "2.1.0", "sabe": True}
+
+    def aplicar_atualizacao(self):
+        self.chamadas.append(("aplicar_atualizacao",))
+        return {"ok": True}
+
+    def adiar_atualizacao(self):
+        self.chamadas.append(("adiar_atualizacao",))
+        return {"ok": True}
+
+    def diagramas(self):
+        self.chamadas.append(("diagramas",))
+        return {"ok": True, "jogos": []}
+
+    def imagem_de_diagrama(self, ident):
+        self.chamadas.append(("imagem", ident))
+        if ident == "e" * 24:
+            raise RuntimeError("quebrou procurando")
+        return self.desenhos.get(ident)
+
+    def abrir_diagrama(self, ident, pasta=False):
+        self.chamadas.append(("abrir_diagrama", ident, pasta))
         return {"ok": True}
 
     def assinar(self):
@@ -418,6 +445,93 @@ class TestPedidos(CasoServidor):
         codigo, dados = self.json("POST", "/api/fechar", {})
         self.assertEqual(dados, {"ok": True})
         self.assertTrue(pediu.wait(3))
+
+
+class TestVersaoDoGerador(CasoServidor):
+    def test_os_botoes_da_atualizacao_chegam_ao_nucleo(self):
+        for rota, chamada in (("/api/atualizacao-conferir", "conferir_versao"),
+                              ("/api/atualizacao-aplicar", "aplicar_atualizacao"),
+                              ("/api/atualizacao-depois", "adiar_atualizacao")):
+            codigo, dados = self.json("POST", rota, {}, cabecalhos={"Origin": self.servidor.origem})
+            self.assertEqual((codigo, dados["ok"]), (200, True), rota)
+            self.assertEqual(self.nucleo.chamadas[-1], (chamada,))
+
+    def test_atualizar_so_a_pedido_da_propria_janela(self):
+        resposta, _ = self.pedir("POST", "/api/atualizacao-aplicar", {}, cookie=False)
+        self.assertEqual(resposta.status, 403)
+        resposta, _ = self.pedir("POST", "/api/atualizacao-aplicar", {}, cabecalhos={"Origin": "https://outro.site"})
+        self.assertEqual(resposta.status, 403)
+        resposta, _ = self.pedir("GET", "/api/atualizacao-aplicar")   # só por POST
+        self.assertEqual(resposta.status, 404)
+        self.assertEqual(self.nucleo.chamadas, [])
+
+    def test_a_tela_tem_onde_mostrar_a_versao(self):
+        _, pagina = self.pedir("GET", "/")
+        for pedaco in (b'id="versao-chip"', b'id="faixa-versao"', b'id="pc-versao"', b'id="veu-versao"',
+                       b'id="ver-conferir"', b'id="ver-aplicar"', b'id="vv-depois"'):
+            self.assertIn(pedaco, pagina)
+
+    def test_toda_rota_que_a_tela_chama_existe(self):
+        import re
+        _, script = self.pedir("GET", "/app.js")
+        chamadas = set(re.findall(r"[\"'`](/api/[a-z-]+)", script.decode("utf-8")))
+        self.assertGreater(len(chamadas), 15)
+        conhecidas = set(self.servidor.rotas_get) | set(self.servidor.rotas_post) | {"/api/eventos"}
+        self.assertEqual(chamadas - conhecidas, set())
+
+
+class TestDiagramas(CasoServidor):
+    SVG = b'<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'
+
+    def setUp(self):
+        super().setUp()
+        import tempfile
+        from pathlib import Path
+        pasta = Path(tempfile.mkdtemp(prefix="lsgerador-teste-"))
+        self.addCleanup(__import__("shutil").rmtree, pasta, ignore_errors=True)
+        self.arquivo = pasta / "ligacao.svg"
+        self.arquivo.write_bytes(self.SVG)
+        self.nucleo.desenhos["a" * 24] = (self.arquivo, "image/svg+xml")
+        self.nucleo.desenhos["b" * 24] = (pasta / "sumiu.png", "image/png")
+
+    def test_lista_vem_do_nucleo(self):
+        codigo, dados = self.json("GET", "/api/diagramas")
+        self.assertEqual((codigo, dados), (200, {"ok": True, "jogos": []}))
+
+    def test_desenho_e_servido_trancado(self):
+        resposta, corpo = self.pedir("GET", "/diagrama/" + "a" * 24)
+        self.assertEqual((resposta.status, corpo), (200, self.SVG))
+        self.assertEqual(resposta.getheader("Content-Type"), "image/svg+xml")
+        csp = resposta.getheader("Content-Security-Policy")
+        self.assertIn("default-src 'none'", csp)   # mesmo um desenho com script dentro não roda nada
+        self.assertIn("sandbox", csp)
+        self.assertEqual(resposta.getheader("X-Content-Type-Options"), "nosniff")
+
+    def test_so_o_que_o_nucleo_conhece(self):
+        resposta, _ = self.pedir("GET", "/diagrama/" + "c" * 24)        # id que não existe
+        self.assertEqual(resposta.status, 404)
+        resposta, _ = self.pedir("GET", "/diagrama/" + "b" * 24)        # arquivo que sumiu do disco
+        self.assertEqual(resposta.status, 404)
+        resposta, _ = self.pedir("GET", "/diagrama/" + "e" * 24)        # o núcleo tropeçou
+        self.assertEqual(resposta.status, 404)
+        self.assertTrue(any("diagrama" in linha for linha in self.nucleo.linhas))
+
+    def test_caminho_no_lugar_do_id_nem_chega_ao_nucleo(self):
+        for chute in ("../config.json", "..%2f..%2fconfig.json", "A" * 24, "a" * 23, "a" * 25, "", "a" * 24 + "/x",
+                      str(self.arquivo)):
+            resposta, _ = self.pedir("GET", "/diagrama/" + chute)
+            self.assertEqual(resposta.status, 404, chute)
+        self.assertEqual([c for c in self.nucleo.chamadas if c[0] == "imagem"], [])
+
+    def test_desenho_so_para_a_propria_janela(self):
+        resposta, _ = self.pedir("GET", "/diagrama/" + "a" * 24, cookie=False)
+        self.assertEqual(resposta.status, 403)
+        self.assertEqual(self.nucleo.chamadas, [])
+
+    def test_abrir_fora_passa_o_id_e_se_e_para_mostrar_a_pasta(self):
+        self.json("POST", "/api/diagrama-abrir", {"id": "a" * 24})
+        self.json("POST", "/api/diagrama-abrir", {"id": "a" * 24, "pasta": 1})
+        self.assertEqual(self.nucleo.chamadas, [("abrir_diagrama", "a" * 24, False), ("abrir_diagrama", "a" * 24, True)])
 
 
 class TestEventos(CasoServidor):

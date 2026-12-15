@@ -9,6 +9,7 @@ Regras que valem aqui:
   * queda de internet NÃO desloga: o app abre com os dados salvos e volta
     sozinho quando a conexão volta;
   * os jogos são sincronizados em segundo plano, para nunca ficarem velhos;
+  * o próprio Gerador se atualiza sozinho quando o site anuncia versão nova;
   * GERAR resolve sozinho o que faltar no PC (ferramentas e criptografia).
 """
 from __future__ import annotations
@@ -18,13 +19,14 @@ import os
 import queue
 import shutil
 import subprocess
+import sys
 import threading
 import time
 import traceback
 import webbrowser
 from pathlib import Path
 
-from . import NOME, VERSAO
+from . import NOME, VERSAO, atualizar
 from .compilar import compilar_pool, compilar_template
 from .config import SITE_PADRAO, caminho_problematico
 from .diagramas import ABRIR_FORA, IMAGENS, Diagramas
@@ -32,7 +34,7 @@ from .ferramentas import Ferramentas
 from .fonte import nome_da_obra, obra_pronta, obras_do_repo, preparar_fonte
 from .montar import Montador, Pedido, ler_historico
 from .site import ErroSite, SemInternet, Site, versao_ok
-from .util import Cancelado, ErroGerador, eh_windows, tamanho_legivel
+from .util import Cancelado, ErroGerador, baixar, eh_windows, sha256_arquivo, tamanho_legivel
 
 COMBINACOES = [("3.6", "android"), ("3.6", "windows"), ("4.6.1", "android"), ("4.6.1", "windows")]
 
@@ -41,6 +43,12 @@ COMBINACOES = [("3.6", "android"), ("3.6", "windows"), ("4.6.1", "android"), ("4
 #: pergunta só ao site e não baixa nada de quem está em dia: pode ser frequente.
 INTERVALO_SYNC = 10 * 60
 INTERVALO_SYNC_PENDENTE = 5 * 60    # a conferência foi interrompida (internet caiu no meio)
+
+#: De quanto em quanto tempo, com o app aberto, ele pergunta ao site se saiu versão
+#: nova do PRÓPRIO Gerador (ao entrar ele sempre pergunta). Se o download da versão
+#: nova falhou, tenta de novo mais cedo.
+INTERVALO_VERSAO = 30 * 60
+INTERVALO_VERSAO_COM_ERRO = 5 * 60
 
 SO_SUPER = "Por enquanto só o superadministrador pode entrar no Gerador."
 LOGIN_SEM_INTERNET = "O login precisa de internet. Conecte e tente de novo."
@@ -92,7 +100,7 @@ def rotulo_plataforma(plataforma: str) -> str:
 
 class Nucleo:
     def __init__(self, pastas, conf, fabrica_site=Site, auto_sincronizar=True, vigiar_conexao=True,
-                 godot_cmd=None, compilar_fn=None):
+                 godot_cmd=None, compilar_fn=None, atualizado_de=""):
         self.pastas = pastas
         self.conf = conf
         self._fabrica_site = fabrica_site
@@ -114,6 +122,13 @@ class Nucleo:
                      "quando": "", "dia": "", "n": 0, "versoes": 0, "baixados": [], "atualizados": [],
                      "erros": [], "resumo": ""}
         self.dialogo_pasta = None          # a janela ensina a abrir o "escolher pasta" nativo
+        # a versão do próprio Gerador: o que o site publicou e em que pé está a troca.
+        # fase: "" (em dia, ou ainda não sei) | manual (saiu versão, mas este programa não se
+        # troca sozinho) | baixando | pronta | aplicando | reabrindo | erro (etapa: baixar | trocar)
+        self.atualizacao = {"fase": "", "versao": "", "sabe": False, "feito": 0, "total": 0, "erro": "",
+                            "etapa": "", "conferido": "", "ao_entrar": False}
+        self.atualizado_de = atualizado_de if atualizar.versao_valida(atualizado_de) else ""
+        self.ao_reiniciar = None           # o app.py ensina a fechar a janela para a versão nova assumir
 
         self.cancelar = threading.Event()
         self.trava_fonte = threading.Lock()
@@ -128,6 +143,13 @@ class Nucleo:
         self._maquinas_cache = None
         self._ultima_sync = 0.0            # quando a última sincronização começou (relógio monotônico)
         self._diagramas = Diagramas(pastas)
+        self._exe = atualizar.exe_atual()  # o .exe em uso (None fora do .exe do Windows: aí só avisa)
+        self._trocar_e_abrir = atualizar.trocar_e_abrir
+        self._baixar_app = baixar
+        self._atualizacao_thread = None
+        self._ultima_versao = 0.0          # quando perguntei da versão pela última vez (relógio monotônico)
+        if self.atualizado_de:
+            self.log(f"Gerador atualizado: da versão {self.atualizado_de} para a {VERSAO}.")
 
     def _base_do_site(self) -> str:
         return os.environ.get("LSGERADOR_SITE", "").strip() or self.conf["site"] or SITE_PADRAO
@@ -238,9 +260,6 @@ class Nucleo:
         eu = self.eu or {}
         avisos = []
         if self.fase == "app":
-            if eu and not versao_ok(eu.get("versao_minima_app", "0")):
-                avisos.append({"tipo": "versao", "texto": "Saiu uma versão nova do Gerador e esta não funciona "
-                                                          "mais com o site. Baixe a nova para continuar."})
             if eu and not eu.get("chave_configurada", True):
                 avisos.append({"tipo": "chave", "texto": "O site ainda não tem a chave da criptografia "
                                                          "configurada. Sem ela só dá para montar sem criptografia."})
@@ -255,9 +274,15 @@ class Nucleo:
         with self._trava:
             tarefa = dict(self.tarefa) if self.tarefa else None
             sync = dict(self.sync)
+            atualizacao = dict(self.atualizacao)
+        # "automatica": este programa consegue se trocar sozinho; "obrigatoria": o site já não aceita esta versão
+        atualizacao["automatica"] = self._exe is not None
+        atualizacao["obrigatoria"] = bool(self.fase == "app" and eu
+                                          and not versao_ok(eu.get("versao_minima_app", "0")))
         n_pool = self._tamanho_pool()
         return {
-            "app": {"nome": NOME, "versao": VERSAO, "windows": eh_windows()},
+            "app": {"nome": NOME, "versao": VERSAO, "windows": eh_windows(), "atualizado_de": self.atualizado_de},
+            "atualizacao": atualizacao,
             "fase": self.fase,
             "usuario": self.conf["usuario"] or "",
             "nome": eu.get("nome") or eu.get("usuario") or self.conf["usuario"] or "",
@@ -327,8 +352,12 @@ class Nucleo:
         else:
             self.fase = "login"
 
-    def _sessao_ok(self, eu, jogos) -> str:
-        """Entra no app. Devolve "" se entrou, ou o motivo de não entrar."""
+    def _sessao_ok(self, eu, jogos, ao_entrar=True) -> str:
+        """Entra no app. Devolve "" se entrou, ou o motivo de não entrar.
+
+        `ao_entrar`: a pessoa acabou de abrir o programa ou de fazer login (se
+        saiu versão nova do Gerador, é a hora boa de trocar: nada está em andamento).
+        """
         if not (eu or {}).get("superusuario"):  # o site também exige; aqui é a segunda tranca
             self._esquecer_login()
             self.fase = "login"
@@ -346,6 +375,7 @@ class Nucleo:
         if not self.eu.get("github_configurado", True):
             self.log("Aviso: o site está sem o token do GitHub; só código de repositório público baixa.")
         self.sincronizar()
+        self._olhar_versao(eu, ao_entrar=ao_entrar)
         return ""
 
     def entrar(self, usuario, senha) -> dict:
@@ -435,7 +465,7 @@ class Nucleo:
                 self.mudou()
                 return {"ok": False, "erro": "Seu login venceu. Entre de novo."}
             return {"ok": False, "erro": str(exc)}
-        erro = self._sessao_ok(eu, jogos)
+        erro = self._sessao_ok(eu, jogos, ao_entrar=False)
         self.mudou()
         return {"ok": not erro, "erro": erro}
 
@@ -443,20 +473,250 @@ class Nucleo:
         """Sem internet, tenta voltar sozinho de tempos em tempos (sem ninguém clicar)."""
         while not self._fim.wait(20):
             try:
-                if self.fase == "app" and self.online is False and self.conf["token"] and not self.tarefa:
-                    if self.site.alcancavel(4):
-                        self.log("A internet voltou: reconectando…")
-                        self.reconectar()
-                elif self.fase == "login" and self.online is False:
-                    if self.site.alcancavel(4):
-                        self._definir_online(True)
-                elif self.fase == "app" and self.online and not self.tarefa and self.auto_sincronizar:
-                    # app aberto o dia todo: reconfere os jogos no GitHub de tempos em tempos
-                    espera = INTERVALO_SYNC_PENDENTE if self.sync.get("pendente") else INTERVALO_SYNC
-                    if time.monotonic() - self._ultima_sync >= espera:
-                        self.sincronizar(catalogo=True)
+                self._rodada_do_vigia()
             except Exception:  # o vigia nunca pode derrubar o app
                 pass
+
+    def _rodada_do_vigia(self):
+        if self.fase == "app" and self.online is False and self.conf["token"] and not self.tarefa:
+            if self.site.alcancavel(4):
+                self.log("A internet voltou: reconectando…")
+                self.reconectar()
+        elif self.fase == "login" and self.online is False:
+            if self.site.alcancavel(4):
+                self._definir_online(True)
+        elif self.fase == "app" and self.online and not self.tarefa and self.auto_sincronizar:
+            # app aberto o dia todo: reconfere os jogos no GitHub de tempos em tempos
+            espera = INTERVALO_SYNC_PENDENTE if self.sync.get("pendente") else INTERVALO_SYNC
+            if time.monotonic() - self._ultima_sync >= espera:
+                self.sincronizar(catalogo=True)
+        if self.fase == "app" and self.online and not self.tarefa and self.site.token:
+            # ...e pergunta se saiu versão nova do próprio Gerador
+            a = self.atualizacao
+            falhou = a["fase"] == "erro" and a["etapa"] == "baixar"
+            if time.monotonic() - self._ultima_versao >= (INTERVALO_VERSAO_COM_ERRO if falhou else INTERVALO_VERSAO):
+                self.conferir_versao()
+
+    # ================================================================ a versão do próprio Gerador
+    def _olhar_versao(self, eu, ao_entrar=False):
+        """O site acabou de dizer qual versão do Gerador está publicada: é maior que a minha?
+
+        Se é, e este programa é o .exe do Windows, baixa e confere em segundo
+        plano. `ao_entrar` (acabou de abrir ou de fazer login): troca assim que
+        o download terminar; senão, a tela mostra o botão e a troca fica para
+        quando a pessoa clicar -- ou para a próxima vez que abrir o programa.
+        """
+        self._ultima_versao = time.monotonic()
+        publicada = str((eu or {}).get("versao_app") or "").strip()
+        sabe = atualizar.versao_valida(publicada)
+        with self._trava:
+            a = self.atualizacao
+            a["conferido"], a["sabe"] = time.strftime("%H:%M"), sabe
+            if a["fase"] in ("aplicando", "reabrindo"):
+                return
+            if not atualizar.eh_mais_nova(publicada):
+                a.update(fase="", versao=publicada if sabe else "", erro="", etapa="", feito=0, total=0,
+                         ao_entrar=False)
+                return
+            if a["versao"] == publicada:
+                if a["fase"] == "baixando":
+                    a["ao_entrar"] = a["ao_entrar"] or bool(ao_entrar)
+                    return
+                if a["fase"] in ("pronta", "manual"):
+                    return
+                if a["fase"] == "erro" and a["etapa"] == "trocar" and not ao_entrar:
+                    return  # a troca não deu certo: o botão está na tela, não fica insistindo sozinho
+            if self._atualizacao_thread is not None and self._atualizacao_thread.is_alive():
+                return
+            a.update(versao=publicada, erro="", etapa="", feito=0, total=0, ao_entrar=False)
+            if self._exe is None:
+                a["fase"] = "manual"
+            else:
+                a.update(fase="baixando", ao_entrar=bool(ao_entrar))
+                self._atualizacao_thread = threading.Thread(
+                    target=self._buscar_atualizacao, args=(self.site, publicada), daemon=True,
+                    name="ls-atualizacao")
+            tarefa = self._atualizacao_thread if self._exe is not None else None
+        self.log(f"Saiu a versão {publicada} do Gerador (esta é a {VERSAO})."
+                 + ("" if tarefa else " Este programa não se troca sozinho: baixe a nova."))
+        if tarefa:
+            tarefa.start()
+
+    def _progresso_da_atualizacao(self, feito, total):
+        with self._trava:
+            a = self.atualizacao
+            a["feito"] = int(feito or 0)
+            a["total"] = int(total or 0) or a["total"]
+            dados = {"feito": a["feito"], "total": a["total"]}
+        self.emitir("atualizacao", dados)
+
+    def _buscar_atualizacao(self, site, versao):
+        """Baixa e confere o .exe da versão nova (ou aproveita o que já está baixado e conferido)."""
+        a = self.atualizacao
+        try:
+            pendente = atualizar.ler_pendente(self.pastas)
+            if not (pendente and pendente["versao"] == versao
+                    and sha256_arquivo(pendente["arquivo"]) == pendente["sha256"]):
+                info = site.app() or {}
+                do_site = str(info.get("versao") or "").strip()
+                url = str(info.get("url") or "")
+                if not atualizar.eh_mais_nova(do_site) or not url.startswith("https://"):
+                    raise ErroGerador("O site anunciou a versão nova, mas ainda não entregou o arquivo dela. "
+                                      "Tento de novo daqui a pouco.")
+                versao = do_site
+                try:
+                    tamanho = int(info.get("tamanho") or 0)
+                except (TypeError, ValueError):
+                    tamanho = 0
+                if tamanho > atualizar.TAMANHO_MAXIMO:
+                    raise ErroGerador("O site anunciou um arquivo grande demais para ser o Gerador.")
+                destino = atualizar.pasta_de(self.pastas) / atualizar.nome_do_arquivo(versao)
+                with self._trava:
+                    a.update(versao=versao, feito=0, total=tamanho)
+                self.mudou()
+                try:
+                    self._baixar_app(url, destino, progresso=self._progresso_da_atualizacao, cancelar=self._fim,
+                                     limite=atualizar.TAMANHO_MAXIMO)
+                except ErroGerador as exc:
+                    self.log(f"Download da versão nova: {exc}")
+                    raise ErroGerador("Não consegui baixar a versão nova agora (a internet oscilou ou o "
+                                      "GitHub não respondeu). Tento de novo sozinho.") from exc
+                try:
+                    digital = atualizar.conferir(destino, versao, tamanho, info.get("sha256") or "")
+                except ErroGerador:
+                    destino.unlink(missing_ok=True)
+                    raise
+                atualizar.gravar_pendente(self.pastas, versao, digital)
+                pendente = atualizar.ler_pendente(self.pastas)
+                if pendente is None:
+                    raise ErroGerador("Não consegui guardar a versão nova na pasta do Gerador.")
+                self.log(f"Versão {versao} do Gerador baixada e conferida "
+                         f"({tamanho_legivel(pendente['arquivo'].stat().st_size)}).")
+        except Cancelado:
+            return
+        except SemInternet:
+            texto = "Sem internet para baixar a versão nova. Tento de novo sozinho."
+        except (ErroSite, ErroGerador) as exc:
+            texto = str(exc)
+        except OSError as exc:
+            texto = f"Não consegui guardar a versão nova na pasta do Gerador ({exc})."
+        except Exception as exc:  # nada aqui pode derrubar o app
+            self.log(traceback.format_exc())
+            texto = f"Erro inesperado ao baixar a versão nova: {exc}"
+        else:
+            esgotou = pendente["tentativas"] >= atualizar.MAX_TENTATIVAS
+            with self._trava:
+                automatico = bool(a["ao_entrar"]) and self.tarefa is None and not esgotou
+                if automatico:
+                    a.update(fase="aplicando", versao=versao, erro="", etapa="")
+                elif esgotou and pendente["erro"]:
+                    a.update(fase="erro", etapa="trocar", versao=versao, erro=pendente["erro"], ao_entrar=False)
+                else:
+                    a.update(fase="pronta", versao=versao, erro="", etapa="", ao_entrar=False)
+            self.mudou()
+            if automatico:
+                self._aplicar(pendente)
+            return
+        with self._trava:
+            a.update(fase="erro", etapa="baixar", erro=texto, ao_entrar=False)
+        self.log("✖ " + texto)
+        self.mudou()
+
+    def _aplicar(self, pendente=None) -> bool:
+        """A troca: põe a versão nova no lugar deste programa, abre e pede para esta janela fechar."""
+        a = self.atualizacao
+        try:
+            pendente = pendente or atualizar.ler_pendente(self.pastas)
+            if pendente is None or self._exe is None:
+                raise ErroGerador("A versão nova não está mais na pasta do Gerador. Confira de novo.")
+            atualizar.anotar_tentativa(self.pastas, pendente)
+            # a conferência dos jogos para aqui (continua sozinha na versão nova)
+            self._cancelar_sync.set()
+            sync = self._sync_thread
+            if sync is not None and sync.is_alive() and sync is not threading.current_thread():
+                sync.join(timeout=6)
+            self.log(f"Trocando o Gerador para a versão {pendente['versao']}…")
+            self._trocar_e_abrir(self._exe, pendente["arquivo"], pendente["sha256"], sys.argv[1:])
+        except (ErroGerador, OSError) as exc:
+            texto = str(exc) if isinstance(exc, ErroGerador) else f"Não consegui trocar o programa ({exc})."
+            if pendente:
+                atualizar.anotar_tentativa(self.pastas, pendente, texto)
+            with self._trava:
+                a.update(fase="erro", etapa="trocar", erro=texto, ao_entrar=False)
+            self.log("✖ " + texto)
+            self.emitir("atualizacao", {"falhou": True, "erro": texto})
+            self.mudou()
+            return False
+        with self._trava:
+            a.update(fase="reabrindo", erro="", etapa="")
+        self.log(f"A versão {pendente['versao']} está no lugar e aberta. Fechando esta.")
+        self.mudou()
+        if self.ao_reiniciar:
+            try:
+                self.ao_reiniciar()
+            except Exception as exc:
+                self.log(f"Não consegui fechar a janela sozinho ({exc!r}). Feche o Gerador: a versão nova já abriu.")
+        return True
+
+    def conferir_versao(self, aplicar=False) -> dict:
+        """Pergunta ao site, agora, qual versão do Gerador está publicada (o botão da tela e o vigia chamam)."""
+        if self.fase != "app" or not self.site.token:
+            return {"ok": False, "erro": "Entre na sua conta."}
+        if self.modo_offline or self.online is False:
+            return {"ok": False, "offline": True, "erro": "Sem internet. Para conferir a versão é preciso conexão."}
+        self._ultima_versao = time.monotonic()
+        try:
+            eu = self.site.eu()
+        except SemInternet as exc:
+            self._definir_online(False)
+            return {"ok": False, "offline": True, "erro": str(exc)}
+        except ErroSite as exc:
+            if exc.status in (401, 403):
+                self._esquecer_login()
+                self.fase = "login"
+                self.mudou()
+                return {"ok": False, "erro": "Seu login venceu. Entre de novo."}
+            return {"ok": False, "erro": str(exc)}
+        if self.eu is not None:
+            for campo in ("versao_app", "versao_minima_app", "link_app"):
+                if campo in (eu or {}):
+                    self.eu[campo] = eu[campo]
+        self._olhar_versao(eu, ao_entrar=aplicar)
+        self.mudou()
+        with self._trava:
+            a = dict(self.atualizacao)
+        return {"ok": True, "fase": a["fase"], "versao": a["versao"], "sabe": a["sabe"]}
+
+    def aplicar_atualizacao(self) -> dict:
+        """O botão "Reiniciar e atualizar" (e o "Tentar de novo")."""
+        if self._exe is None:
+            return self.baixar_versao_nova()
+        with self._trava:
+            a = self.atualizacao
+            if a["fase"] in ("aplicando", "reabrindo"):
+                return {"ok": True}
+            if self.tarefa is not None:
+                return {"ok": False, "erro": "Espere terminar o que está rodando (ou cancele) antes de atualizar."}
+            if a["fase"] == "baixando":
+                a["ao_entrar"] = True  # troca assim que o download terminar
+                return {"ok": True, "baixando": True}
+            pendente = atualizar.ler_pendente(self.pastas)
+            if pendente is not None:
+                a.update(fase="aplicando", versao=pendente["versao"], erro="", etapa="")
+            elif a["fase"] in ("pronta", "erro"):
+                a.update(fase="erro", etapa="baixar")  # o arquivo sumiu: baixa de novo
+        if pendente is None:
+            return self.conferir_versao(aplicar=True)
+        self.mudou()
+        threading.Thread(target=self._aplicar, args=(pendente,), daemon=True, name="ls-atualizar").start()
+        return {"ok": True}
+
+    def adiar_atualizacao(self) -> dict:
+        """A pessoa preferiu continuar trabalhando: o download segue, a troca fica para depois."""
+        with self._trava:
+            self.atualizacao["ao_entrar"] = False
+        self.mudou()
+        return {"ok": True}
 
     # ================================================================ sincronização dos jogos
     def _atualizar_catalogo(self, site) -> bool:
@@ -643,6 +903,8 @@ class Nucleo:
         with self._trava:
             if self.tarefa is not None:
                 return {"ok": False, "erro": "Espere terminar o que está rodando (ou cancele)."}
+            if self.atualizacao["fase"] in ("aplicando", "reabrindo"):
+                return {"ok": False, "erro": "O Gerador está se atualizando. Espere ele reabrir."}
             self._n_tarefa += 1
             self.cancelar.clear()
             self.tarefa = {

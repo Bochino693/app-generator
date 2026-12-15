@@ -129,6 +129,11 @@ class Site:
         """O commit atual de TODAS as versões, numa pergunta só: {"commits": {id: sha}, "erros": {id: motivo}}."""
         return self._req("GET", "gerador/commits/")
 
+    def app(self) -> dict:
+        """A versão publicada do próprio Gerador e um link temporário do .exe:
+        {"versao", "arquivo", "tamanho", "sha256", "url", "publicado_em"}."""
+        return self._req("GET", "gerador/app/")
+
     def chave(self) -> dict:
         return self._req("GET", "gerador/chave/")
 

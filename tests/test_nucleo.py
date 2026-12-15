@@ -85,6 +85,17 @@ class SiteDeTeste(SiteFalso):
             raise ErroSite(erro, 502)
         return {**super().fonte(variante_id), "sha": self.mundo.get("sha", SHA)}
 
+    def app(self):
+        """A versão publicada do próprio Gerador. mundo["app"]: dict = a resposta; exceção = o que o site devolve."""
+        self._logado()
+        self.mundo["perguntas_app"] = self.mundo.get("perguntas_app", 0) + 1
+        resposta = self.mundo.get("app")
+        if resposta is None:
+            raise ErroSite("Não encontrado.", 404)
+        if isinstance(resposta, Exception):
+            raise resposta
+        return dict(resposta)
+
     def commits(self):
         """A conferência de uma vez só. mundo["commits"]: None = site antigo (não tem a rota);
         "auto" = todo mundo no commit atual; dict = a resposta pronta; exceção = o que o site devolve."""

@@ -32,8 +32,12 @@ def _checar_cancelar(cancelar):
         raise Cancelado()
 
 
-def baixar(url: str, destino: Path, progresso=None, cancelar=None, tentativas: int = 3, cabecalhos=None) -> Path:
-    """Baixa `url` para `destino` (via .parte, para não deixar arquivo pela metade)."""
+def baixar(url: str, destino: Path, progresso=None, cancelar=None, tentativas: int = 3, cabecalhos=None,
+           limite: int = 0) -> Path:
+    """Baixa `url` para `destino` (via .parte, para não deixar arquivo pela metade).
+
+    `limite` (bytes): para de baixar se o arquivo passar disso (0 = sem teto).
+    """
     destino = Path(destino)
     destino.parent.mkdir(parents=True, exist_ok=True)
     parte = destino.with_name(destino.name + ".parte")
@@ -44,6 +48,8 @@ def baixar(url: str, destino: Path, progresso=None, cancelar=None, tentativas: i
             req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, **(cabecalhos or {})})
             with urllib.request.urlopen(req, timeout=60) as resp, open(parte, "wb") as saida:
                 total = int(resp.headers.get("Content-Length") or 0)
+                if limite and total > limite:
+                    raise ErroGerador(f"O arquivo é grande demais ({tamanho_legivel(total)}).")
                 feito = 0
                 ultimo_aviso = 0.0
                 while True:
@@ -53,6 +59,8 @@ def baixar(url: str, destino: Path, progresso=None, cancelar=None, tentativas: i
                         break
                     saida.write(bloco)
                     feito += len(bloco)
+                    if limite and feito > limite:
+                        raise ErroGerador("O arquivo é grande demais.")
                     agora = time.monotonic()
                     if progresso and (agora - ultimo_aviso > 0.3):
                         progresso(feito, total)
@@ -64,6 +72,9 @@ def baixar(url: str, destino: Path, progresso=None, cancelar=None, tentativas: i
             os.replace(parte, destino)
             return destino
         except Cancelado:
+            parte.unlink(missing_ok=True)
+            raise
+        except ErroGerador:  # passou do teto: tentar de novo não muda nada
             parte.unlink(missing_ok=True)
             raise
         except Exception as exc:  # rede caiu, servidor lento...

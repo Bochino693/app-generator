@@ -10,7 +10,7 @@ import shutil
 import threading
 import time
 
-from . import desenho
+from . import VERSAO, desenho
 from .diagramas import ler_sketch
 from .nucleo import PASSOS_GERAR, Nucleo, resumo_da_conferencia, rotulo_plataforma
 from .site import ErroSite
@@ -159,7 +159,7 @@ class SiteDemo:
     def eu(self):
         return {"usuario": "demo", "nome": "Leandro (demonstração)", "superusuario": True, "chave_configurada": True,
                 "digital_chave": "", "github_configurado": True, "versao_minima_app": "1.0.0", "link_app": "",
-                "motores": ["3.6", "4.6.1"]}
+                "versao_app": VERSAO, "motores": ["3.6", "4.6.1"]}
 
     def jogos(self):
         return JOGOS
