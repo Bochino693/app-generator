@@ -24,6 +24,7 @@ let prefsAplicadas = false;
 let demora = false;
 let logLinhas = [];
 let maquinas = { carregado: false, sujo: true, linhas: [] };
+let diag = { dados: null, assinatura: "", jogo: "", pedindo: false, marca: "" };
 let avisouPronta = false;
 
 // ------------------------------------------------------------------ falar com o programa
@@ -134,6 +135,8 @@ function desenharLogin() {
   prefsAplicadas = false;
   vista = "form";
   maquinas = { carregado: false, sujo: true, linhas: [] };
+  diag = { dados: null, assinatura: "", jogo: "", pedindo: false, marca: "" };
+  fecharVisor();
 }
 
 $("#login-olho").addEventListener("click", () => {
@@ -200,6 +203,9 @@ function desenharApp() {
   desenharPC();
   desenharDoca();
   if (pagina === "maquinas" && maquinas.sujo) carregarMaquinas();
+  // os diagramas saem do código baixado: quando a sincronização anda, a página se refaz sozinha
+  const marca = `${s.ativo ? 1 : 0}|${s.feitos}|${(E.jogos || []).length}`;
+  if (pagina === "diagramas" && marca !== diag.marca) carregarDiagramas();
 }
 
 function irPara(nova) {
@@ -209,6 +215,7 @@ function irPara(nova) {
   $(".principal").scrollTop = 0;
   if (nova === "maquinas") carregarMaquinas();
   if (nova === "historico") carregarHistorico();
+  if (nova === "diagramas") carregarDiagramas();
   if (nova === "pc") { desenharPC(); pintarLog(); }
   desenharDoca();
 }
@@ -701,6 +708,229 @@ $("#hist-corpo").addEventListener("click", async (e) => {
 $("#hist-pasta").addEventListener("click", async () => {
   const r = await POST("/api/abrir-pasta", { pasta: "@saida" });
   if (!r.ok) toast(r.erro, "ruim");
+});
+
+// ------------------------------------------------------------------ Diagramas
+// Desenhos de ligação e pinos da placa de cada jogo. O programa tira tudo do código
+// que já baixou (funciona sem internet); a tela só recebe um id por arquivo.
+const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
+
+async function carregarDiagramas() {
+  if (!E || E.fase !== "app" || diag.pedindo) return;
+  const s = E.sync || {};
+  diag.marca = `${s.ativo ? 1 : 0}|${s.feitos}|${(E.jogos || []).length}`;
+  diag.pedindo = true;
+  const r = await GET("/api/diagramas");
+  diag.pedindo = false;
+  if (!r || r.ok === false) {
+    diag.dados = null; diag.assinatura = "";
+    $("#diag-lista").innerHTML = "";
+    $("#diag-conteudo").innerHTML = `<div class="vazio">${ico("alerta")}<b>Não consegui carregar</b>${esc(r?.erro || "")}</div>`;
+    return;
+  }
+  const assinatura = JSON.stringify([r.jogos, r.sincronizando]);
+  if (assinatura === diag.assinatura) return;
+  diag.assinatura = assinatura;
+  diag.dados = r;
+  desenharDiagramas();
+}
+
+function textoDoJogo(j) {
+  return [j.titulo, ...j.desenhos.map((d) => d.titulo), ...j.outros.map((o) => o.titulo),
+    ...j.sketches.flatMap((k) => [k.nome, k.placa, ...k.pinos.flatMap((p) => [p.pino, p.pino.replace(" ", ""), p.nome, p.obs, p.codigo])])]
+    .join(" ").toLowerCase();
+}
+
+function contagemDe(j) {
+  if (!j.baixado) return "ainda não baixado";
+  if (!j.tem) return "sem placa no código";
+  const partes = [];
+  if (j.desenhos.length) partes.push(plural(j.desenhos.length, "desenho", "desenhos"));
+  const placas = j.sketches.filter((k) => !k.teste).length;
+  if (placas) partes.push(plural(placas, "programa", "programas"));
+  else if (j.sketches.length) partes.push(plural(j.sketches.length, "teste", "testes"));
+  if (!partes.length && j.outros.length) partes.push(plural(j.outros.length, "arquivo", "arquivos"));
+  return partes.join(" · ");
+}
+
+function desenharDiagramas() {
+  const dados = diag.dados;
+  if (!dados) return;
+  const q = $("#diag-busca").value.trim().toLowerCase();
+  const todos = dados.jogos || [];
+  const visiveis = q ? todos.filter((j) => textoDoJogo(j).includes(q)) : todos;
+  const com = visiveis.filter((j) => j.tem), sem = visiveis.filter((j) => !j.tem);
+  if (!visiveis.some((j) => j.slug === diag.jogo)) diag.jogo = (com[0] || sem[0] || {}).slug || "";
+
+  const r = dados.resumo || {};
+  $("#diag-sub").textContent = r.com
+    ? `${plural(r.com, "jogo com diagrama", "jogos com diagrama")} · ${plural(r.desenhos, "desenho", "desenhos")} · ${plural(r.sketches, "programa de placa", "programas de placa")}. Sempre do código atual, mesmo sem internet.`
+    : "A montagem da eletrônica de cada jogo: desenhos de ligação e os pinos da placa.";
+
+  const linha = (j) => `
+    <button class="diag-jogo${j.tem ? "" : " sem"}${j.slug === diag.jogo ? " ativo" : ""}" data-slug="${esc(j.slug)}" style="--cor:${esc(j.cor)}">
+      <i class="diag-cor">${esc(siglaDe(j.titulo))}</i>
+      <span class="diag-jogo-txt"><b>${esc(j.titulo)}</b><small>${esc(contagemDe(j))}</small></span>
+    </button>`;
+  $("#diag-lista").innerHTML = (com.map(linha).join("") +
+    (sem.length ? `<p class="diag-separa">${com.length ? "Sem diagrama" : "Jogos"}</p>` + sem.map(linha).join("") : "")) ||
+    `<p class="diag-separa">Nada encontrado</p>`;
+  desenharJogoDoDiagrama();
+}
+
+function pinoHtml(p) {
+  const classe = p.pino.startsWith("A") ? " analogico" : p.pino.startsWith("GPIO") ? " gpio" : "";
+  const dica = [p.pino, p.nome, p.obs, p.placa ? `só em ${p.placa}` : "", `no programa: ${p.codigo}`].filter(Boolean).join(" — ");
+  return `<div class="pino" data-dica="${esc(dica)}">
+    <span class="pino-num${classe}">${esc(p.pino)}</span>
+    <span class="pino-txt"><b>${esc(p.nome)}</b>${p.obs ? `<small>${esc(p.obs)}</small>` : ""}</span>
+    ${p.placa ? `<span class="pino-placa">${esc(p.placa.replace("Arduino ", ""))}</span>` : ""}</div>`;
+}
+
+function sketchHtml(k, i) {
+  const chips = [`<span class="chip chip-azul">${ico("chip")}${esc(k.placa)}</span>`];
+  if (k.firmware) chips.push(`<span class="chip">Firmware ${esc(k.firmware)}</span>`);
+  if (k.serial) chips.push(`<span class="chip" data-dica="Velocidade da porta serial (monitor serial da IDE)">Serial ${esc(k.serial)}</span>`);
+  for (const b of k.bibliotecas || []) chips.push(`<span class="chip chip-mono" data-dica="Biblioteca que precisa estar instalada na IDE do Arduino">${esc(b)}</span>`);
+  if (k.de && k.de.length) chips.push(`<span class="chip chip-amarelo" data-dica="Este programa é só desta versão do jogo">${esc(k.de.join(", "))}</span>`);
+  return `<article class="diag-sketch vidro" style="animation-delay:${Math.min(i, 8) * 40}ms">
+    <div class="diag-sketch-topo">
+      <span class="cartao-ico">${ico("chip")}</span>
+      <div><h4 data-dica="${esc(k.nome)}" data-so-cortado>${esc(k.nome)}</h4><p data-dica="${esc((k.local ? k.local + "/" : "") + k.arquivo)}" data-so-cortado>${esc((k.local ? k.local + "/" : "") + k.arquivo)}</p></div>
+      <button class="btn btn-fantasma btn-pequeno" data-acao="pasta" data-id="${esc(k.id)}" data-dica="Mostra o arquivo para abrir na IDE do Arduino e gravar na placa">${ico("pasta")}Mostrar na pasta</button>
+    </div>
+    <div class="diag-chips">${chips.join("")}</div>
+    ${k.pinos.length ? `<div class="diag-pinos">${k.pinos.map(pinoHtml).join("")}</div>`
+                     : `<p class="diag-nada">Este programa não declara os pinos com nome; veja o desenho ou abra o arquivo.</p>`}
+  </article>`;
+}
+
+function desenharJogoDoDiagrama() {
+  const dados = diag.dados;
+  const alvo = $("#diag-conteudo");
+  const j = (dados?.jogos || []).find((x) => x.slug === diag.jogo);
+  $$("#diag-lista .diag-jogo").forEach((b) => b.classList.toggle("ativo", b.dataset.slug === diag.jogo));
+  if (!j) {
+    const q = $("#diag-busca").value.trim();
+    alvo.innerHTML = q ? `<div class="vazio">${ico("busca")}<b>Nada encontrado</b>Nenhum jogo, pino ou desenho com “${esc(q)}”.</div>`
+      : `<div class="vazio">${ico("chip")}<b>Nenhum jogo ainda</b>Os diagramas aparecem aqui assim que os jogos forem baixados.</div>`;
+    return;
+  }
+  if (!j.tem) {
+    alvo.innerHTML = !j.baixado
+      ? `<div class="vazio">${ico(dados.sincronizando ? "atualizar" : "baixar")}<b>${dados.sincronizando ? "Baixando o código deste jogo…" : "O código deste jogo ainda não foi baixado"}</b>${dados.sincronizando ? "O diagrama aparece aqui sozinho, em instantes." : "Clique em “Jogos” (embaixo, à esquerda) para atualizar. Precisa de internet só nessa hora."}</div>`
+      : `<div class="vazio">${ico("chip")}<b>${esc(j.titulo)} não traz diagrama no código</b>Este jogo não usa placa, ou o desenho ainda não foi guardado junto do jogo.<br>Quando ele entrar na pasta <span class="mono">arduino/</span> ou <span class="mono">docs/</span> do jogo, aparece aqui sozinho.</div>`;
+    return;
+  }
+  const principais = j.sketches.filter((k) => !k.teste), testes = j.sketches.filter((k) => k.teste);
+  const partes = [`<div class="diag-topo"><h2>${esc(j.titulo)}</h2>
+    ${j.desenhos.length ? `<span class="chip chip-azul">${ico("imagem")}${plural(j.desenhos.length, "desenho", "desenhos")}</span>` : ""}
+    ${principais.length ? `<span class="chip chip-verde">${ico("chip")}${plural(principais.length, "programa de placa", "programas de placa")}</span>` : ""}
+    ${testes.length ? `<span class="chip" data-dica="Programas pequenos, só para testar uma peça na bancada">${plural(testes.length, "de teste", "de teste")}</span>` : ""}</div>`];
+  if (j.desenhos.length) {
+    partes.push(`<section><h3 class="diag-sec">${ico("imagem")}Desenhos de ligação</h3><div class="diag-grade">` +
+      j.desenhos.map((d, i) => `
+        <figure class="diag-desenho" style="animation-delay:${Math.min(i, 10) * 35}ms">
+          <button class="diag-img" data-acao="ver" data-indice="${i}" aria-label="Ampliar ${esc(d.titulo)}">
+            <img src="/diagrama/${esc(d.id)}" alt="" loading="lazy" draggable="false"><span class="diag-lupa">${ico("ampliar")}</span></button>
+          <figcaption class="diag-legenda">
+            <span class="diag-legenda-txt"><b data-dica="${esc(d.titulo)}" data-so-cortado>${esc(d.titulo)}</b>
+              <small${d.de && d.de.length ? ' class="diag-de"' : ""}>${esc(d.de && d.de.length ? "só " + d.de.join(", ") : d.local || "na raiz do jogo")}</small></span>
+            <span class="diag-botoes">${(d.extras || []).map((x) =>
+              `<button class="diag-mini" data-acao="abrir" data-id="${esc(x.id)}" data-dica="${x.rotulo === "PDF" ? "Abrir o PDF (bom para imprimir)" : "Abrir fora do Gerador"}">${esc(x.rotulo)}</button>`).join("")}
+              <button class="diag-mini" data-acao="pasta" data-id="${esc(d.id)}" data-dica="Mostrar o arquivo na pasta" aria-label="Mostrar o arquivo na pasta">${ico("pasta")}</button></span>
+          </figcaption>
+        </figure>`).join("") + `</div></section>`);
+  }
+  if (j.sketches.length) {
+    partes.push(`<section><h3 class="diag-sec">${ico("chip")}Programa da placa e pinos</h3>` +
+      principais.map(sketchHtml).join("") +
+      (testes.length ? `<details class="diag-testes"${principais.length ? "" : " open"}><summary>${plural(testes.length, "programa de teste", "programas de teste")} (bancada)${ico("seta-baixo")}</summary>${testes.map(sketchHtml).join("")}</details>` : "") +
+      `</section>`);
+  }
+  if (j.outros.length) {
+    const icone = { "Vídeo": "olho", "Página": "abrir", "PDF": "documento", "Texto": "documento" };
+    partes.push(`<section><h3 class="diag-sec">${ico("documento")}Instruções e outros arquivos</h3><div class="diag-outros">` +
+      j.outros.map((o) => `
+        <button class="diag-outro" data-acao="abrir" data-id="${esc(o.id)}" data-dica="Abrir ${esc(o.arquivo)}">
+          ${ico(icone[o.tipo] || "documento")}<span><b>${esc(o.titulo)}</b><small>${esc(o.tipo)} · ${esc(o.local || "na raiz do jogo")}${o.de && o.de.length ? " · só " + esc(o.de.join(", ")) : ""}</small></span>${ico("abrir")}
+        </button>`).join("") + `</div></section>`);
+  }
+  alvo.innerHTML = partes.join("");
+  alvo.scrollTop = 0;
+}
+
+async function abrirDiagrama(id, pasta) {
+  const r = await POST("/api/diagrama-abrir", { id, pasta: !!pasta });
+  if (!r.ok) toast(r.erro || "Não consegui abrir.", "ruim");
+}
+
+$("#diag-lista").addEventListener("click", (e) => {
+  const b = e.target.closest(".diag-jogo");
+  if (!b) return;
+  diag.jogo = b.dataset.slug;
+  desenharJogoDoDiagrama();
+});
+let diagBuscaTimer = null;
+$("#diag-busca").addEventListener("input", () => { clearTimeout(diagBuscaTimer); diagBuscaTimer = setTimeout(desenharDiagramas, 160); });
+$("#diag-conteudo").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-acao]");
+  if (!b) return;
+  if (b.dataset.acao === "ver") return void abrirVisor(Number(b.dataset.indice));
+  abrirDiagrama(b.dataset.id, b.dataset.acao === "pasta");
+});
+
+// ---- o desenho em tela cheia (clique amplia para o tamanho real; setas trocam de desenho)
+const visor = { indice: 0 };
+const desenhosDoVisor = () => (diag.dados?.jogos || []).find((x) => x.slug === diag.jogo)?.desenhos || [];
+function abrirVisor(indice) {
+  const lista = desenhosDoVisor();
+  if (!lista.length) return;
+  visor.indice = (indice + lista.length) % lista.length;
+  const d = lista[visor.indice];
+  const jogo = (diag.dados.jogos || []).find((x) => x.slug === diag.jogo);
+  $("#visor").classList.remove("ampliado");
+  $("#visor-titulo").textContent = d.titulo;
+  $("#visor-sub").textContent = `${jogo ? jogo.titulo : ""}${lista.length > 1 ? ` · ${visor.indice + 1} de ${lista.length}` : ""}`;
+  $("#visor-acoes").innerHTML = (d.extras || []).map((x) =>
+    `<button class="btn btn-fantasma btn-pequeno" data-id="${esc(x.id)}">${ico(x.rotulo === "PDF" ? "documento" : "abrir")}${x.rotulo === "PDF" ? "Abrir o PDF" : "Abrir " + esc(x.rotulo.toLowerCase())}</button>`).join("") +
+    `<button class="btn btn-fantasma btn-pequeno" data-id="${esc(d.id)}" data-pasta="1">${ico("pasta")}Mostrar na pasta</button>`;
+  $("#visor-antes").hidden = $("#visor-depois").hidden = lista.length < 2;
+  $("#visor-dica").textContent = "Clique no desenho para ampliar";
+  const img = $("#visor-img");
+  img.style.animation = "none"; void img.offsetWidth; img.style.animation = "";
+  img.src = `/diagrama/${d.id}`;
+  $("#visor").hidden = false;
+}
+function fecharVisor() { $("#visor").hidden = true; $("#visor-img").removeAttribute("src"); }
+$("#visor-fechar").addEventListener("click", fecharVisor);
+$("#visor-antes").addEventListener("click", () => abrirVisor(visor.indice - 1));
+$("#visor-depois").addEventListener("click", () => abrirVisor(visor.indice + 1));
+$("#visor-acoes").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-id]");
+  if (b) abrirDiagrama(b.dataset.id, !!b.dataset.pasta);
+});
+$("#visor-palco").addEventListener("click", (e) => {
+  if (e.target.id !== "visor-img") return void fecharVisor();   // clicou fora do desenho
+  const v = $("#visor"), palco = $("#visor-palco"), img = e.target;
+  if (v.classList.contains("ampliado")) {
+    v.classList.remove("ampliado");
+    $("#visor-dica").textContent = "Clique no desenho para ampliar";
+    return;
+  }
+  // amplia para o tamanho real, mantendo debaixo do mouse o ponto em que a pessoa clicou
+  const caixa = img.getBoundingClientRect();
+  const fx = (e.clientX - caixa.left) / caixa.width, fy = (e.clientY - caixa.top) / caixa.height;
+  v.classList.add("ampliado");
+  palco.scrollLeft = Math.max(0, img.offsetWidth * fx - palco.clientWidth / 2);
+  palco.scrollTop = Math.max(0, img.offsetHeight * fy - palco.clientHeight / 2);
+  $("#visor-dica").textContent = "Tamanho real — role para andar pelo desenho; clique para voltar";
+});
+document.addEventListener("keydown", (e) => {
+  if ($("#visor").hidden || !$("#veu").hidden) return;
+  if (e.key === "Escape") fecharVisor();
+  if (e.key === "ArrowLeft") abrirVisor(visor.indice - 1);
+  if (e.key === "ArrowRight") abrirVisor(visor.indice + 1);
 });
 
 // ------------------------------------------------------------------ Este PC

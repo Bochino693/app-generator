@@ -54,7 +54,7 @@ def caminho_problematico(caminho: Path) -> str:
     if not texto.isascii():
         return "tem acento ou caractere especial"
     if len(texto) > 60:
-        return "é comprido demais"
+        return "tem o caminho comprido demais"
     return ""
 
 

@@ -10,12 +10,14 @@ navegador, não consegue pedir nada daqui.
   /               a tela (index.html, app.css, app.js, fontes, imagens)
   /api/estado     o retrato do app (GET)
   /api/eventos    o que acontece ao vivo: log, progresso, fim (SSE)
+  /diagrama/ID    um desenho de montagem (só os que o núcleo achou no código dos jogos)
   /api/...        os pedidos da tela (POST, JSON)
 """
 from __future__ import annotations
 
 import json
 import queue
+import re
 import secrets
 import socket
 import sys
@@ -88,6 +90,7 @@ class Servidor:
             "/api/log": lambda q: {"linhas": nucleo.linhas_do_log()},
             "/api/maquinas": lambda q: nucleo.maquinas(q.get("q", "")),
             "/api/historico": lambda q: nucleo.historico(),
+            "/api/diagramas": lambda q: nucleo.diagramas(),
         }
         self.rotas_post = {
             "/api/entrar": lambda d: nucleo.entrar(d.get("usuario"), d.get("senha")),
@@ -101,6 +104,7 @@ class Servidor:
             "/api/escolher-pasta": lambda d: nucleo.escolher_pasta(),
             "/api/abrir-pasta": lambda d: nucleo.abrir_pasta(d.get("pasta", ""), d.get("selecionar", "")),
             "/api/versao-nova": lambda d: nucleo.baixar_versao_nova(),
+            "/api/diagrama-abrir": lambda d: nucleo.abrir_diagrama(d.get("id"), bool(d.get("pasta"))),
             "/api/ui-pronta": self._ui_pronta,
             "/api/fechar": self._fechar,
         }
@@ -278,6 +282,8 @@ class Servidor:
                 if rota:
                     consulta = {k: v[0] for k, v in parse_qs(url.query).items()}
                     return self._responder(rota, consulta)
+                if url.path.startswith("/diagrama/"):
+                    return self._diagrama(url.path[len("/diagrama/"):])
                 arquivo = servidor.arquivos.get(url.path)
                 if arquivo is None:
                     return self._enviar(404, b"nao achei")
@@ -294,6 +300,28 @@ class Servidor:
                 self._enviar(200, corpo, TIPOS[arquivo.suffix.lower()], extras)
 
             do_HEAD = do_GET
+
+            def _diagrama(self, ident):
+                """Um desenho de montagem. O id só vale para o que o núcleo achou: nada de
+                caminho vindo do pedido."""
+                achado = None
+                if re.fullmatch(r"[0-9a-f]{24}", ident or ""):
+                    try:
+                        achado = servidor.nucleo.imagem_de_diagrama(ident)
+                    except Exception as exc:
+                        servidor.nucleo.log(f"Erro ao procurar um diagrama: {exc!r}")
+                if not achado:
+                    return self._enviar(404, b"nao achei")
+                arquivo, tipo = achado
+                try:
+                    corpo = arquivo.read_bytes()
+                except OSError:
+                    return self._enviar(404, b"nao achei")
+                # desenho é só para olhar: mesmo um SVG com script dentro não roda nada
+                self._enviar(200, corpo, tipo, {
+                    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:; "
+                                               "sandbox",
+                    "Content-Disposition": "inline"})
 
             # ---- POST
             def do_POST(self):

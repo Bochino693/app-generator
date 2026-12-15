@@ -27,6 +27,7 @@ from pathlib import Path
 from . import NOME, VERSAO
 from .compilar import compilar_pool, compilar_template
 from .config import SITE_PADRAO, caminho_problematico
+from .diagramas import ABRIR_FORA, IMAGENS, Diagramas
 from .ferramentas import Ferramentas
 from .fonte import preparar_fonte
 from .montar import Montador, Pedido, ler_historico
@@ -92,6 +93,7 @@ class Nucleo:
         self._ultimo_prog = 0.0
         self._maquinas_cache = None
         self._ultima_sync = 0.0            # quando a última sincronização começou (relógio monotônico)
+        self._diagramas = Diagramas(pastas)
 
     def _base_do_site(self) -> str:
         return os.environ.get("LSGERADOR_SITE", "").strip() or self.conf["site"] or SITE_PADRAO
@@ -418,17 +420,50 @@ class Nucleo:
                     # app aberto o dia todo: reconfere os jogos no GitHub de tempos em tempos
                     espera = INTERVALO_SYNC_PENDENTE if self.sync.get("pendente") else INTERVALO_SYNC
                     if time.monotonic() - self._ultima_sync >= espera:
-                        self.sincronizar()
+                        self.sincronizar(catalogo=True)
             except Exception:  # o vigia nunca pode derrubar o app
                 pass
 
     # ================================================================ sincronização dos jogos
-    def sincronizar(self, forcar=False) -> dict:
+    def _atualizar_catalogo(self, site) -> bool:
+        """Relê no site a lista de jogos (jogo novo no GitHub aparece sem fechar o programa).
+
+        Devolve False se não deu para falar com o site; a lista antiga continua valendo.
+        """
+        try:
+            jogos = site.jogos()
+        except SemInternet:
+            raise
+        except ErroSite as exc:
+            self.log(f"Não consegui reler a lista de jogos no site ({exc}). Sigo com a que já tenho.")
+            return False
+        if site is not self.site or not isinstance(jogos, list):
+            return False
+        antes = {j.get("slug"): {v.get("id") for v in j.get("variantes", [])} for j in (self.jogos or [])}
+        for j in jogos:
+            ids = {v.get("id") for v in j.get("variantes", [])}
+            if j.get("slug") not in antes:
+                self.log(f"Jogo novo no Gerador: {j.get('titulo') or j.get('slug')}.")
+            elif ids - antes[j.get("slug")]:
+                self.log(f"Versão nova de {j.get('titulo') or j.get('slug')} no Gerador.")
+        if jogos != self.jogos:
+            self.jogos = jogos
+            try:
+                self.conf["cache_jogos"] = jogos
+                self.conf.salvar()
+            except OSError:
+                pass
+            self.mudou()
+        return True
+
+    def sincronizar(self, forcar=False, catalogo=None) -> dict:
         """Baixa/atualiza o código de todas as versões em segundo plano.
 
         Roda sozinha ao entrar e a cada reconexão. O cache é por commit: o
         que já está atual não baixa nada. Não trava a tela e cede a vez ao
-        GERAR pela trava_fonte.
+        GERAR pela trava_fonte. Com `catalogo` (o padrão quando alguém pede
+        pelo botão, e na conferência periódica), antes relê a lista de jogos
+        do site: é assim que jogo novo entra sem reabrir o programa.
         """
         if not (self.auto_sincronizar or forcar):
             return {"ok": False, "erro": ""}
@@ -436,18 +471,33 @@ class Nucleo:
             return {"ok": False, "offline": True, "erro": "Sem internet. A atualização dos jogos precisa de conexão."}
         if self._sync_thread is not None and self._sync_thread.is_alive():
             return {"ok": True}
-        variantes = [v for j in (self.jogos or []) for v in j.get("variantes", [])]
-        if not variantes:
+        if catalogo is None:
+            catalogo = forcar
+        if not catalogo and not any(j.get("variantes") for j in (self.jogos or [])):
             return {"ok": True}
         self._cancelar_sync.clear()
         self._ultima_sync = time.monotonic()
         with self._trava:
-            self.sync.update(ativo=True, feitos=0, total=len(variantes), pendente=False)
+            self.sync.update(ativo=True, feitos=0, pendente=False,
+                             total=sum(len(j.get("variantes", [])) for j in (self.jogos or [])))
 
         def _trabalho():
             site = self.site
             feitos = 0
             completo = True
+            if catalogo:
+                try:
+                    self._atualizar_catalogo(site)
+                except SemInternet:
+                    self.log("Atualização dos jogos pausada: sem internet. Continua quando a conexão voltar.")
+                    self._definir_online(False)
+                    with self._trava:
+                        self.sync.update(ativo=False, pendente=True)
+                    self.mudou()
+                    return
+            variantes = [v for j in (self.jogos or []) for v in j.get("variantes", [])]
+            with self._trava:
+                self.sync["total"] = len(variantes)
             for v in variantes:
                 if self._cancelar_sync.is_set() or site is not self.site:
                     completo = False
@@ -732,6 +782,44 @@ class Nucleo:
                 subprocess.Popen(["xdg-open", str(alvo)])
         except OSError as exc:
             return {"ok": False, "erro": f"Não consegui abrir a pasta: {exc}"}
+        return {"ok": True}
+
+    # ================================================================ diagramas (Arduino, ESP32, botões)
+    def diagramas(self) -> dict:
+        """O que cada jogo traz de eletrônica, tirado do código já baixado (funciona sem internet)."""
+        if self.fase != "app":
+            return {"ok": False, "erro": "Entre na sua conta.", "jogos": []}
+        dados = self._diagramas.montar(self.jogos or [])
+        with self._trava:
+            sincronizando = bool(self.sync.get("ativo"))
+        return {"ok": True, "sincronizando": sincronizando, **dados}
+
+    def imagem_de_diagrama(self, ident):
+        """(arquivo, tipo) de um desenho para a tela mostrar, ou None."""
+        if self.fase != "app":
+            return None
+        return self._diagramas.imagem(ident)
+
+    def abrir_diagrama(self, ident, pasta=False) -> dict:
+        """Abre um arquivo de diagrama no programa padrão do Windows, ou mostra onde ele está."""
+        if self.fase != "app":
+            return {"ok": False, "erro": "Entre na sua conta."}
+        caminho = self._diagramas.caminho(ident)
+        if caminho is None:
+            return {"ok": False, "erro": "Não achei mais este arquivo. Atualize os jogos e tente de novo."}
+        ext = caminho.suffix.lower()
+        # só abre direto o que é documento; programa da placa (.ino) e o resto: mostra na pasta
+        direto = not pasta and (ext in ABRIR_FORA or ext in IMAGENS)
+        try:
+            if eh_windows():
+                if direto:
+                    os.startfile(str(caminho))  # noqa: S606
+                else:
+                    subprocess.Popen(["explorer", "/select,", str(caminho)])
+            else:
+                subprocess.Popen(["xdg-open", str(caminho if direto else caminho.parent)])
+        except OSError as exc:
+            return {"ok": False, "erro": f"Não consegui abrir: {exc}"}
         return {"ok": True}
 
     def baixar_versao_nova(self) -> dict:

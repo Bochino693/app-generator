@@ -46,6 +46,67 @@ JOGOS = [
         _v("grid-blast", "GRID BLAST — TV Box", "3.6", "android", "TV Box Android")]},
 ]
 
+for _jogo in JOGOS:   # cada jogo de exemplo no "repositório" dele (é assim que os diagramas se separam)
+    for _variante in _jogo["variantes"]:
+        _variante["repo"] = f"exemplo/{_jogo['slug']}"
+
+#: Eletrônica de exemplo (página Diagramas): nome do programa, placa e (pino, valor, para que serve).
+_ELETRONICA = {
+    "strike-kids": ("strike_kids", "", [
+        ("SENSOR_1_PINO", "2", "sensor do pino 1"), ("SENSOR_2_PINO", "3", "sensor do pino 2"),
+        ("SENSOR_3_PINO", "4", "sensor do pino 3"), ("LED_PINO", "6", "fita de LED (DIN)"),
+        ("RELE_PINO", "8", "relé da cancela"), ("START_PINO", "A1", "botão START"),
+        ("FICHA_PINO", "A2", "noteiro / ficheiro")]),
+    "slam-arena": ("slam_arena", "", [
+        ("PINO_FITA_1", "2", "fita de LED da tabela"), ("PINO_FITA_2", "3", "fita de LED do aro"),
+        ("PINO_SENSOR", "4", "sensor da cesta")]),
+    "grid-blast": ("grid_blast_mesa", "esp32", [
+        ("PINO_SDA", "21", "sensores de toque (I2C)"), ("PINO_SCL", "22", "sensores de toque (I2C)"),
+        ("PINO_SAIDA_1", "25", "fita de LED, 1º pedaço"), ("PINO_SAIDA_2", "26", "fita de LED, 2º pedaço")]),
+}
+
+
+def _desenho_de_exemplo(titulo, placa, pinos) -> str:
+    """Um desenho de ligação simples (SVG) para a demonstração."""
+    alto = 150 + 46 * len(pinos)   # sobra embaixo para o nome da placa
+    linhas = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 {alto}" font-family="Segoe UI,Arial,sans-serif">',
+              f'<rect width="760" height="{alto}" fill="#f4f6fb"/>',
+              f'<text x="32" y="44" font-size="24" font-weight="700" fill="#10214d">{titulo}</text>',
+              f'<rect x="32" y="70" width="190" height="{alto - 100}" rx="14" fill="#0d7a8a"/>',
+              f'<text x="127" y="{alto - 44}" font-size="18" font-weight="700" fill="#fff" text-anchor="middle">{placa}</text>']
+    cores = ["#e63946", "#f4a261", "#2a9d8f", "#457b9d", "#8338ec", "#ff006e", "#3a86ff"]
+    for i, (_nome, valor, serve) in enumerate(pinos):
+        y, cor = 104 + 46 * i, cores[i % len(cores)]
+        rotulo = valor if valor.startswith("A") else ("GPIO " if placa == "ESP32" else "D") + valor
+        linhas += [f'<circle cx="222" cy="{y}" r="7" fill="#ffd23f"/>',
+                   f'<text x="204" y="{y + 6}" font-size="16" font-weight="700" fill="#fff" text-anchor="end">{rotulo}</text>',
+                   f'<path d="M229 {y} H470" stroke="{cor}" stroke-width="5" fill="none" stroke-linecap="round"/>',
+                   f'<rect x="470" y="{y - 17}" width="258" height="34" rx="9" fill="#fff" stroke="{cor}" stroke-width="2.5"/>',
+                   f'<text x="484" y="{y + 6}" font-size="15" fill="#10214d">{serve}</text>']
+    return "\n".join(linhas + ["</svg>"]) + "\n"
+
+
+def criar_eletronica_de_exemplo(pastas):
+    """Põe na pasta do demo o que a página Diagramas mostra (como se os jogos já estivessem baixados)."""
+    for slug, (nome, pasta, pinos) in _ELETRONICA.items():
+        obra = pastas.obras / f"exemplo-{slug}-{'0' * 12}"
+        base = obra / (pasta or "arduino")
+        placa = "ESP32" if pasta == "esp32" else "Arduino Nano"
+        try:
+            (base / nome).mkdir(parents=True, exist_ok=True)
+            largura = max(len(n) for n, _, _ in pinos)
+            sketch = ["// Programa de exemplo (demonstração do Gerador).", "#include <Adafruit_NeoPixel.h>", ""]
+            sketch += [f"#define {n.ljust(largura)} {v}   // {s}" for n, v, s in pinos]
+            sketch += ["", "void setup() {", "  Serial.begin(115200);" if pasta == "esp32" else "  Serial.begin(9600);",
+                       "}", "", "void loop() {}", ""]
+            (base / nome / f"{nome}.ino").write_text("\n".join(sketch), encoding="utf-8")
+            (base / f"ligacao_{nome}.svg").write_text(
+                _desenho_de_exemplo(f"Ligação — {nome.replace('_', ' ')}", placa, pinos), encoding="utf-8")
+            (obra / ".lsgerador_extraido").write_text("0" * 40, encoding="utf-8")
+        except OSError:
+            pass
+
+
 _ESTABS = ["Bar do Zé", "Shopping Estação", "Parque da Criança", "Buffet Alegria", "Boliche Center", "Arena Kids",
            "Lanchonete Central", "Clube Náutico"]
 
@@ -125,6 +186,7 @@ class NucleoDemo(Nucleo):
         super().__init__(pastas, conf, fabrica_site=SiteDemo, auto_sincronizar=False, vigiar_conexao=False)
         self._rapido = rapido
         self._pool_demo = {}
+        criar_eletronica_de_exemplo(pastas)
 
     def _dormir(self, segundos):
         fim = time.monotonic() + (segundos * (0.12 if self._rapido else 1))
@@ -147,7 +209,7 @@ class NucleoDemo(Nucleo):
         e["demo"] = True
         return e
 
-    def sincronizar(self, forcar=False):
+    def sincronizar(self, forcar=False, catalogo=None):
         return {"ok": True}
 
     def gerar(self, d):
@@ -266,6 +328,9 @@ class NucleoDemo(Nucleo):
         return {"ok": True, "linhas": linhas}
 
     def abrir_pasta(self, pasta="", selecionar=""):
+        return {"ok": True}
+
+    def abrir_diagrama(self, ident, pasta=False):
         return {"ok": True}
 
     def escolher_pasta(self):

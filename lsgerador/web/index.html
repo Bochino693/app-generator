@@ -48,6 +48,11 @@
   <symbol id="i-etiqueta" viewBox="0 0 24 24"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82zM7 7h.01"/></symbol>
   <symbol id="i-numero" viewBox="0 0 24 24"><path d="M4 9h16M4 15h16M10 3 8 21M16 3l-2 18"/></symbol>
   <symbol id="i-caixa" viewBox="0 0 24 24"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16zM3.27 6.96 12 12.01l8.73-5.05M12 22.08V12"/></symbol>
+  <symbol id="i-chip" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2.5"/><rect x="9.5" y="9.5" width="5" height="5" rx="1"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M19 9h3M19 15h3M2 9h3M2 15h3"/></symbol>
+  <symbol id="i-imagem" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2.5"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></symbol>
+  <symbol id="i-documento" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M8 13h8M8 17h6"/></symbol>
+  <symbol id="i-abrir" viewBox="0 0 24 24"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6M15 3h6v6M10 14 21 3"/></symbol>
+  <symbol id="i-ampliar" viewBox="0 0 24 24"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></symbol>
   <symbol id="i-ajustes" viewBox="0 0 24 24"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></symbol>
 </svg>
 
@@ -121,6 +126,7 @@
       <button data-pagina="gerar" class="ativo"><svg><use href="#i-raio"/></svg><span>Gerar</span></button>
       <button data-pagina="maquinas"><svg><use href="#i-maquinas"/></svg><span>Máquinas</span></button>
       <button data-pagina="historico"><svg><use href="#i-relogio"/></svg><span>Histórico</span></button>
+      <button data-pagina="diagramas"><svg><use href="#i-chip"/></svg><span>Diagramas</span></button>
       <button data-pagina="pc"><svg><use href="#i-pc"/></svg><span>Este PC</span><i class="nav-ponto" id="nav-pc-ponto" hidden></i></button>
     </nav>
     <div class="lateral-fim">
@@ -321,6 +327,20 @@
       </div>
     </div>
 
+    <!-- ---------- DIAGRAMAS ---------- -->
+    <div class="pagina" id="pagina-diagramas">
+      <header class="cabecalho">
+        <div><h1>Diagramas</h1><p id="diag-sub">A montagem da eletrônica de cada jogo: desenhos de ligação e os pinos da placa.</p></div>
+        <div class="cabecalho-acoes">
+          <label class="busca"><svg><use href="#i-busca"/></svg><input type="search" id="diag-busca" placeholder="Buscar jogo, pino, sensor…" spellcheck="false"></label>
+        </div>
+      </header>
+      <div class="diag">
+        <div class="diag-lista vidro" id="diag-lista"></div>
+        <div class="diag-conteudo" id="diag-conteudo"></div>
+      </div>
+    </div>
+
     <!-- ---------- ESTE PC ---------- -->
     <div class="pagina" id="pagina-pc">
       <header class="cabecalho">
@@ -370,6 +390,19 @@
 <div class="gaveta" id="gaveta" hidden>
   <div class="gaveta-topo"><b><svg><use href="#i-terminal"/></svg>Detalhes</b><button class="btn-icone" id="gaveta-fechar"><svg><use href="#i-x"/></svg></button></div>
   <pre class="console" id="console-gaveta"></pre>
+</div>
+
+<!-- desenho em tela cheia -->
+<div class="visor" id="visor" hidden>
+  <div class="visor-topo">
+    <div class="visor-titulo"><b id="visor-titulo">—</b><small id="visor-sub"></small></div>
+    <span class="visor-acoes" id="visor-acoes"></span>
+    <button class="btn-icone" id="visor-antes" data-dica="Desenho anterior" aria-label="Desenho anterior"><svg><use href="#i-voltar"/></svg></button>
+    <button class="btn-icone" id="visor-depois" data-dica="Próximo desenho" aria-label="Próximo desenho"><svg><use href="#i-seta"/></svg></button>
+    <button class="btn-icone" id="visor-fechar" data-dica="Fechar" aria-label="Fechar"><svg><use href="#i-x"/></svg></button>
+  </div>
+  <div class="visor-palco" id="visor-palco"><img id="visor-img" alt="" draggable="false"></div>
+  <p class="visor-dica" id="visor-dica">Clique no desenho para ampliar</p>
 </div>
 
 <!-- diálogo -->
