@@ -150,7 +150,7 @@ def ler_pendente(pastas) -> dict | None:
     do arquivo sai da VERSÃO, nunca de um texto guardado no pronto.json.
     """
     try:
-        dados = json.loads((pasta_de(pastas) / ARQUIVO_PENDENTE).read_text(encoding="utf-8"))
+        dados = json.loads((pasta_de(pastas) / ARQUIVO_PENDENTE).read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
         return None
     if not isinstance(dados, dict):

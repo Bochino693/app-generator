@@ -122,6 +122,15 @@ def _opcoes(argv=None):
 
 
 # ------------------------------------------------------------------ o programa
+def _modelos_no_pacote() -> int:
+    """Quantos modelos da trava de licença vieram com o programa (o .exe tem de trazer os dois)."""
+    try:
+        from .trava import pasta_modelos
+        return len(list(pasta_modelos().glob("Licenca_godot*.gd")))
+    except Exception:
+        return 0
+
+
 class _Autoteste:
     """Abre, confere que a tela carregou de verdade, grava o resultado e fecha."""
 
@@ -137,7 +146,8 @@ class _Autoteste:
 
     def _gravar(self, dados):
         dados = {"app": NOME, "versao": VERSAO, "janela": getattr(self.nucleo, "janela", ""),
-                 "atualizado_de": getattr(self.nucleo, "atualizado_de", ""), **dados}
+                 "atualizado_de": getattr(self.nucleo, "atualizado_de", ""),
+                 "modelos": _modelos_no_pacote(), **dados}
         try:
             self.arquivo.parent.mkdir(parents=True, exist_ok=True)
             self.arquivo.write_text(json.dumps(dados, ensure_ascii=False, indent=2), encoding="utf-8")

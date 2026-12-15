@@ -1,8 +1,11 @@
 # Monta o GeradorLazerSport.exe (e um .zip com ele), ABRE o programa de verdade
-# para conferir que a tela carrega, e publica na release "app" deste repositório,
-# marcada como "latest" para o download ser sempre fácil:
+# para conferir que a tela carrega, testa a atualização automática (um .exe "antigo"
+# se troca pelo novo, e desfaz a troca quando o novo não abre) e publica na release
+# "app" deste repositório, marcada como "latest" para o download ser sempre fácil:
 #   .exe -> https://github.com/Bochino693/app-generator/releases/latest/download/GeradorLazerSport.exe
 #   .zip -> https://github.com/Bochino693/app-generator/releases/latest/download/GeradorLazerSport.zip
+# O TÍTULO da release leva a versão ("Gerador Lazer & Sport 2.1.0"): é por ele que o
+# site sabe qual versão está publicada e manda os Geradores instalados se atualizarem.
 # Só a branch main publica; rodar à mão em outra branch monta e testa sem publicar.
 # O .exe não leva segredo nenhum: a chave da criptografia e o acesso ao GitHub ficam só no site.
 name: Gerador (Windows .exe + .zip)
@@ -48,7 +51,8 @@ jobs:
           python ferramentas_dev/versao_exe.py "$env:RUNNER_TEMP/versao.txt"
           python -m PyInstaller --onefile --windowed --clean --noconfirm --name GeradorLazerSport `
             --icon assets/icone.ico --version-file "$env:RUNNER_TEMP/versao.txt" `
-            --add-data "lsgerador/web;lsgerador/web" GeradorLazerSport.py
+            --add-data "lsgerador/web;lsgerador/web" --add-data "lsgerador/modelos;lsgerador/modelos" `
+            GeradorLazerSport.py
           if ($LASTEXITCODE -ne 0) { throw "o PyInstaller falhou" }
 
       # Abre o .exe em modo demonstração (não fala com o site nem gera nada), dos dois
@@ -99,6 +103,7 @@ jobs:
               elseif ($r.janela -ne $caso.janela) { $falhas += "${jeito}: abriu como '$($r.janela)'" }
               elseif ($r.tela.fase -ne $caso.fase) { $falhas += "${jeito}: a tela abriu em '$($r.tela.fase)' e nao em '$($caso.fase)'" }
               elseif (-not $r.tela.fonte) { $falhas += "${jeito}: a fonte do app nao carregou" }
+              elseif ($r.modelos -lt 2) { $falhas += "${jeito}: o .exe veio sem os modelos da trava de licenca" }
               elseif ($r.tela.sobra_largura -gt 0) { $falhas += "${jeito}: a tela passou $($r.tela.sobra_largura) px da largura da janela" }
               else { "OK: $jeito abriu, tela de $($r.tela.largura) x $($r.tela.altura), codigo de saida $($p.ExitCode)" }
             } else {
@@ -115,6 +120,102 @@ jobs:
           Get-Process msedge, msedgewebview2 -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
           if ($falhas) { throw ($falhas -join "; ") }
           "O .exe abriu e fechou certinho nos tres testes."
+
+      # A atualização automática, de verdade: o MESMO programa montado com um número de
+      # versão menor faz o papel do "antigo instalado". Ele encontra um download pronto
+      # na pasta do Gerador e tem de se trocar sozinho. Duas provas:
+      #   1. o "novo" não abre (um programa qualquer no lugar): a troca é desfeita e o
+      #      antigo continua valendo;
+      #   2. o novo é o .exe de verdade: ele entra no lugar, abre dizendo de que versão
+      #      veio e apaga o que sobrou.
+      - name: Montar a versao "antiga" (para testar a troca)
+        run: |
+          $arq = "lsgerador/__init__.py"
+          $original = Get-Content $arq -Raw -Encoding utf8
+          ($original -replace 'VERSAO = "[0-9.]+"', 'VERSAO = "0.0.1"') | Set-Content $arq -Encoding utf8 -NoNewline
+          try {
+            python ferramentas_dev/versao_exe.py "$env:RUNNER_TEMP/versao-antiga.txt"
+            python -m PyInstaller --onefile --windowed --noconfirm --name GeradorAntigo --distpath build/antigo `
+              --icon assets/icone.ico --version-file "$env:RUNNER_TEMP/versao-antiga.txt" `
+              --add-data "lsgerador/web;lsgerador/web" --add-data "lsgerador/modelos;lsgerador/modelos" `
+              GeradorLazerSport.py
+            if ($LASTEXITCODE -ne 0) { throw "o PyInstaller falhou ao montar a versao antiga" }
+          } finally {
+            Set-Content $arq -Value $original -Encoding utf8 -NoNewline
+          }
+          git diff --exit-code -- $arq
+          if ($LASTEXITCODE -ne 0) { throw "o arquivo da versao nao voltou ao que era" }
+          "Antigo: {0}" -f (Get-Item build/antigo/GeradorAntigo.exe).VersionInfo.ProductVersion
+
+      - name: Atualizacao automatica de verdade (desfaz se o novo nao abre; troca se abre)
+        run: |
+          $novo = (Resolve-Path "dist/GeradorLazerSport.exe").Path
+          $versao = (python -c "import lsgerador; print(lsgerador.VERSAO)").Trim()
+          $prova = (New-Item -ItemType Directory -Force prova).FullName
+          $raiz = (New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/troca/raiz").FullName
+          $instalado = (New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/troca/Area de Trabalho").FullName
+          $baixados = (New-Item -ItemType Directory -Force (Join-Path $raiz "downloads/atualizacao")).FullName
+          $exe = Join-Path $instalado "GeradorLazerSport.exe"
+          Copy-Item "build/antigo/GeradorAntigo.exe" $exe
+          $antigo = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
+          $env:LSGERADOR_RAIZ = $raiz
+          $falhas = @()
+
+          function Deixar-Baixado($arquivo) {
+            Get-ChildItem $baixados | Remove-Item -Force
+            Copy-Item $arquivo (Join-Path $baixados "GeradorLazerSport-$versao.exe")
+            $sha = (Get-FileHash $arquivo -Algorithm SHA256).Hash.ToLower()
+            @{ versao = $versao; arquivo = "GeradorLazerSport-$versao.exe"; sha256 = $sha; tentativas = 0; erro = "" } |
+              ConvertTo-Json | Set-Content (Join-Path $baixados "pronto.json") -Encoding utf8
+            return $sha
+          }
+          function Abrir-E-Esperar($json) {
+            Remove-Item $json -ErrorAction SilentlyContinue
+            Start-Process -FilePath $exe -ArgumentList @("--janela=webview", "--autoteste=$json", "--autoteste-espera=12") | Out-Null
+            $fim = (Get-Date).AddSeconds(180)
+            while (-not (Test-Path $json) -and (Get-Date) -lt $fim) { Start-Sleep -Milliseconds 500 }
+            $fim = (Get-Date).AddSeconds(120)
+            while ((Get-Process GeradorLazerSport -ErrorAction SilentlyContinue) -and (Get-Date) -lt $fim) { Start-Sleep -Milliseconds 500 }
+            Get-Process GeradorLazerSport -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+            if (Test-Path $json) { $texto = Get-Content $json -Raw -Encoding utf8; $texto | Write-Host; return ($texto | ConvertFrom-Json) }
+            return $null
+          }
+          function Restos { @(Get-ChildItem $instalado | Where-Object { $_.Name -ne "GeradorLazerSport.exe" } | ForEach-Object { $_.Name }) }
+
+          "::group::1. O novo nao abre: a troca e desfeita"
+          Deixar-Baixado "$env:SystemRoot/System32/whoami.exe" | Out-Null
+          $r = Abrir-E-Esperar (Join-Path $prova "troca-desfeita.json")
+          if (-not $r) { $falhas += "desfeita: o programa nao gravou o resultado" }
+          elseif (-not $r.ok) { $falhas += "desfeita: a tela nao carregou ($($r.erro))" }
+          elseif ($r.versao -ne "0.0.1") { $falhas += "desfeita: abriu a versao '$($r.versao)' e nao a antiga" }
+          elseif ($r.atualizado_de) { $falhas += "desfeita: o programa diz que se atualizou" }
+          if ((Get-FileHash $exe -Algorithm SHA256).Hash.ToLower() -ne $antigo) { $falhas += "desfeita: o programa antigo nao voltou para o lugar" }
+          if (Restos) { $falhas += "desfeita: sobrou ao lado do programa: $((Restos) -join ', ')" }
+          $anotado = Get-Content (Join-Path $baixados "pronto.json") -Raw -Encoding utf8 | ConvertFrom-Json
+          $anotado | ConvertTo-Json
+          if ($anotado.tentativas -ne 1 -or -not $anotado.erro) { $falhas += "desfeita: a tentativa e o motivo nao ficaram anotados" }
+          "::endgroup::"
+
+          "::group::2. O novo abre: entra no lugar e avisa de que versao veio"
+          $sha = Deixar-Baixado $novo
+          $r = Abrir-E-Esperar (Join-Path $prova "troca-feita.json")
+          if (-not $r) { $falhas += "troca: a versao nova nao gravou o resultado" }
+          elseif (-not $r.ok) { $falhas += "troca: a tela da versao nova nao carregou ($($r.erro))" }
+          elseif ($r.versao -ne $versao) { $falhas += "troca: quem abriu foi a versao '$($r.versao)' e nao a $versao" }
+          elseif ($r.atualizado_de -ne "0.0.1") { $falhas += "troca: a versao nova nao sabe de qual veio ('$($r.atualizado_de)')" }
+          elseif ($r.modelos -lt 2) { $falhas += "troca: a versao nova abriu sem os arquivos dela" }
+          if ((Get-FileHash $exe -Algorithm SHA256).Hash.ToLower() -ne $sha) { $falhas += "troca: o programa no lugar nao e o novo" }
+          if (Restos) { $falhas += "troca: sobrou ao lado do programa: $((Restos) -join ', ')" }
+          $sobras = @(Get-ChildItem $baixados -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
+          if ($sobras) { $falhas += "troca: o download ja instalado nao foi apagado: $($sobras -join ', ')" }
+          "::endgroup::"
+
+          "::group::Registro do programa"
+          Get-Content (Join-Path $raiz "logs/gerador.log") -Encoding utf8 -ErrorAction SilentlyContinue | Select-Object -Last 40
+          "::endgroup::"
+          Get-Process msedge, msedgewebview2 -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          if ($falhas) { throw ($falhas -join "; ") }
+          "A atualizacao automatica funcionou: desfez quando o novo nao abriu e trocou quando abriu."
 
       - name: Conferir e empacotar (.exe + .zip)
         run: |
@@ -142,6 +243,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          $versao = (python -c "import lsgerador; print(lsgerador.VERSAO)").Trim()
+          if ($versao -notmatch '^\d+\.\d+\.\d+$') { throw "versao estranha: '$versao'" }
+          $titulo = "Gerador Lazer & Sport $versao"
           gh release view app *> $null
           if ($LASTEXITCODE -ne 0) {
             gh release create app --target "${{ github.sha }}" --title "Gerador Lazer & Sport" --latest `
@@ -150,4 +254,8 @@ jobs:
           }
           gh release upload app dist/GeradorLazerSport.exe dist/GeradorLazerSport.exe.sha256 dist/GeradorLazerSport.zip --clobber
           if ($LASTEXITCODE -ne 0) { throw "nao consegui publicar os arquivos" }
-          "Publicado (commit ${{ github.sha }})."
+          # O titulo so muda DEPOIS de os arquivos novos estarem la: e ele que avisa os
+          # Geradores instalados de que saiu versao (e eles conferem a versao dentro do .exe).
+          gh release edit app --title $titulo --latest
+          if ($LASTEXITCODE -ne 0) { throw "nao consegui gravar a versao no titulo da release" }
+          "Publicado: $titulo (commit ${{ github.sha }})."

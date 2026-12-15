@@ -39,6 +39,10 @@ funcionam (para qualquer pessoa, sem login):
 > O Windows pode mostrar “O Windows protegeu o computador” (o programa não
 > tem assinatura digital paga). Clique em **Mais informações → Executar assim mesmo**.
 
+**Baixar é só na primeira vez.** Da versão 2.1.0 em diante o Gerador se
+atualiza sozinho (veja “O Gerador se atualiza sozinho”, abaixo). Quem ainda
+tem a 2.0.1 baixa a nova por aqui uma última vez.
+
 ## Quem pode usar
 
 **Por enquanto só o superadministrador** (o dono do site) entra no Gerador.
@@ -101,6 +105,52 @@ novo daquele jogo — então nunca sai um arquivo desatualizado. O cache é por
 commit: o que já está em dia não baixa nada. O cartão no canto de baixo, à
 esquerda (“Jogos atualizados”), mostra a última conferência; clicar nele
 confere na hora.
+
+### Jogo novo entra sozinho
+
+Não precisa mexer no Gerador (nem no site) para lançar um jogo. O site olha
+os repositórios do GitHub da conta da empresa e todo repositório que for um
+**projeto Godot** (`project.godot` na raiz) aparece no Gerador sozinho, com
+o nome que está no próprio projeto. O Gerador cria o preset de exportação e
+coloca a trava de licença na hora de montar — o repositório do jogo não
+precisa trazer nada disso pronto.
+
+No painel interno, em **Licenças das máquinas → Jogos que entraram sozinhos
+pelo GitHub**, dá para procurar na hora, trocar o nome que aparece e
+**ocultar** um repositório que não é jogo de máquina.
+
+### Diagramas de montagem
+
+A página **Diagramas** mostra a eletrônica de cada jogo: os desenhos de
+ligação, o mapa de pinos de cada placa (tirado do próprio programa `.ino`)
+e a função de cada borne da placa Zero Delay. A montagem vem separada em
+**módulos** — por exemplo, nos boliches: *máquina sempre livre* (só a placa
+Zero Delay) e *máquina de crédito* (Arduino com moedeiro e cancela). Tudo
+sai do código que o Gerador já baixou: funciona sem internet e é sempre o
+diagrama do código que vai ser montado. Onde o jogo ainda não tem desenho, o
+Gerador desenha a prancha no mesmo padrão, só com o que está no código.
+
+### O Gerador se atualiza sozinho
+
+A versão aparece ao lado do nome, no canto de cima, e na página **Este PC**.
+Quando sai uma versão nova, o Gerador:
+
+1. **avisa** (uma faixa no alto da tela e o cartão da versão em “Este PC”);
+2. **baixa sozinho**, em segundo plano, pelo site — com o mesmo login, sem
+   link para copiar — e confere o arquivo (tamanho, SHA-256 e a versão
+   gravada dentro do `.exe`);
+3. **troca e reabre**: ao entrar, se nada estiver sendo montado, a troca é
+   automática; no meio do trabalho ele espera você clicar em **Reiniciar e
+   atualizar** (ou troca na próxima vez que o programa for aberto).
+
+O arquivo continua no mesmo lugar e com o mesmo nome (o atalho não muda), e
+os jogos baixados, as ferramentas e o login ficam como estavam. Se a versão
+nova não abrir naquele PC, o Gerador **desfaz a troca** e continua na
+versão que já funcionava; depois de duas tentativas ele para de insistir e
+deixa o botão **Baixar pelo site**.
+
+Para funcionar, o programa precisa poder gravar na pasta onde está (Área de
+Trabalho, Documentos e Downloads funcionam; “Arquivos de Programas” não).
 
 ## Sem internet
 
@@ -171,6 +221,8 @@ deploy**. O processo `worker` do Procfile não precisa delas.
 | `GERADOR_GITHUB_TOKEN` | token *fine-grained* do GitHub, só **Contents: Read-only**, nos repositórios dos jogos **e neste** (`app-generator`) — é com ele que o site busca o código dos jogos e o próprio Gerador |
 | `GERADOR_APP_REPO`, `GERADOR_APP_TAG` | (opcionais) de qual repositório e release o site busca o Gerador; o padrão é `Bochino693/app-generator` e `app` |
 | `GERADOR_APP_URL` | (opcional) saída de emergência: um endereço fixo de download, sem passar pelo login do painel. Deixe **sem criar** para valer o download protegido |
+| `GERADOR_GITHUB_DONOS` | (opcional) de quais contas do GitHub o site procura jogos novos; o padrão é `Bochino693`. Vazio desliga a procura |
+| `GERADOR_GITHUB_IGNORAR` | (opcional) repositórios que nunca devem virar jogo, separados por vírgula |
 
 As tabelas do Gerador (`core/migrations/0243_gerador_apk.py` e seguintes)
 entram sozinhas: o site aplica as migrações que faltarem ao subir no Render
@@ -228,7 +280,9 @@ GitHub.
 | Aviso de que o site está sem o token do GitHub | Configure `GERADOR_GITHUB_TOKEN` no site (veja acima) |
 | “A compilação do Godot falhou” / “O Gradle falhou…” | A mensagem já traz o motivo; o registro completo fica em `C:\LazerSport\gerador\logs\` (o nome do arquivo aparece no erro). Falta de espaço em disco é a causa mais comum |
 | “O Gerador não conseguiu abrir” | Os detalhes ficam em `C:\LazerSport\gerador\logs\erro-ao-abrir.log`. O programa usa o Microsoft Edge/WebView2, que já vem no Windows 10 e 11 |
-| O programa pede versão nova | Baixe de novo pelos links de “Baixar” |
+| “A versão nova não abriu neste PC” | O Gerador já voltou sozinho para a versão anterior e continua funcionando. Clique em **Tentar de novo**; se repetir, use **Baixar pelo site** e troque o arquivo à mão |
+| “Não consegui gravar a versão nova em…” / “O Windows não deixou trocar o programa…” | O Gerador está numa pasta onde não pode gravar (ou o antivírus segurou o arquivo). Mova o `GeradorLazerSport.exe` para a Área de Trabalho (ou Documentos) e abra de novo |
+| O programa pede versão nova e não atualiza sozinho | É a 2.0.1 (ou mais antiga), que ainda não sabia se atualizar: baixe a nova uma vez pelo painel, em “Baixar” |
 
 ## Para quem mexe no código
 
@@ -247,6 +301,9 @@ padrão do Python (3.10+).
 - `servidor.py` — um servidor **local** (`127.0.0.1`, porta sorteada) que
   liga a tela ao núcleo. Só a janela do próprio Gerador fala com ele: o
   endereço de entrada vale uma vez só e entrega um cookie de sessão.
+- `atualizar.py` — a troca do próprio `.exe` pela versão nova (e o desfazer).
+- `diagramas.py` e `desenho.py` — os diagramas de montagem, lidos do código
+  dos jogos, e as pranchas desenhadas no padrão da casa.
 - `web/` — a tela (HTML/CSS/JS, com as fontes e imagens junto).
 - `janela.py` — mostra a tela numa janela própria (WebView2; se não houver,
   o Edge em modo aplicativo).
@@ -261,19 +318,28 @@ python GeradorLazerSport.py --demo --janela=navegador
 (`.github/workflows/build.yml`) a cada push na `main` e publicado na release
 `app`, marcada como *latest* — por isso os links de “Baixar” acima sempre
 pegam a versão mais nova. Antes de publicar, o próprio workflow **abre o
-`.exe`** (janela nativa e modo Edge) e confere que a tela carrega. Para
-montar na mão (no Windows):
+`.exe`** (janela nativa e modo Edge), confere que a tela carrega e **testa a
+atualização automática de verdade**: monta um `.exe` “antigo”, deixa o novo
+baixado e confere que ele se troca sozinho (e que desfaz a troca quando o
+novo não abre). Para montar na mão (no Windows):
 
 ```bash
 pip install "pyinstaller>=6.10,<7" "pywebview>=5.4,<7"
-pyinstaller --onefile --windowed --name GeradorLazerSport --icon assets/icone.ico --add-data "lsgerador/web;lsgerador/web" GeradorLazerSport.py
+pyinstaller --onefile --windowed --name GeradorLazerSport --icon assets/icone.ico --add-data "lsgerador/web;lsgerador/web" --add-data "lsgerador/modelos;lsgerador/modelos" GeradorLazerSport.py
 ```
+
+**Como os Geradores instalados ficam sabendo da versão nova.** O workflow
+grava a versão no **título** da release (`Gerador Lazer & Sport 2.1.0`),
+depois de subir os arquivos. O site lê esse título e informa a versão a cada
+Gerador; o Gerador baixa pelo site e só aceita o arquivo se a versão gravada
+dentro do `.exe` for a anunciada. Ou seja: para lançar uma versão, basta
+subir a `VERSAO` em `lsgerador/__init__.py` e publicar na `main`.
 
 **Validação real.** O workflow `validar-real.yml` (rodado à mão, em
 *Actions*) compila o motor do Godot de verdade num Windows do GitHub, monta
 um mini-jogo criptografado e confere o resultado — para os quatro alvos
 (Godot 3.6 e 4.6.1 × APK e EXE). Use depois de mexer em `compilar.py`.
 
-Mudou algo que quebra a conversa com o site? Suba a `VERSAO` em
-`lsgerador/__init__.py` e o `VERSAO_MINIMA_APP` em `core/api/gerador_views.py`:
-quem estiver com o Gerador antigo é avisado para baixar o novo.
+Mudou algo que quebra a conversa com o site? Suba também o
+`VERSAO_MINIMA_APP` em `core/api/gerador_views.py`: o Gerador antigo deixa
+de montar até se atualizar (o que ele faz sozinho ao entrar).
