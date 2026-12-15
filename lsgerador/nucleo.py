@@ -587,7 +587,8 @@ class Nucleo:
         except OSError:
             pass
 
-        pedido = Pedido(variante=v, jogo=jogo["slug"], nova=nova, estabelecimento=estab, apelido=apelido,
+        pedido = Pedido(variante=v, jogo=jogo["slug"], titulo=jogo.get("titulo", ""), nova=nova,
+                        estabelecimento=estab, apelido=apelido,
                         busca=busca, criptografar=cripto, modo_chave=modo_chave,
                         pasta_saida=Path(pasta) if pasta else None)
         montador = Montador(self.site, self.ferramentas(), self.pastas, self.conf, log=self.log,

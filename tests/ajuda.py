@@ -76,14 +76,16 @@ def zip_github(destino: Path, arquivos: dict, topo="Bochino693-jogo-a1b2c3d"):
 
 
 def arquivos_de_jogo(motor="3.6", presets="presets_grid_blast_36.cfg", com_trava=True, pasta=""):
+    """Os arquivos de um jogo. presets=None = jogo novo, que chegou sem export_presets.cfg."""
     pre = f"{pasta}/" if pasta else ""
     licenca = "licenca_local_36.gd" if motor.startswith("3.") else "licenca_local_461.gd"
     arqs = {
         f"{pre}project.godot": PROJECT_GODOT_COM_TRAVA if com_trava else PROJECT_GODOT_SEM_TRAVA,
-        f"{pre}export_presets.cfg": fixture(presets),
         f"{pre}main.gd": "extends Node\n",
         "README.md": "jogo\n",
     }
+    if presets:
+        arqs[f"{pre}export_presets.cfg"] = fixture(presets)
     if com_trava:
         arqs[f"{pre}autoload/Licenca.gd"] = "extends Node\n# trava de licença\n"
         arqs[f"{pre}licenca_local.gd"] = fixture(licenca)

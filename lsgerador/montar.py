@@ -7,6 +7,8 @@ A ordem:
   3. gera o serial da máquina nova no site (ou acha a que já existe);
   4. baixa o código do jogo (commit atual) pelo link do site;
   5. grava licenca_local.gd (só hash + sal) e ajusta o export_presets.cfg;
+     se o jogo não traz a trava de licença nem o preset (jogo novo, que chegou
+     só com o código), coloca a trava padrão e cria o preset (trava.py, presets.py);
   6. roda o Godot para exportar;
   7. DESFAZ os passos do item 5 (sempre, mesmo se der erro);
   8. confere o arquivo pronto (verificar.py) e registra no site + histórico.
@@ -23,13 +25,13 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import VERSAO
+from . import VERSAO, trava
 from .chaves import (TAMANHO_POOL_PADRAO, chave_do_serial, chave_pool, digital_da_chave, indice_pool, pool_de)
 from .compilar import compilar_template
 from .fonte import preparar_fonte
 from .ferramentas import ALIAS_ASSINATURA
 from .licenca import conteudo_licenca_local, hash_serial, novo_sal, validar
-from .presets import aplicar_montagem
+from .presets import PRESET_AUTOMATICO, aplicar_montagem, garantir_preset, pacote_android
 from .util import Cancelado, ErroGerador, rodar, sha256_arquivo, tamanho_legivel
 from .verificar import verificar
 
@@ -41,6 +43,7 @@ TEMPO_EXPORTAR = 45 * 60
 class Pedido:
     variante: dict                 # do site (gerador/jogos/)
     jogo: str                      # slug do jogo
+    titulo: str = ""               # nome do jogo (vai na trava padrão, quando o Gerador a coloca)
     nova: bool = True              # True: gera serial novo; False: máquina que já existe
     estabelecimento: str = ""
     apelido: str = ""
@@ -274,14 +277,20 @@ class Montador:
         arq_presets = projeto / "export_presets.cfg"
         arq_licenca = projeto / "licenca_local.gd"
         credenciais = projeto / ".godot" / "export_credentials.cfg"
-        if not arq_presets.exists():
+        # preset vazio no catálogo = "o Gerador cria" (jogo novo, sem export_presets.cfg)
+        preset = (v.get("preset") or "").strip()
+        preset_automatico = not preset
+        if preset_automatico:
+            preset = PRESET_AUTOMATICO[plataforma]
+        elif not arq_presets.exists():
             raise ErroGerador("O jogo não tem export_presets.cfg.")
-        tem_trava = re.search(r'(?m)^Licenca\s*=\s*"\*res://autoload/Licenca\.gd"',
-                              (projeto / "project.godot").read_text(encoding="utf-8", errors="replace"))
-        if not tem_trava or not (projeto / "autoload" / "Licenca.gd").exists() or not arq_licenca.exists():
-            raise ErroGerador("Este jogo (neste commit) NÃO tem a trava de licença (autoload Licenca + "
-                              "licenca_local.gd). Sem ela o serial não protege nada: não vou montar.")
-        original_presets = arq_presets.read_bytes()
+        estado_trava = trava.situacao(projeto)
+        if estado_trava == "incompleta":
+            raise ErroGerador("A trava de licença deste jogo (neste commit) está PELA METADE: falta o autoload "
+                              "“Licenca”, o autoload/Licenca.gd ou o licenca_local.gd. Sem ela inteira o serial "
+                              "não protege nada: não vou montar. Tire os pedaços (o Gerador coloca a trava "
+                              "padrão) ou complete a do jogo.")
+        original_presets = arq_presets.read_bytes() if arq_presets.exists() else None
         original_licenca = arq_licenca.read_bytes() if arq_licenca.exists() else None
         original_credenciais = credenciais.read_bytes() if credenciais.exists() else None
 
@@ -293,12 +302,20 @@ class Montador:
             env["GODOT_ANDROID_KEYSTORE_RELEASE_USER"] = ALIAS_ASSINATURA
             env["GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD"] = self.config.senha_da_assinatura()
 
+        trava_posta = None
         try:
             self._etapa("Gravando o serial (hash) e ligando a criptografia", "montar")
+            if estado_trava == "nenhuma":
+                self.log("Este jogo não traz a trava de licença: colocando a trava padrão do Gerador.")
+                trava_posta = trava.por(projeto, motor, pedido.titulo or v.get("nome") or pedido.jogo)
             arq_licenca.write_text(conteudo_licenca_local(motor, hash_hex, sal), encoding="utf-8", newline="\n")
-            texto = original_presets.decode("utf-8")
+            texto = original_presets.decode("utf-8") if original_presets is not None else ""
+            if preset_automatico:
+                self.log(f"Este jogo não traz preset de exportação: criando “{preset}”.")
+                texto = garantir_preset(texto, nome=preset, motor=motor, plataforma=plataforma,
+                                        pacote=pacote_android(pedido.jogo or v["id"]))
             novo = aplicar_montagem(
-                texto, preset=v["preset"], motor=motor, plataforma=plataforma, cripto=bool(chave),
+                texto, preset=preset, motor=motor, plataforma=plataforma, cripto=bool(chave),
                 chave=chave, template=template, template_so_arm=template_so_arm,
                 keystore=self.fer.keystore if (plataforma == "android" and motor.startswith("3.")) else None,
                 keystore_usuario=ALIAS_ASSINATURA,
@@ -329,7 +346,7 @@ class Montador:
 
                 self._etapa(f"Montando o {'APK' if plataforma == 'android' else 'EXE'} no Godot {motor}")
                 flag = "--export" if motor.startswith("3.") else "--export-release"
-                codigo = rodar(_comando_godot(godot_cmd, motor, "--path", projeto, flag, v["preset"], temporario),
+                codigo = rodar(_comando_godot(godot_cmd, motor, "--path", projeto, flag, preset, temporario),
                                cwd=projeto, env=env, saida=_saida, cancelar=self.cancelar, timeout=TEMPO_EXPORTAR)
             if codigo != 0 or not temporario.exists() or temporario.stat().st_size < 1024:
                 if pistas["sem_video"]:
@@ -342,11 +359,17 @@ class Montador:
                                   f"O log completo está em {log_godot.name} (pasta “logs”).")
         finally:
             # 7. desfaz SEMPRE: o serial e a chave não ficam no código
-            arq_presets.write_bytes(original_presets)
+            if original_presets is None:
+                arq_presets.unlink(missing_ok=True)
+            else:
+                arq_presets.write_bytes(original_presets)
             if original_licenca is None:
                 arq_licenca.unlink(missing_ok=True)
+                arq_licenca.with_name(arq_licenca.name + ".uid").unlink(missing_ok=True)  # Godot 4
             else:
                 arq_licenca.write_bytes(original_licenca)
+            if trava_posta is not None:
+                trava_posta.desfazer()
             if original_credenciais is None:
                 credenciais.unlink(missing_ok=True)
             else:

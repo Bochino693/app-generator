@@ -1,0 +1,406 @@
+extends Node
+
+## ========================================================================
+## ATIVADOR / LICENÇA DO JOGO — 100% OFFLINE  (Lazer & Sport)  [Godot 4]
+## ========================================================================
+## O jogo não fala com a internet NUNCA. Ele já vem com o SERIAL daquela
+## máquina embutido (na verdade o HASH do serial — o serial em si não fica no
+## APK). No 1º boot o operador digita o serial; o jogo confere LOCALMENTE e
+## libera. Depois disso, liga e roda sozinho, sem wifi, para sempre.
+##
+## TRAVAS (no modo offline):
+##   1) Só abre com o serial certo (a "senha" daquela máquina).
+##   2) Depois de ativado, fica amarrado a ESTE aparelho (se copiarem o APK
+##      para outra TV Box, ela pede o serial de novo).
+##   3) Anti-tentativas: errar o serial MUITAS vezes BLOQUEIA a máquina de
+##      vez e apaga a licença (só volta reinstalando o APK). Aviso na tela.
+##   4) (opcional) Criptografia do PCK: impede abrir o APK e ler o código
+##      (precisa de export templates próprios; ligada no preparar_licenca).
+##
+## COMO O SERIAL ENTRA: o arquivo licenca_local.gd (na raiz), que o Gerador
+## Lazer & Sport escreve na hora de montar o jogo de cada máquina.
+##
+## ESTA É A TRAVA PADRÃO DO GERADOR: ele a coloca sozinho, na hora de montar,
+## em todo jogo que não traz a própria (autoload "Licenca"). O jogo não
+## precisa de nada: nem de fonte, nem de cena, nem de ajuste no projeto.
+##
+## No EDITOR (desenvolvimento) o ativador não trava, pra você poder testar.
+
+const JOGO := "__JOGO__"
+const ARQUIVO := "user://licenca.cfg"
+const TRAVA := "user://trava.cfg"
+const EMBUTIDO := "res://licenca_local.gd"
+
+# Quantos erros de serial até BLOQUEAR a máquina de vez.
+const MAX_ERROS := 5
+
+# ---- Estado ------------------------------------------------------------
+
+var _hash_serial := ""
+var _salt := ""
+var _config_ok := false
+
+var _erros := 0
+var _bloqueado := false
+
+var _cortina : CanvasLayer = null
+var _vb : VBoxContainer = null
+var _titulo : Label = null
+var _msg : Label = null
+var _linha : LineEdit = null
+var _status : Label = null
+var _botao : Button = null
+var _fonte_base = null
+
+
+var _trancado := false
+
+func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
+
+	# Rodando dentro do editor (desenvolvimento): não trava nada.
+	if OS.has_feature("editor"):
+		return
+
+	_carregar_fonte_base()
+	_trancado = true
+	get_tree().paused = true
+	AudioServer.set_bus_mute(0, true)
+	_montar_cortina()
+
+	_carregar_embutido()
+	if not _config_ok:
+		_mostrar_config()
+		return
+
+	_carregar_trava()
+	if _bloqueado:
+		_mostrar_bloqueado()
+		return
+
+	if _comprovante_vale():
+		_liberar()
+	else:
+		_mostrar_ativacao()
+
+
+# ---- Serial embutido (gerado na hora de montar o APK) ------------------
+
+func _carregar_embutido() -> void:
+	var script = load(EMBUTIDO) if ResourceLoader.exists(EMBUTIDO) else null
+	if script == null:
+		script = load(EMBUTIDO)
+	if script == null:
+		_config_ok = false
+		return
+	var obj = script.new()
+	if not (obj.has_method("hash_serial") and obj.has_method("salt")):
+		_config_ok = false
+		return
+	_hash_serial = str(obj.hash_serial())
+	_salt = str(obj.salt())
+	_config_ok = _hash_serial != "" and _salt != "" and _hash_serial.find("COLE_") == -1
+
+
+# ---- Conferência do serial (offline) -----------------------------------
+
+func _normaliza(serial: String) -> String:
+	return serial.strip_edges().to_upper().replace("-", "").replace(" ", "")
+
+func _hash_de(serial: String) -> String:
+	var ctx := HashingContext.new()
+	ctx.start(HashingContext.HASH_SHA256)
+	ctx.update((_salt + ":" + _normaliza(serial)).to_utf8_buffer())
+	return ctx.finish().hex_encode()
+
+func _serial_confere(serial: String) -> bool:
+	if not _config_ok:
+		return false
+	return _hash_de(serial) == _hash_serial
+
+
+# ---- Guardião / gravação segura ---------------------------------------
+
+func _guardiao():
+	return get_node_or_null("/root/Guardiao")
+
+func _carregar_cfg(cfg: ConfigFile, caminho: String) -> int:
+	var g = _guardiao()
+	if g and g.has_method("carregar_seguro"):
+		return g.carregar_seguro(cfg, caminho)
+	return cfg.load(caminho)
+
+func _gravar_cfg(cfg: ConfigFile, caminho: String) -> void:
+	var g = _guardiao()
+	if g and g.has_method("gravar_seguro"):
+		g.gravar_seguro(cfg, caminho)
+	else:
+		cfg.save(caminho)
+
+
+# ---- Comprovante local (amarra ao aparelho) ---------------------------
+
+func _prova(device: String) -> String:
+	var ctx := HashingContext.new()
+	ctx.start(HashingContext.HASH_SHA256)
+	ctx.update((device + "|" + _hash_serial + "|" + _salt).to_utf8_buffer())
+	return ctx.finish().hex_encode()
+
+func _gravar_comprovante() -> void:
+	var cfg := ConfigFile.new()
+	var device := OS.get_unique_id()
+	cfg.set_value("lic", "device", device)
+	cfg.set_value("lic", "prova", _prova(device))
+	_gravar_cfg(cfg, ARQUIVO)
+
+func _comprovante_vale() -> bool:
+	var cfg := ConfigFile.new()
+	if _carregar_cfg(cfg, ARQUIVO) != OK:
+		return false
+	var device := OS.get_unique_id()
+	if str(cfg.get_value("lic", "device", "")) != device:
+		return false
+	return str(cfg.get_value("lic", "prova", "")) == _prova(device)
+
+
+# ---- Camada 3: anti-tentativas / bloqueio ------------------------------
+
+func _carregar_trava() -> void:
+	var cfg := ConfigFile.new()
+	if _carregar_cfg(cfg, TRAVA) != OK:
+		_erros = 0
+		_bloqueado = false
+		return
+	if str(cfg.get_value("trava", "device", "")) != OS.get_unique_id():
+		_erros = 0
+		_bloqueado = false
+		return
+	_erros = int(cfg.get_value("trava", "erros", 0))
+	_bloqueado = bool(cfg.get_value("trava", "bloqueado", false))
+
+func _gravar_trava() -> void:
+	var cfg := ConfigFile.new()
+	cfg.set_value("trava", "device", OS.get_unique_id())
+	cfg.set_value("trava", "erros", _erros)
+	cfg.set_value("trava", "bloqueado", _bloqueado)
+	_gravar_cfg(cfg, TRAVA)
+
+func _apagar_arquivo(caminho: String) -> void:
+	if FileAccess.file_exists(caminho):
+		DirAccess.remove_absolute(caminho)
+
+func _bloquear() -> void:
+	_bloqueado = true
+	_erros = MAX_ERROS
+	_gravar_trava()
+	_apagar_arquivo(ARQUIVO)
+	_mostrar_bloqueado()
+
+
+# ---- Liberar / telas ---------------------------------------------------
+
+func _processo_trava() -> void:
+	# Reforco a cada frame: mesmo que algo tente despausar ou tocar som,
+	# enquanto trancado o jogo volta a congelar e continua MUDO.
+	if _trancado:
+		if not get_tree().paused:
+			get_tree().paused = true
+		if not AudioServer.is_bus_mute(0):
+			AudioServer.set_bus_mute(0, true)
+
+func _process(_delta) -> void:
+	_processo_trava()
+
+func _liberar() -> void:
+	_trancado = false
+	AudioServer.set_bus_mute(0, false)
+	if _cortina:
+		_cortina.visible = false
+	get_tree().paused = false
+
+func _mostrar_ativacao() -> void:
+	get_tree().paused = true
+	_titulo.text = "ATIVAÇÃO"
+	_msg.text = "Digite o serial desta máquina para liberar o jogo."
+	_linha.visible = true
+	_botao.visible = true
+	_botao.disabled = false
+	if _erros > 0:
+		_set_status("Atenção: %d tentativa(s) errada(s). Faltam %d para BLOQUEAR a máquina." % [_erros, MAX_ERROS - _erros])
+	else:
+		_set_status("")
+	_cortina.visible = true
+	_linha.grab_focus()
+
+func _mostrar_config() -> void:
+	get_tree().paused = true
+	_titulo.text = "APP MAL CONFIGURADO"
+	_msg.text = "Este jogo foi montado sem o serial embutido. Monte de novo pelo Gerador Lazer & Sport."
+	_linha.visible = false
+	_botao.visible = false
+	_set_status("")
+	_cortina.visible = true
+
+func _mostrar_bloqueado() -> void:
+	get_tree().paused = true
+	_titulo.text = "MÁQUINA BLOQUEADA"
+	_titulo.add_theme_color_override("font_color", Color(1, 0.35, 0.3))
+	_msg.text = "Esta máquina foi bloqueada por tentativas erradas demais.\nPara usar de novo, reinstale o aplicativo com o serial correto."
+	_linha.visible = false
+	_botao.visible = false
+	_set_status("")
+	_cortina.visible = true
+
+
+func _ao_ativar() -> void:
+	if _bloqueado:
+		return
+	var s := _linha.text
+	if _normaliza(s).length() < 4:
+		_set_status("Digite o serial completo.")
+		return
+	_botao.disabled = true
+	if _serial_confere(s):
+		_erros = 0
+		_gravar_trava()
+		_gravar_comprovante()
+		_liberar()
+	else:
+		_erros += 1
+		_gravar_trava()
+		if _erros >= MAX_ERROS:
+			_bloquear()
+			return
+		_set_status("Serial errado. Faltam %d tentativa(s) antes de BLOQUEAR a máquina." % (MAX_ERROS - _erros))
+		_botao.disabled = false
+		_linha.grab_focus()
+
+func _ao_enter(_txt: String) -> void:
+	_ao_ativar()
+
+
+# ---- Cortina (tela montada por código, sem .tscn) ---------------------
+
+func _montar_cortina() -> void:
+	_cortina = CanvasLayer.new()
+	_cortina.layer = 200
+	add_child(_cortina)
+
+	var fundo := ColorRect.new()
+	fundo.color = Color(0.03, 0.04, 0.07, 1)
+	fundo.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	fundo.mouse_filter = Control.MOUSE_FILTER_STOP
+	_cortina.add_child(fundo)
+
+	var centro := CenterContainer.new()
+	centro.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	centro.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_cortina.add_child(centro)
+
+	_vb = VBoxContainer.new()
+	_vb.alignment = BoxContainer.ALIGNMENT_CENTER
+	centro.add_child(_vb)
+
+	_titulo = _novo_label("", 64, Color(1, 0.82, 0.25))
+	_titulo.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_vb.add_child(_titulo)
+
+	_msg = _novo_label("", 34, Color(0.92, 0.94, 1))
+	_msg.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_msg.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_vb.add_child(_msg)
+
+	_linha = LineEdit.new()
+	_linha.max_length = 19
+	_linha.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_linha.placeholder_text = "XXXX-XXXX-XXXX-XXXX"
+	_linha.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_aplicar_fonte(_linha, 44)
+	_linha.connect("text_submitted", Callable(self, "_ao_enter"))
+	_vb.add_child(_linha)
+
+	_botao = Button.new()
+	_botao.text = "ATIVAR"
+	_botao.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_aplicar_fonte(_botao, 40)
+	_botao.connect("pressed", Callable(self, "_ao_ativar"))
+	_vb.add_child(_botao)
+
+	_status = _novo_label("", 28, Color(1, 0.6, 0.55))
+	_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_vb.add_child(_status)
+
+	get_viewport().connect("size_changed", Callable(self, "_ajustar_tamanhos"))
+	call_deferred("_ajustar_tamanhos")
+
+func _ajustar_tamanhos() -> void:
+	if _vb == null:
+		return
+	var tela : Vector2 = get_viewport().get_visible_rect().size
+	if tela.x <= 1 or tela.y <= 1:
+		tela = Vector2(1280, 720)
+	var larg : float = clamp(tela.x * 0.8, 320.0, 1100.0)
+	var alt_campo : float = clamp(tela.y * 0.09, 56.0, 110.0)
+	_vb.add_theme_constant_override("separation", int(clamp(tela.y * 0.025, 14.0, 40.0)))
+	_titulo.custom_minimum_size = Vector2(larg, 0)
+	_msg.custom_minimum_size = Vector2(larg, 0)
+	_status.custom_minimum_size = Vector2(larg, 0)
+	_linha.custom_minimum_size = Vector2(clamp(tela.x * 0.5, 300.0, 640.0), alt_campo)
+	_botao.custom_minimum_size = Vector2(clamp(tela.x * 0.35, 240.0, 460.0), alt_campo)
+
+
+# ---- Fonte / helpers de UI --------------------------------------------
+# No Godot 4 o tamanho da fonte funciona mesmo sem fonte custom; ainda
+# assim tenta usar uma fonte de texto do jogo para combinar com o visual.
+
+const _R := "res" + "://"  # montado em pedaços: não vira dependência na lista da build
+
+func _carregar_fonte_base() -> void:
+	var candidatos := [
+		"fonte.ttf", "fonts/titan.ttf", "fonts/arcade_impact.ttf",
+		"fonts/Barlow-Bold.ttf", "fonts/Orbitron-Bold.ttf",
+		"fonts/Bungee-Regular.ttf", "fontes/titan.ttf",
+		"fonts/Exo2-Bold.ttf",
+	]
+	for rel in candidatos:
+		var caminho : String = _R + rel
+		if ResourceLoader.exists(caminho):
+			_fonte_base = load(caminho)
+			return
+	var achada := _achar_fonte_ttf()
+	if achada != "" and ResourceLoader.exists(achada):
+		_fonte_base = load(achada)
+
+func _achar_fonte_ttf() -> String:
+	for base in [_R + "fonts", _R + "fontes", _R + "assets/fonts", _R + "assets/fontes", _R + "ui/fonts", _R + "ui/fontes"]:
+		var d := DirAccess.open(base)
+		if d == null:
+			continue
+		d.list_dir_begin()
+		var nome := d.get_next()
+		while nome != "":
+			if not d.current_is_dir():
+				var low := nome.to_lower()
+				if (low.ends_with(".ttf") or low.ends_with(".otf")) and low.find("simbolo") == -1 and low.find("emoji") == -1 and low.find("icon") == -1 and low.find("icone") == -1:
+					d.list_dir_end()
+					return base + "/" + nome
+			nome = d.get_next()
+		d.list_dir_end()
+	return ""
+
+func _aplicar_fonte(no: Control, tam: int) -> void:
+	if _fonte_base != null:
+		no.add_theme_font_override("font", _fonte_base)
+	no.add_theme_font_size_override("font_size", tam)
+
+func _novo_label(txt: String, tam: int, cor: Color) -> Label:
+	var l := Label.new()
+	l.text = txt
+	_aplicar_fonte(l, tam)
+	l.add_theme_color_override("font_color", cor)
+	return l
+
+func _set_status(txt: String) -> void:
+	if _status:
+		_status.text = txt

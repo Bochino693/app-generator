@@ -32,13 +32,20 @@ VARIANTES = {
 
 class TestMontar(CasoComPasta):
     def preparar(self, chave_variante, com_trava=True, modo="ok", sem_template=False,
-                 pool_de_outra_chave=False, modo_chave="pool"):
+                 pool_de_outra_chave=False, modo_chave="pool", com_presets=True, preset=None,
+                 mexer=None):
         v = dict(VARIANTES[chave_variante])
         self.v = v
         self.modo_chave = modo_chave
-        self.presets_original = fixture(v.pop("presets"))
-        arquivos = arquivos_de_jogo(motor=v["motor"], com_trava=com_trava)
-        arquivos["export_presets.cfg"] = self.presets_original
+        self.presets_original = fixture(v.pop("presets")) if com_presets else None
+        if preset is not None:
+            v["preset"] = preset  # "" = o Gerador cria o preset
+        arquivos = arquivos_de_jogo(motor=v["motor"], com_trava=com_trava, presets=None)
+        if com_presets:
+            arquivos["export_presets.cfg"] = self.presets_original
+        if mexer:
+            mexer(arquivos)
+        self.arquivos_originais = dict(arquivos)
         self.licenca_original = arquivos.get("licenca_local.gd")
         self.site = SiteFalso(zip_github(self.tmp / "fonte.zip", arquivos), jogo="grid-blast")
         self.fer = Ferramentas(self.pastas, self.conf, log=self.log)
@@ -83,9 +90,15 @@ class TestMontar(CasoComPasta):
 
     def conferir_projeto_limpo(self):
         proj = self.projeto()
-        self.assertEqual((proj / "export_presets.cfg").read_text(encoding="utf-8"), self.presets_original)
-        if self.licenca_original is not None:
-            self.assertEqual((proj / "licenca_local.gd").read_text(encoding="utf-8"), self.licenca_original)
+        # o que veio do GitHub está igualzinho, e nada que o Gerador pôs ficou para trás
+        for nome, conteudo in self.arquivos_originais.items():
+            self.assertEqual((proj / nome).read_text(encoding="utf-8"), conteudo, nome)
+        for nome in ("export_presets.cfg", "licenca_local.gd", "licenca_local.gd.uid",
+                     "autoload/Licenca.gd", "autoload/Licenca.gd.uid"):
+            if nome not in self.arquivos_originais:
+                self.assertFalse((proj / nome).exists(), f"sobrou {nome}")
+        if not any(n.startswith("autoload/") for n in self.arquivos_originais):
+            self.assertFalse((proj / "autoload").exists(), "sobrou a pasta autoload")
         self.assertFalse((proj / ".godot" / "export_credentials.cfg").exists())
         proibidas = {CHAVE, getattr(self, "chave_esperada", CHAVE)}
         for raiz, _, arquivos in os.walk(proj):
@@ -221,11 +234,100 @@ class TestMontar(CasoComPasta):
         self.assertEqual(self.site.registrados, [])
         self.conferir_projeto_limpo()
 
-    def test_jogo_sem_trava_de_licenca_nao_monta(self):
+    # ------------------------------------------------------------ jogo novo: sem trava e/ou sem preset
+    def _exportou(self):
+        exportou = [x for x in self.vistos() if x["tipo"] == "exportar"]
+        self.assertEqual(len(exportou), 1)
+        return exportou[0]
+
+    def test_jogo_sem_trava_ganha_a_trava_padrao_do_gerador(self):
+        for variante in ("3.6-android", "4.6.1-windows"):
+            with self.subTest(variante=variante):
+                self.setUp()
+                self.preparar(variante, com_trava=False)
+                res = self.montador.montar(self.pedido(titulo='Turbo "Turminha"'))
+                self.assertTrue(res.criptografado)
+                visto = self._exportou()
+                # na hora de exportar: o autoload em 1º lugar, o script da trava e o hash do serial
+                self.assertIn('[autoload]\n\nLicenca="*res://autoload/Licenca.gd"', visto["projeto"])
+                self.assertIn("extends Node", visto["trava"])
+                self.assertIn('const JOGO := "Turbo Turminha"', visto["trava"])  # sem as aspas do nome
+                self.assertNotIn("__JOGO__", visto["trava"])
+                self.assertRegex(visto["licenca"], r'hash_serial\(\) -> String: return "[0-9a-f]{64}"')
+                self.assertTrue(any("trava padrão" in l for l in self.logs))
+                # depois: o código volta a ser o do GitHub (sem trava, sem serial)
+                self.conferir_projeto_limpo()
+                self.assertEqual(len(self.site.registrados), 1)
+
+    def test_sem_titulo_a_trava_usa_o_nome_da_variante(self):
         self.preparar("3.6-android", com_trava=False)
-        with self.assertRaisesRegex(ErroGerador, "NÃO tem a trava"):
+        self.montador.montar(self.pedido())
+        self.assertIn('const JOGO := "GRID BLAST (TV Box)"', self._exportou()["trava"])
+
+    def test_jogo_com_autoloads_a_trava_entra_na_frente(self):
+        def mexer(arquivos):
+            arquivos["project.godot"] += '\n[autoload]\n\nGame="*res://main.gd"\n\n[rendering]\n\nx=1\n'
+        self.preparar("4.6.1-windows", com_trava=False, mexer=mexer)
+        self.montador.montar(self.pedido())
+        self.assertIn('[autoload]\n\nLicenca="*res://autoload/Licenca.gd"\nGame="*res://main.gd"\n\n[rendering]',
+                      self._exportou()["projeto"])
+        self.conferir_projeto_limpo()
+
+    def test_trava_pela_metade_nao_monta(self):
+        def mexer(arquivos):  # o autoload registrado, mas sem o script
+            arquivos["project.godot"] += '\n[autoload]\n\nLicenca="*res://autoload/Licenca.gd"\n'
+        self.preparar("3.6-android", com_trava=False, mexer=mexer)
+        with self.assertRaisesRegex(ErroGerador, "PELA METADE"):
             self.montador.montar(self.pedido())
         self.assertEqual(self.vistos(), [])  # nem chamou o Godot
+        self.conferir_projeto_limpo()
+
+    def test_jogo_sem_preset_o_gerador_cria(self):
+        esperado = {"3.6-android": ("Gerador - Android", 'platform="Android"'),
+                    "3.6-windows": ("Gerador - Windows", 'platform="Windows Desktop"'),
+                    "4.6.1-android": ("Gerador - Android", 'platform="Android"'),
+                    "4.6.1-windows": ("Gerador - Windows", 'platform="Windows Desktop"')}
+        for variante, (nome, plataforma) in esperado.items():
+            with self.subTest(variante=variante):
+                self.setUp()
+                self.preparar(variante, com_trava=False, com_presets=False, preset="")
+                res = self.montador.montar(self.pedido(jogo="grid-blast"))
+                self.assertTrue(res.criptografado)
+                visto = self._exportou()
+                self.assertEqual(visto["preset"], nome)
+                self.assertIn(f'name="{nome}"', visto["presets"])
+                self.assertIn(plataforma, visto["presets"])
+                tpl = self.fer.template_por_digital(self.v["motor"], self.v["plataforma"],
+                                                    self.digital_esperado).as_posix()
+                self.assertIn(f'custom_template/release="{tpl}"', visto["presets"])
+                if self.v["plataforma"] == "android":
+                    self.assertIn('package/unique_name="com.lazersport.gridblast"', visto["presets"])
+                self.assertTrue(any("criando “" in l for l in self.logs))
+                self.conferir_projeto_limpo()  # o export_presets.cfg criado não fica na pasta
+
+    def test_preset_automatico_convive_com_os_presets_do_jogo(self):
+        # o jogo só traz preset de Android; a variante Windows é a que o Gerador cria
+        self.preparar("3.6-android", preset="")
+        self.v["plataforma"] = "windows"
+        instalar_pool_falso(self.fer, "3.6", "windows", mestra=CHAVE, tamanho=self.tamanho_pool)
+        self.montador.montar(self.pedido())
+        visto = self._exportou()
+        self.assertEqual(visto["preset"], "Gerador - Windows")
+        self.assertIn('name="Android (TV Box)"', visto["presets"])   # o do jogo continua lá
+        self.assertIn('name="Gerador - Windows"', visto["presets"])
+        self.conferir_projeto_limpo()
+
+    def test_preset_com_nome_mas_sem_arquivo_continua_sendo_erro(self):
+        self.preparar("3.6-android", com_presets=False)
+        with self.assertRaisesRegex(ErroGerador, "não tem export_presets.cfg"):
+            self.montador.montar(self.pedido())
+        self.assertEqual(self.vistos(), [])
+
+    def test_falha_do_godot_tira_a_trava_e_o_preset_que_o_gerador_pos(self):
+        self.preparar("4.6.1-windows", com_trava=False, com_presets=False, preset="", modo="falha")
+        with self.assertRaises(ErroGerador):
+            self.montador.montar(self.pedido())
+        self.conferir_projeto_limpo()
 
     def test_chave_do_site_mudou_compila_a_primeira_chave_sozinho(self):
         # pool compilado com OUTRA chave-mestra: nenhuma digital casa com a mestra atual.

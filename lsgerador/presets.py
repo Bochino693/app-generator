@@ -21,6 +21,10 @@ FILTROS_GODOT4 = "*.gd,*.gdc,*.tscn,*.scn,*.tres,*.res,*.cfg,*.json,*.txt,*.csv"
 
 PLATAFORMA_NO_GODOT = {"android": "Android", "windows": "Windows Desktop"}
 
+#: O nome do preset que o Gerador cria quando o jogo não traz o dele (jogo novo,
+#: que chegou só com o código). O site manda a variante com "preset" vazio.
+PRESET_AUTOMATICO = {"android": "Gerador - Android", "windows": "Gerador - Windows"}
+
 _SECAO = re.compile(r"^\[(.+)\]\s*$")
 _CHAVE = re.compile(r"^([A-Za-z0-9_./\-]+)\s*=")
 
@@ -183,6 +187,81 @@ class Presets:
     def texto(self) -> str:
         corpo = self.nl.join(self.linhas)
         return corpo + (self.nl if self.final_nl else "")
+
+
+def pacote_android(identificador: str) -> str:
+    """O "nome de pacote" do Android para um jogo: com.lazersport.<só letras e números>.
+
+    É ele que diz ao aparelho que dois APKs são o MESMO jogo (o novo entra por
+    cima do antigo) ou jogos diferentes (ficam lado a lado). Sai do slug do jogo,
+    então é sempre o mesmo para o mesmo jogo.
+    """
+    limpo = re.sub(r"[^a-z0-9]+", "", (identificador or "").lower())
+    if not limpo:
+        limpo = "jogo"
+    if limpo[0].isdigit():
+        limpo = "jogo" + limpo
+    return "com.lazersport." + limpo[:60]
+
+
+def _preset_automatico(indice: int, nome: str, motor: str, plataforma: str, pacote: str) -> list:
+    """As linhas de um preset completo o bastante para o Godot montar (o resto ele preenche)."""
+    godot3 = motor.startswith("3.")
+    s = [f"[preset.{indice}]", "", f"name={_fmt(nome)}", f"platform={_fmt(PLATAFORMA_NO_GODOT[plataforma])}",
+         "runnable=true"]
+    if not godot3:
+        s += ["dedicated_server=false"]
+    s += ['custom_features=""', 'export_filter="all_resources"', 'include_filter=""', 'exclude_filter=""',
+          'export_path=""']
+    if godot3:
+        s += ["script_export_mode=1", 'script_encryption_key=""']
+    else:
+        s += ['encryption_include_filters=""', 'encryption_exclude_filters=""', "seed=0", "encrypt_pck=false",
+              "encrypt_directory=false", "script_export_mode=1"]
+    o = ["", f"[preset.{indice}.options]", "", 'custom_template/debug=""', 'custom_template/release=""']
+    if plataforma == "android":
+        o += ["custom_build/use_custom_build=false"] if godot3 else ["gradle_build/use_gradle_build=false"]
+        o += ["architectures/armeabi-v7a=true", "architectures/arm64-v8a=true", "architectures/x86=false",
+              "architectures/x86_64=false", "version/code=1", 'version/name="1.0"',
+              f"package/unique_name={_fmt(pacote)}", 'package/name=""', "package/signed=true"]
+        o += ["package/classify_as_game=true"] if godot3 else ["package/app_category=2",
+                                                               "package/show_in_android_tv=true"]
+        o += ["package/retain_data_on_uninstall=false", "screen/immersive_mode=true"]
+    else:
+        o += ["binary_format/embed_pck=true"]
+        if godot3:
+            o += ["binary_format/64_bits=true", "texture_format/s3tc=true", "texture_format/etc=false",
+                  "texture_format/etc2=false"]
+        else:
+            o += ['binary_format/architecture="x86_64"', "debug/export_console_wrapper=0",
+                  "texture_format/s3tc_bptc=true", "texture_format/etc2_astc=false",
+                  "application/modify_resources=false"]
+        o += ["codesign/enable=false"]
+    return s + o
+
+
+def garantir_preset(texto: str | None, *, nome: str, motor: str, plataforma: str, pacote: str = "") -> str:
+    """O export_presets.cfg com o preset `nome` dentro (cria o arquivo ou acrescenta o preset).
+
+    Jogo novo costuma chegar SEM export_presets.cfg (ele fica fora do Git) ou só
+    com preset de outra plataforma. Aqui o Gerador cria o que falta, sem mexer
+    nos presets que o jogo já tem.
+    """
+    if plataforma not in PLATAFORMA_NO_GODOT:
+        raise ErroGerador(f"Plataforma desconhecida: {plataforma}.")
+    if not (texto or "").strip():
+        linhas = _preset_automatico(0, nome, motor, plataforma, pacote or pacote_android(nome))
+        return "\n".join(linhas) + "\n"
+    p = Presets(texto)
+    existentes = p.presets()
+    if any(n == nome for _, n, _ in existentes):
+        return texto
+    indice = max((i for i, _, _ in existentes), default=-1) + 1
+    while p.linhas and not p.linhas[-1].strip():
+        p.linhas.pop()
+    p.linhas += [""] + _preset_automatico(indice, nome, motor, plataforma, pacote or pacote_android(nome))
+    p.final_nl = True
+    return p.texto()
 
 
 def aplicar_montagem(texto: str, *, preset: str, motor: str, plataforma: str, cripto: bool,

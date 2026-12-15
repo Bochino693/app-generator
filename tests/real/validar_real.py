@@ -6,7 +6,10 @@ Os outros testes usam um Godot de mentira. Este faz o que o PC do dono faz:
   2. compila o POOL de criptografia do Godot com uma chave de TESTE
      (a primeira chave compila tudo; a segunda só religa -- mede os dois);
   3. monta um mini-jogo com serial (o mesmo caminho do botão GERAR);
-  4. confere o APK/EXE pronto (criptografado, sem o hash em texto aberto).
+  4. confere o APK/EXE pronto (criptografado, sem o hash em texto aberto);
+  5. monta um mini-jogo NOVO -- sem trava de licença e sem export_presets.cfg,
+     como os jogos chegam do GitHub -- e confere: é o Gerador que põe a trava
+     padrão e cria o preset.
 
 Uso:  python tests/real/validar_real.py --motor 3.6 --plataforma android
 A pasta de trabalho vem de LSGERADOR_RAIZ (curta e sem acento).
@@ -169,6 +172,21 @@ def mini_jogo(destino: Path, motor: str, plataforma: str) -> Path:
     return zip_github(destino, arquivos)
 
 
+def mini_jogo_novo(destino: Path, motor: str) -> Path:
+    """Jogo como chega do GitHub: só o código. Sem trava, sem licenca_local.gd, sem export_presets.cfg."""
+    godot3 = motor.startswith("3.")
+    projeto = (PROJETO_3 if godot3 else PROJETO_4).replace(
+        '[autoload]\n\nLicenca="*res://autoload/Licenca.gd"\n\n', "").replace("Validacao LS", "Validacao Nova")
+    assert "Licenca" not in projeto
+    arquivos = {
+        "project.godot": projeto,
+        "main.tscn": CENA_3 if godot3 else CENA_4,
+        "main.gd": 'extends Node\n\nfunc _ready():\n\tprint("jogo novo no ar")\n',
+        "icon.png": _png(),
+    }
+    return zip_github(destino, arquivos, topo="Bochino693-jogo-novo-a1b2c3d")
+
+
 def main() -> int:
     for fluxo in (sys.stdout, sys.stderr):
         try:
@@ -229,12 +247,28 @@ def main() -> int:
     resultado = montador.montar(Pedido(variante=variante, jogo="validacao", nova=True, estabelecimento="CI",
                                        criptografar=True, modo_chave="pool"))
 
-    log("=== 4/4 Conferência")
+    log("=== 4/5 Conferência")
     print(resultado.relatorio, flush=True)
     for aviso in resultado.avisos:
         log(f"aviso: {aviso}")
     log(f"ARQUIVO: {resultado.arquivo} ({resultado.arquivo.stat().st_size / 1e6:.1f} MB)")
     log("TEMPOS do pool (min): " + ", ".join(f"{t:.1f}" for t in tempos))
+
+    log("=== 5/5 Jogo NOVO: sem trava e sem preset (o Gerador põe os dois)")
+    zip_novo = mini_jogo_novo(pastas.raiz / "mini-jogo-novo.zip", motor)
+    site_novo = SiteFalso(zip_novo, chave=CHAVE, numero=8, serial="STUV-WXYZ-2345-6789", jogo="validacao-nova")
+    variante_nova = {"id": f"validacao-nova-{plataforma}", "nome": "Validação Nova", "repo": "Bochino693/jogo-novo",
+                     "ref": "main", "pasta": "", "motor": motor, "preset": "", "plataforma": plataforma}
+    montador_novo = Montador(site_novo, fer, pastas, conf, log=log, progresso=progresso)
+    novo = montador_novo.montar(Pedido(variante=variante_nova, jogo="validacao-nova", titulo="Validação Nova",
+                                       nova=True, estabelecimento="CI", criptografar=True, modo_chave="pool"))
+    print(novo.relatorio, flush=True)
+    for aviso in novo.avisos:
+        log(f"aviso: {aviso}")
+    log(f"ARQUIVO (jogo novo): {novo.arquivo} ({novo.arquivo.stat().st_size / 1e6:.1f} MB)")
+    if not novo.criptografado:
+        log("FALHOU: o jogo novo saiu sem criptografia")
+        return 1
     log("TUDO CERTO")
     return 0
 

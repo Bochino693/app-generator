@@ -48,10 +48,16 @@ preset, saida = args[i + 1], Path(args[i + 2])
 presets = (proj / "export_presets.cfg").read_text(encoding="utf-8")
 licenca = (proj / "licenca_local.gd").read_text(encoding="utf-8")
 chave_env = os.environ.get("GODOT_SCRIPT_ENCRYPTION_KEY", "")
+arq_trava = proj / "autoload" / "Licenca.gd"
 anotar({"tipo": "exportar", "args": args, "preset": preset, "presets": presets, "licenca": licenca,
         "chave_env": chave_env, "headless": "--headless" in args, "no_window": "--no-window" in args,
-        "keystore_env": os.environ.get("GODOT_ANDROID_KEYSTORE_RELEASE_PATH", "")})
+        "keystore_env": os.environ.get("GODOT_ANDROID_KEYSTORE_RELEASE_PATH", ""),
+        "projeto": (proj / "project.godot").read_text(encoding="utf-8"),
+        "trava": arq_trava.read_text(encoding="utf-8") if arq_trava.exists() else ""})
 print(f"Exportando {preset} -> {saida}")
+if f'name="{preset}"' not in presets:  # como o Godot de verdade
+    print(f"ERROR: Invalid export preset name: {preset}")
+    sys.exit(1)
 
 if modo == "falha":
     print("ERROR: falha de mentira")
