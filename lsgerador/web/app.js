@@ -24,7 +24,7 @@ let prefsAplicadas = false;
 let demora = false;
 let logLinhas = [];
 let maquinas = { carregado: false, sujo: true, linhas: [] };
-let diag = { dados: null, assinatura: "", jogo: "", pedindo: false, marca: "" };
+let diag = { dados: null, assinatura: "", jogo: "", pedindo: false, marca: "", modulo: {} };
 let avisouPronta = false;
 
 // ------------------------------------------------------------------ falar com o programa
@@ -136,7 +136,7 @@ function desenharLogin() {
   prefsAplicadas = false;
   vista = "form";
   maquinas = { carregado: false, sujo: true, linhas: [] };
-  diag = { dados: null, assinatura: "", jogo: "", pedindo: false, marca: "" };
+  diag = { dados: null, assinatura: "", jogo: "", pedindo: false, marca: "", modulo: {} };
   fecharVisor();
 }
 
@@ -796,6 +796,8 @@ async function carregarDiagramas() {
 
 function textoDoJogo(j) {
   return [j.titulo, ...j.desenhos.map((d) => d.titulo), ...j.outros.map((o) => o.titulo),
+    ...(j.modulos || []).flatMap((m) => [m.titulo, m.etiqueta]),
+    ...(j.portas || []).flatMap((t) => t.itens.flatMap((p) => [p.porta, p.funcao, p.obs])),
     ...j.sketches.flatMap((k) => [k.nome, k.placa, ...k.pinos.flatMap((p) => [p.pino, p.pino.replace(" ", ""), p.nome, p.obs, p.codigo])])]
     .join(" ").toLowerCase();
 }
@@ -808,6 +810,7 @@ function contagemDe(j) {
   const placas = j.sketches.filter((k) => !k.teste).length;
   if (placas) partes.push(plural(placas, "programa", "programas"));
   else if (j.sketches.length) partes.push(plural(j.sketches.length, "teste", "testes"));
+  if (!partes.length && (j.portas || []).length) partes.push("bornes da placa");
   if (!partes.length && j.outros.length) partes.push(plural(j.outros.length, "arquivo", "arquivos"));
   return partes.join(" · ");
 }
@@ -864,6 +867,73 @@ function sketchHtml(k, i) {
   </article>`;
 }
 
+const classeDaEtiqueta = (e) => (!e ? "" : /livre/i.test(e) ? " mod-livre" : " mod-credito");
+const icoDoModulo = (m) => (m.tipo === "zero-delay" ? "controle" : m.tipo === "geral" ? "documento" : "chip");
+
+function portasHtml(t, i) {
+  const chips = [`<span class="chip chip-azul">${ico("controle")}${plural(t.itens.length, "borne", "bornes")}</span>`,
+    `<span class="chip" data-dica="É a ordem em que o jogo pede cada botão na configuração dos botões da placa">na ordem que o jogo pede</span>`];
+  if (t.de && t.de.length) chips.push(`<span class="chip chip-amarelo" data-dica="Esta tabela é só desta versão do jogo">${esc(t.de.join(", "))}</span>`);
+  const onde = (t.local ? t.local + "/" : "") + t.arquivo;
+  return `<article class="diag-sketch vidro" style="animation-delay:${Math.min(i, 8) * 40}ms">
+    <div class="diag-sketch-topo">
+      <span class="cartao-ico">${ico("controle")}</span>
+      <div><h4>Bornes da placa de botões</h4><p data-dica="${esc(onde)}" data-so-cortado>${esc(onde)}</p></div>
+      <button class="btn btn-fantasma btn-pequeno" data-acao="pasta" data-id="${esc(t.id)}" data-dica="Mostra o arquivo do jogo de onde esta tabela saiu">${ico("pasta")}Mostrar na pasta</button>
+    </div>
+    <div class="diag-chips">${chips.join("")}</div>
+    <div class="diag-pinos">${t.itens.map((p, n) => `
+      <div class="pino${p.opcional ? " opcional" : ""}" data-dica="${esc([p.porta ? "Borne " + p.porta : "O jogo aprende o borne na configuração", p.funcao, p.obs, p.opcional ? "opcional" : "", "no jogo: " + p.acao].filter(Boolean).join(" — "))}">
+        <span class="pino-num borne">${esc(p.porta || `${n + 1}º`)}</span>
+        <span class="pino-txt"><b>${esc(p.funcao)}</b>${p.obs ? `<small>${esc(p.obs)}</small>` : ""}</span>
+        ${p.opcional ? `<span class="pino-placa">opcional</span>` : ""}</div>`).join("")}</div>
+  </article>`;
+}
+
+// As seções de um módulo (ou do jogo inteiro, quando a montagem é de um jeito só: chave = null).
+function conteudoDoModulo(j, chave) {
+  const do_modulo = (x) => chave === null || x.modulo === chave;
+  const desenhos = j.desenhos.filter(do_modulo), portas = (j.portas || []).filter(do_modulo);
+  const sketches = j.sketches.filter(do_modulo), outros = j.outros.filter(do_modulo);
+  const principais = sketches.filter((k) => !k.teste), testes = sketches.filter((k) => k.teste);
+  const partes = [];
+  if (desenhos.length) {
+    partes.push(`<section><h3 class="diag-sec">${ico("imagem")}Desenhos de ligação</h3><div class="diag-grade">` +
+      desenhos.map((d, i) => `
+        <figure class="diag-desenho${d.gerado ? " gerado" : ""}" style="animation-delay:${Math.min(i, 10) * 35}ms">
+          <button class="diag-img" data-acao="ver" data-indice="${j.desenhos.indexOf(d)}" aria-label="Ampliar ${esc(d.titulo)}">
+            <img src="/diagrama/${esc(d.id)}" alt="" loading="lazy" draggable="false"><span class="diag-lupa">${ico("ampliar")}</span>
+            ${d.gerado ? `<span class="diag-selo" data-dica="O jogo ainda não trazia este desenho: o Gerador desenhou no mesmo padrão, só com o que está no código">desenho do Gerador</span>` : ""}</button>
+          <figcaption class="diag-legenda">
+            <span class="diag-legenda-txt"><b data-dica="${esc(d.titulo)}" data-so-cortado>${esc(d.titulo)}</b>
+              <small${d.de && d.de.length ? ' class="diag-de"' : ""}>${esc(d.de && d.de.length ? "só " + d.de.join(", ") : d.gerado ? "tirado do código do jogo" : d.local || "na raiz do jogo")}</small></span>
+            <span class="diag-botoes">${(d.extras || []).map((x) =>
+              `<button class="diag-mini" data-acao="abrir" data-id="${esc(x.id)}" data-dica="${x.rotulo === "PDF" ? "Abrir o PDF (bom para imprimir)" : "Abrir fora do Gerador"}">${esc(x.rotulo)}</button>`).join("")}
+              ${d.gerado ? `<button class="diag-mini" data-acao="abrir" data-id="${esc(d.id)}" data-dica="Abrir no navegador (bom para imprimir)">Abrir</button>` : ""}
+              <button class="diag-mini" data-acao="pasta" data-id="${esc(d.id)}" data-dica="Mostrar o arquivo na pasta" aria-label="Mostrar o arquivo na pasta">${ico("pasta")}</button></span>
+          </figcaption>
+        </figure>`).join("") + `</div></section>`);
+  }
+  if (portas.length) {
+    partes.push(`<section><h3 class="diag-sec">${ico("controle")}Placa de botões: função de cada borne</h3>` + portas.map(portasHtml).join("") + `</section>`);
+  }
+  if (sketches.length) {
+    partes.push(`<section><h3 class="diag-sec">${ico("chip")}Programa da placa e pinos</h3>` +
+      principais.map(sketchHtml).join("") +
+      (testes.length ? `<details class="diag-testes"${principais.length ? "" : " open"}><summary>${plural(testes.length, "programa de teste", "programas de teste")} (bancada)${ico("seta-baixo")}</summary>${testes.map(sketchHtml).join("")}</details>` : "") +
+      `</section>`);
+  }
+  if (outros.length) {
+    const icone = { "Vídeo": "olho", "Página": "abrir", "PDF": "documento", "Texto": "documento" };
+    partes.push(`<section><h3 class="diag-sec">${ico("documento")}Instruções e outros arquivos</h3><div class="diag-outros">` +
+      outros.map((o) => `
+        <button class="diag-outro" data-acao="abrir" data-id="${esc(o.id)}" data-dica="Abrir ${esc(o.arquivo)}">
+          ${ico(icone[o.tipo] || "documento")}<span><b>${esc(o.titulo)}</b><small>${esc(o.tipo)} · ${esc(o.local || "na raiz do jogo")}${o.de && o.de.length ? " · só " + esc(o.de.join(", ")) : ""}</small></span>${ico("abrir")}
+        </button>`).join("") + `</div></section>`);
+  }
+  return partes.join("");
+}
+
 function desenharJogoDoDiagrama() {
   const dados = diag.dados;
   const alvo = $("#diag-conteudo");
@@ -882,38 +952,29 @@ function desenharJogoDoDiagrama() {
     return;
   }
   const principais = j.sketches.filter((k) => !k.teste), testes = j.sketches.filter((k) => k.teste);
+  const modulos = j.modulos || [];
   const partes = [`<div class="diag-topo"><h2>${esc(j.titulo)}</h2>
     ${j.desenhos.length ? `<span class="chip chip-azul">${ico("imagem")}${plural(j.desenhos.length, "desenho", "desenhos")}</span>` : ""}
     ${principais.length ? `<span class="chip chip-verde">${ico("chip")}${plural(principais.length, "programa de placa", "programas de placa")}</span>` : ""}
     ${testes.length ? `<span class="chip" data-dica="Programas pequenos, só para testar uma peça na bancada">${plural(testes.length, "de teste", "de teste")}</span>` : ""}</div>`];
-  if (j.desenhos.length) {
-    partes.push(`<section><h3 class="diag-sec">${ico("imagem")}Desenhos de ligação</h3><div class="diag-grade">` +
-      j.desenhos.map((d, i) => `
-        <figure class="diag-desenho" style="animation-delay:${Math.min(i, 10) * 35}ms">
-          <button class="diag-img" data-acao="ver" data-indice="${i}" aria-label="Ampliar ${esc(d.titulo)}">
-            <img src="/diagrama/${esc(d.id)}" alt="" loading="lazy" draggable="false"><span class="diag-lupa">${ico("ampliar")}</span></button>
-          <figcaption class="diag-legenda">
-            <span class="diag-legenda-txt"><b data-dica="${esc(d.titulo)}" data-so-cortado>${esc(d.titulo)}</b>
-              <small${d.de && d.de.length ? ' class="diag-de"' : ""}>${esc(d.de && d.de.length ? "só " + d.de.join(", ") : d.local || "na raiz do jogo")}</small></span>
-            <span class="diag-botoes">${(d.extras || []).map((x) =>
-              `<button class="diag-mini" data-acao="abrir" data-id="${esc(x.id)}" data-dica="${x.rotulo === "PDF" ? "Abrir o PDF (bom para imprimir)" : "Abrir fora do Gerador"}">${esc(x.rotulo)}</button>`).join("")}
-              <button class="diag-mini" data-acao="pasta" data-id="${esc(d.id)}" data-dica="Mostrar o arquivo na pasta" aria-label="Mostrar o arquivo na pasta">${ico("pasta")}</button></span>
-          </figcaption>
-        </figure>`).join("") + `</div></section>`);
-  }
-  if (j.sketches.length) {
-    partes.push(`<section><h3 class="diag-sec">${ico("chip")}Programa da placa e pinos</h3>` +
-      principais.map(sketchHtml).join("") +
-      (testes.length ? `<details class="diag-testes"${principais.length ? "" : " open"}><summary>${plural(testes.length, "programa de teste", "programas de teste")} (bancada)${ico("seta-baixo")}</summary>${testes.map(sketchHtml).join("")}</details>` : "") +
-      `</section>`);
-  }
-  if (j.outros.length) {
-    const icone = { "Vídeo": "olho", "Página": "abrir", "PDF": "documento", "Texto": "documento" };
-    partes.push(`<section><h3 class="diag-sec">${ico("documento")}Instruções e outros arquivos</h3><div class="diag-outros">` +
-      j.outros.map((o) => `
-        <button class="diag-outro" data-acao="abrir" data-id="${esc(o.id)}" data-dica="Abrir ${esc(o.arquivo)}">
-          ${ico(icone[o.tipo] || "documento")}<span><b>${esc(o.titulo)}</b><small>${esc(o.tipo)} · ${esc(o.local || "na raiz do jogo")}${o.de && o.de.length ? " · só " + esc(o.de.join(", ")) : ""}</small></span>${ico("abrir")}
-        </button>`).join("") + `</div></section>`);
+  if (!modulos.length) {
+    partes.push(conteudoDoModulo(j, null));
+  } else {
+    // a mesma máquina montada de mais de um jeito: um bloco por módulo, com um atalho para cada
+    if (!modulos.some((m) => m.chave === diag.modulo[j.slug])) delete diag.modulo[j.slug];
+    const escolhido = diag.modulo[j.slug] || "";
+    partes.push(`<div class="diag-mods" role="tablist">
+      <button class="diag-mod${escolhido ? "" : " ativo"}" data-acao="modulo" data-modulo="">${ico("grade")}<span><b>Tudo</b><small>${plural(modulos.length, "parte", "partes")} da montagem</small></span></button>` +
+      modulos.map((m) => `
+      <button class="diag-mod${m.chave === escolhido ? " ativo" : ""}${classeDaEtiqueta(m.etiqueta)}" data-acao="modulo" data-modulo="${esc(m.chave)}" data-dica="${esc(m.resumo)}">
+        ${ico(icoDoModulo(m))}<span><b>${esc(m.titulo)}</b><small>${esc(m.etiqueta || (m.tipo === "geral" ? "para a máquina toda" : m.tipo === "zero-delay" ? "placa de botões" : "programa de placa"))}</small></span></button>`).join("") + `</div>`);
+    for (const m of modulos) {
+      if (escolhido && m.chave !== escolhido) continue;
+      partes.push(`<section class="diag-bloco${classeDaEtiqueta(m.etiqueta)}">
+        <header class="diag-bloco-topo"><span class="cartao-ico">${ico(icoDoModulo(m))}</span>
+          <div><h3>${esc(m.titulo)}${m.etiqueta ? `<span class="etiqueta">${esc(m.etiqueta)}</span>` : ""}</h3>${m.resumo ? `<p>${esc(m.resumo)}</p>` : ""}</div></header>
+        ${conteudoDoModulo(j, m.chave)}</section>`);
+    }
   }
   alvo.innerHTML = partes.join("");
   alvo.scrollTop = 0;
@@ -936,6 +997,10 @@ $("#diag-conteudo").addEventListener("click", (e) => {
   const b = e.target.closest("[data-acao]");
   if (!b) return;
   if (b.dataset.acao === "ver") return void abrirVisor(Number(b.dataset.indice));
+  if (b.dataset.acao === "modulo") {
+    if (b.dataset.modulo) diag.modulo[diag.jogo] = b.dataset.modulo; else delete diag.modulo[diag.jogo];
+    return void desenharJogoDoDiagrama();
+  }
   abrirDiagrama(b.dataset.id, b.dataset.acao === "pasta");
 });
 
@@ -950,7 +1015,7 @@ function abrirVisor(indice) {
   const jogo = (diag.dados.jogos || []).find((x) => x.slug === diag.jogo);
   $("#visor").classList.remove("ampliado");
   $("#visor-titulo").textContent = d.titulo;
-  $("#visor-sub").textContent = `${jogo ? jogo.titulo : ""}${lista.length > 1 ? ` · ${visor.indice + 1} de ${lista.length}` : ""}`;
+  $("#visor-sub").textContent = `${jogo ? jogo.titulo : ""}${d.gerado ? " · desenho do Gerador, tirado do código" : ""}${lista.length > 1 ? ` · ${visor.indice + 1} de ${lista.length}` : ""}`;
   $("#visor-acoes").innerHTML = (d.extras || []).map((x) =>
     `<button class="btn btn-fantasma btn-pequeno" data-id="${esc(x.id)}">${ico(x.rotulo === "PDF" ? "documento" : "abrir")}${x.rotulo === "PDF" ? "Abrir o PDF" : "Abrir " + esc(x.rotulo.toLowerCase())}</button>`).join("") +
     `<button class="btn btn-fantasma btn-pequeno" data-id="${esc(d.id)}" data-pasta="1">${ico("pasta")}Mostrar na pasta</button>`;

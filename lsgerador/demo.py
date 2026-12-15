@@ -6,9 +6,12 @@ qualquer coisa, os jogos são de exemplo e o GERAR só faz de conta.
 """
 from __future__ import annotations
 
+import shutil
 import threading
 import time
 
+from . import desenho
+from .diagramas import ler_sketch
 from .nucleo import PASSOS_GERAR, Nucleo, resumo_da_conferencia, rotulo_plataforma
 from .site import ErroSite
 from .util import Cancelado, ErroGerador
@@ -51,58 +54,62 @@ for _jogo in JOGOS:   # cada jogo de exemplo no "repositório" dele (é assim qu
     for _variante in _jogo["variantes"]:
         _variante["repo"] = f"exemplo/{_jogo['slug']}"
 
-#: Eletrônica de exemplo (página Diagramas): nome do programa, placa e (pino, valor, para que serve).
+#: Eletrônica de exemplo (página Diagramas): pasta, nome do programa, (pino, valor, para que serve) e
+#: se o "jogo" já traz o desenho (quando não traz, é o Gerador que desenha, como nos jogos de verdade).
+_PISTA = [("SENSOR_1_PINO", "2", "sensor da pista, esquerda"), ("SENSOR_2_PINO", "3", "sensor da pista, centro"),
+          ("SENSOR_3_PINO", "4", "sensor da pista, direita"), ("LED_PINO", "6", "fita de LED (DIN)")]
+_PAINEL = [("START_PINO", "A1", "botão START"), ("FICHA_PINO", "A2", "moedeiro")]
 _ELETRONICA = {
-    "strike-kids": ("strike_kids", "", [
-        ("SENSOR_1_PINO", "2", "sensor do pino 1"), ("SENSOR_2_PINO", "3", "sensor do pino 2"),
-        ("SENSOR_3_PINO", "4", "sensor do pino 3"), ("LED_PINO", "6", "fita de LED (DIN)"),
-        ("RELE_PINO", "8", "relé da cancela"), ("START_PINO", "A1", "botão START"),
-        ("FICHA_PINO", "A2", "noteiro / ficheiro")]),
-    "slam-arena": ("slam_arena", "", [
+    "strike-kids": [
+        ("arduino/1_RELE_principal", "strike_kids_rele", _PISTA + [("RELE_PINO", "8", "relé da cancela")] + _PAINEL,
+         True),
+        ("arduino/2_PONTE_H", "strike_kids_ponte_h",
+         _PISTA + [("PONTE_IN1", "10", "ponte H, motor da cancela"), ("PONTE_IN2", "12", "ponte H, motor da cancela")]
+         + _PAINEL, True)],
+    "slam-arena": [("arduino", "slam_arena", [
         ("PINO_FITA_1", "2", "fita de LED da tabela"), ("PINO_FITA_2", "3", "fita de LED do aro"),
-        ("PINO_SENSOR", "4", "sensor da cesta")]),
-    "grid-blast": ("grid_blast_mesa", "esp32", [
+        ("PINO_SENSOR", "4", "sensor da cesta")], False)],
+    "grid-blast": [("esp32", "grid_blast_mesa", [
         ("PINO_SDA", "21", "sensores de toque (I2C)"), ("PINO_SCL", "22", "sensores de toque (I2C)"),
-        ("PINO_SAIDA_1", "25", "fita de LED, 1º pedaço"), ("PINO_SAIDA_2", "26", "fita de LED, 2º pedaço")]),
+        ("PINO_SAIDA_1", "25", "fita de LED, 1º pedaço"), ("PINO_SAIDA_2", "26", "fita de LED, 2º pedaço")], False)],
 }
-
-
-def _desenho_de_exemplo(titulo, placa, pinos) -> str:
-    """Um desenho de ligação simples (SVG) para a demonstração."""
-    alto = 150 + 46 * len(pinos)   # sobra embaixo para o nome da placa
-    linhas = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 {alto}" font-family="Segoe UI,Arial,sans-serif">',
-              f'<rect width="760" height="{alto}" fill="#f4f6fb"/>',
-              f'<text x="32" y="44" font-size="24" font-weight="700" fill="#10214d">{titulo}</text>',
-              f'<rect x="32" y="70" width="190" height="{alto - 100}" rx="14" fill="#0d7a8a"/>',
-              f'<text x="127" y="{alto - 44}" font-size="18" font-weight="700" fill="#fff" text-anchor="middle">{placa}</text>']
-    cores = ["#e63946", "#f4a261", "#2a9d8f", "#457b9d", "#8338ec", "#ff006e", "#3a86ff"]
-    for i, (_nome, valor, serve) in enumerate(pinos):
-        y, cor = 104 + 46 * i, cores[i % len(cores)]
-        rotulo = valor if valor.startswith("A") else ("GPIO " if placa == "ESP32" else "D") + valor
-        linhas += [f'<circle cx="222" cy="{y}" r="7" fill="#ffd23f"/>',
-                   f'<text x="204" y="{y + 6}" font-size="16" font-weight="700" fill="#fff" text-anchor="end">{rotulo}</text>',
-                   f'<path d="M229 {y} H470" stroke="{cor}" stroke-width="5" fill="none" stroke-linecap="round"/>',
-                   f'<rect x="470" y="{y - 17}" width="258" height="34" rx="9" fill="#fff" stroke="{cor}" stroke-width="2.5"/>',
-                   f'<text x="484" y="{y + 6}" font-size="15" fill="#10214d">{serve}</text>']
-    return "\n".join(linhas + ["</svg>"]) + "\n"
+#: A tabela dos botões da placa Zero Delay, do jeito que os jogos declaram.
+_BOTOES = {"strike-kids": [("input_start", "STR  ·  START"), ("input_z", "QUADRADO  ·  JOGADA ESQUERDA"),
+                           ("input_c", "BOLINHA  ·  CENTRO"), ("input_b", "R1  ·  JOGADA DIREITA"),
+                           ("input_credit", "SELECT  ·  CRÉDITO"), ("input_teste", "R2  ·  CONFIGURAÇÃO")]}
 
 
 def criar_eletronica_de_exemplo(pastas):
     """Põe na pasta do demo o que a página Diagramas mostra (como se os jogos já estivessem baixados)."""
-    for slug, (nome, pasta, pinos) in _ELETRONICA.items():
+    titulos = {j["slug"]: j["titulo"] for j in JOGOS}
+    for slug, programas in _ELETRONICA.items():
         obra = pastas.obras / f"exemplo-{slug}-{'0' * 12}"
-        base = obra / (pasta or "arduino")
-        placa = "ESP32" if pasta == "esp32" else "Arduino Nano"
+        shutil.rmtree(obra, ignore_errors=True)
         try:
-            (base / nome).mkdir(parents=True, exist_ok=True)
-            largura = max(len(n) for n, _, _ in pinos)
-            sketch = ["// Programa de exemplo (demonstração do Gerador).", "#include <Adafruit_NeoPixel.h>", ""]
-            sketch += [f"#define {n.ljust(largura)} {v}   // {s}" for n, v, s in pinos]
-            sketch += ["", "void setup() {", "  Serial.begin(115200);" if pasta == "esp32" else "  Serial.begin(9600);",
-                       "}", "", "void loop() {}", ""]
-            (base / nome / f"{nome}.ino").write_text("\n".join(sketch), encoding="utf-8")
-            (base / f"ligacao_{nome}.svg").write_text(
-                _desenho_de_exemplo(f"Ligação — {nome.replace('_', ' ')}", placa, pinos), encoding="utf-8")
+            for pasta, nome, pinos, com_desenho in programas:
+                base = obra / pasta
+                (base / nome).mkdir(parents=True, exist_ok=True)
+                largura = max(len(n) for n, _, _ in pinos)
+                sketch = ["// Programa de exemplo (demonstração do Gerador).", "#include <Adafruit_NeoPixel.h>", ""]
+                sketch += [f"#define {n.ljust(largura)} {v}   // {s}" for n, v, s in pinos]
+                sketch += ["", "void setup() {", "  Serial.begin(115200);" if "esp32" in pasta else "  Serial.begin(9600);",
+                           "}", "", "void loop() {}", ""]
+                texto = "\n".join(sketch)
+                (base / nome / f"{nome}.ino").write_text(texto, encoding="utf-8")
+                if com_desenho:
+                    programa = ler_sketch(texto, f"{pasta}/{nome}/{nome}.ino")
+                    programa.update(nome=nome, arquivo=f"{nome}.ino")
+                    (base / f"ligacao_{nome}.svg").write_text(
+                        desenho.prancha_da_placa(titulos.get(slug, slug), programa, "", f"{pasta}/{nome}/{nome}.ino"),
+                        encoding="utf-8")
+                    (base / "LEIA-ME.txt").write_text("Exemplo: o passo a passo desta montagem.\n", encoding="utf-8")
+            if slug in _BOTOES:
+                (obra / "autoload").mkdir(parents=True, exist_ok=True)
+                linhas = ["## Os comandos do jogo vêm da placa Zero Delay.", "const SEQUENCIA: Array = ["]
+                linhas += [f'\t["{acao}", "{rotulo}"],' for acao, rotulo in _BOTOES[slug]]
+                (obra / "autoload" / "ArcadeControls.gd").write_text("\n".join(linhas + ["]", ""]), encoding="utf-8")
+                (obra / "arduino").mkdir(parents=True, exist_ok=True)
+                (obra / "arduino" / "LEIA-ME.txt").write_text("Exemplo: qual montagem escolher.\n", encoding="utf-8")
             (obra / ".lsgerador_extraido").write_text("0" * 40, encoding="utf-8")
         except OSError:
             pass

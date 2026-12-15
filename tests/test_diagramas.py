@@ -3,16 +3,35 @@
 Tudo em pastas temporárias, com arquivos de mentira no formato dos repositórios de verdade.
 """
 import os
+import random
 import time
 import unittest
+import xml.dom.minidom
 from pathlib import Path
 
 from ajuda import CasoComPasta
 
-from lsgerador.diagramas import Diagramas, ler_sketch, titulo_legivel, varrer
+from lsgerador import desenho
+from lsgerador.diagramas import (CREDITO, LIVRE, Diagramas, ler_controles, ler_sketch, tem_cancela, titulo_legivel,
+                                 varrer)
 from lsgerador.fonte import MARCA_OK
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"\0" * 32
+VAZIO = {"desenhos": [], "sketches": [], "outros": [], "portas": [], "modulos": []}
+BOTOES = """## Os comandos do jogo vêm da PLACA ZERO DELAY.
+const OUTRA = [1, 2]
+## A sequência do assistente: ação, nome na tela.
+const SEQUENCIA: Array = [
+\t["input_start", "STR  ·  START"],
+\t["input_z", "QUADRADO  ·  JOGADA ESQUERDA"],   # comentário no meio não atrapalha
+\t["input_credit", "SELECT  ·  CRÉDITO"],
+\t["input_teste", "R2  ·  CONFIGURAÇÃO"],
+]
+const DEPOIS = ["input_x", "NÃO É DA TABELA"]
+"""
+RELE = "#define SENSOR_1_PINO 2\n#define RELE_PINO 8  // relé da cancela\n#define FICHA_PINO A2\n"
+PONTE = "#define SENSOR_1_PINO 2\n#define PONTE_IN1 10\n#define FICHA_PINO A2\n"
+LEDS = "#include <Adafruit_NeoPixel.h>\n#define LED_PINO 6\n#define START_PINO 2\nvoid setup(){Serial.begin(9600);}\n"
 
 
 def criar(raiz: Path, arquivos: dict) -> Path:
@@ -170,19 +189,57 @@ class TestVarrer(CasoComPasta):
             "backup_2024/arduino/ligacao.png": PNG, "android/build/arduino/ligacao.png": PNG,
             "node_modules/x/diagrama.png": PNG, "backup_2024/velho/velho.ino": "#define PINO_X 2\n",
         })
-        self.assertEqual(varrer(raiz), {"desenhos": [], "sketches": [], "outros": []})
+        self.assertEqual(varrer(raiz), VAZIO)
 
     def test_arquivo_vazio_nao_aparece(self):
         raiz = self.jogo({"arduino/ligacao.png": b"", "arduino/placa/placa.ino": "", "arduino/LEIA.txt": ""})
-        self.assertEqual(varrer(raiz), {"desenhos": [], "sketches": [], "outros": []})
+        self.assertEqual(varrer(raiz), VAZIO)
 
     def test_ordem_natural_dos_desenhos(self):
         raiz = self.jogo({f"docs/MONTAGEM_{n}.png": PNG for n in (10, 2, 1)})
         self.assertEqual([d["titulo"] for d in varrer(raiz)["desenhos"]], ["Montagem 1", "Montagem 2", "Montagem 10"])
 
     def test_pasta_sem_nada_ou_que_nao_existe(self):
-        self.assertEqual(varrer(self.jogo({"main.gd": "x"})), {"desenhos": [], "sketches": [], "outros": []})
-        self.assertEqual(varrer(self.tmp / "nao-existe"), {"desenhos": [], "sketches": [], "outros": []})
+        self.assertEqual(varrer(self.jogo({"main.gd": "x"})), VAZIO)
+        self.assertEqual(varrer(self.tmp / "nao-existe"), VAZIO)
+
+    def test_tabela_de_botoes_do_jogo(self):
+        raiz = self.jogo({"autoload/ArcadeControls.gd": BOTOES, "addons/x/outro.gd": BOTOES.replace("STR", "ADDON"),
+                          "scripts/segundo.gd": BOTOES.replace("STR", "SEGUNDO")})
+        portas = varrer(raiz)["portas"]
+        self.assertEqual(len(portas), 1)                          # a do autoload/ vale; addons/ nem é lido
+        self.assertEqual((portas[0]["arquivo"].name, portas[0]["local"]), ("ArcadeControls.gd", "autoload"))
+        self.assertEqual(portas[0]["itens"][0]["porta"], "STR")
+
+    def test_cada_arquivo_cai_no_modulo_dele(self):
+        raiz = self.jogo({
+            "arduino/LEIA-ME.txt": "qual escolher",
+            "arduino/1_RELE_principal/ligacao_arduino_rele.png": PNG,
+            "arduino/1_RELE_principal/strike_kids_rele/strike_kids_rele.ino": RELE,
+            "arduino/2_PONTE_H/LEIA-ME_PONTE_H.txt": "passo a passo",
+            "arduino/2_PONTE_H/strike_kids_ponte_h/strike_kids_ponte_h.ino": PONTE,
+            "arduino/2_PONTE_H/teste_motor/teste_motor.ino": "#define PINO_X 3\n",
+            "docs/ZERO_DELAY_BOLICHE.png": PNG, "docs/foto_da_montagem.png": PNG})
+        r = varrer(raiz)
+        self.assertEqual([(m["chave"], m["titulo"], m["raiz"]) for m in r["modulos"]], [
+            ("placa:strike_kids_rele", "Arduino · Relé principal", "arduino/1_RELE_principal"),
+            ("placa:strike_kids_ponte_h", "Arduino · Ponte H", "arduino/2_PONTE_H")])
+        self.assertEqual({d["titulo"]: d["modulo"] for d in r["desenhos"]}, {
+            "Ligação Arduino relé": "placa:strike_kids_rele", "Zero delay boliche": "zero-delay",
+            "Foto da montagem": "geral"})
+        self.assertEqual({o["titulo"]: o["modulo"] for o in r["outros"]},
+                         {"Leia-me": "geral", "Leia-me ponte H": "placa:strike_kids_ponte_h"})
+        self.assertEqual({s["nome"]: s["modulo"] for s in r["sketches"]}, {
+            "Strike kids relé": "placa:strike_kids_rele", "Strike kids ponte H": "placa:strike_kids_ponte_h",
+            "Teste motor": "placa:strike_kids_ponte_h"})
+
+    def test_um_programa_so_o_modulo_e_a_pasta_de_cima(self):
+        raiz = self.jogo({"esp32/mesa/mesa.ino": "#define PINO_SDA 21\n", "esp32/mesa_teste/mesa_teste.ino": "x",
+                          "esp32/mesa_teste/ligacao.png": PNG})
+        r = varrer(raiz)
+        self.assertEqual([(m["chave"], m["titulo"], m["raiz"]) for m in r["modulos"]],
+                         [("placa:mesa", "ESP32 · Mesa", "esp32")])
+        self.assertEqual((r["desenhos"][0]["modulo"], r["desenhos"][0]["de_teste"]), ("placa:mesa", True))
 
 
 class CasoDiagramas(CasoComPasta):
@@ -213,7 +270,7 @@ class TestCatalogo(CasoDiagramas):
         r = self.d.montar([self.jogo()])
         self.assertEqual(r["jogos"][0]["baixado"], False)
         self.assertEqual(r["jogos"][0]["tem"], False)
-        self.assertEqual(r["resumo"], {"com": 0, "desenhos": 0, "sketches": 0, "faltam": 1})
+        self.assertEqual(r["resumo"], {"com": 0, "desenhos": 0, "gerados": 0, "sketches": 0, "faltam": 1})
 
     def test_jogo_baixado_sem_placa(self):
         self.obra("bochino693-jogo", "a" * 12, {"project.godot": "x"})
@@ -238,7 +295,8 @@ class TestCatalogo(CasoDiagramas):
             self.assertRegex(item["id"], r"^[0-9a-f]{24}$")
             self.assertNotIn("digital", item)
         self.assertNotIn(str(self.tmp), repr(r))        # nenhum caminho do disco vai para a tela
-        self.assertEqual(r["resumo"], {"com": 1, "desenhos": 1, "sketches": 1, "faltam": 0})
+        self.assertEqual(r["resumo"], {"com": 1, "desenhos": 1, "gerados": 0, "sketches": 1, "faltam": 0})
+        self.assertEqual((j["modulos"], j["portas"], desenho["modulo"], desenho["gerado"]), ([], [], "", False))
 
     def test_programa_de_bancada_nao_conta_como_programa_do_jogo(self):
         self.obra("bochino693-jogo", "a" * 12, {
@@ -271,7 +329,7 @@ class TestCatalogo(CasoDiagramas):
         j = self.d.montar([self.jogo(variantes=(("Bochino693/beta700", "grid_blast/godot", "TV Box"),))])["jogos"][0]
         self.assertEqual([s["nome"] for s in j["sketches"]], ["Mesa"])
         self.assertEqual(j["sketches"][0]["pinos"][0]["pino"], "GPIO 21")
-        self.assertEqual(j["desenhos"], [])
+        self.assertEqual([(d["titulo"], d["gerado"]) for d in j["desenhos"]], [("Montagem: Mesa", True)])
 
     def test_mesmo_arquivo_em_dois_repositorios_aparece_uma_vez(self):
         comum = {"arduino/leds/leds.ino": "#define PINO_LED 6\n", "arduino/ligacao.png": PNG}
@@ -295,6 +353,236 @@ class TestCatalogo(CasoDiagramas):
         self.assertEqual(self.d.montar(None)["jogos"], [])
         j = self.d.montar([{"slug": "x", "titulo": "X", "variantes": []}])["jogos"][0]
         self.assertEqual((j["baixado"], j["tem"]), (False, False))
+
+
+class TestLerControles(unittest.TestCase):
+    def test_borne_e_funcao_na_ordem_do_jogo(self):
+        self.assertEqual([(p["acao"], p["porta"], p["funcao"], p["opcional"]) for p in ler_controles(BOTOES)], [
+            ("input_start", "STR", "START", False), ("input_z", "QUADRADO", "JOGADA ESQUERDA", False),
+            ("input_credit", "SELECT", "CRÉDITO", False), ("input_teste", "R2", "CONFIGURAÇÃO", False)])
+
+    def test_jogo_que_aprende_o_borne_e_passo_opcional(self):
+        texto = ('const SEQUENCIA := [\n\t["input_start", "START", true],\n'
+                 '\t["input_cesta", "SENSOR DA CESTA\\n(jogue uma bola na cesta)", true],\n'
+                 '\t["input_credito", "FICHA / MOEDEIRO\\n(opcional)", false],\n]\n')
+        self.assertEqual([(p["porta"], p["funcao"], p["obs"], p["opcional"]) for p in ler_controles(texto)], [
+            ("", "START", "", False), ("", "SENSOR DA CESTA", "jogue uma bola na cesta", False),
+            ("", "FICHA / MOEDEIRO", "opcional", True)])
+
+    def test_o_que_nao_e_tabela_de_botoes(self):
+        for texto in ("", "var SEQUENCIA = 3", 'const SEQUENCIA = [\n\t["input_so_um", "A"],\n]\n',
+                      'const SEQUENCIA = [1, 2, 3]\n', 'const SEQUENCIA = [\n\t["a", "b"], ["c", "d"]\n'):
+            self.assertEqual(ler_controles(texto), [], texto)
+
+    def test_programa_de_maquina_de_credito(self):
+        self.assertTrue(tem_cancela(ler_sketch(RELE)))
+        self.assertTrue(tem_cancela(ler_sketch(PONTE)))
+        self.assertFalse(tem_cancela(ler_sketch(LEDS)))                                   # sem cancela
+        self.assertFalse(tem_cancela(ler_sketch("#define RELE_PINO 8\n")))                # cancela sem moedeiro
+        self.assertFalse(tem_cancela({}))
+
+
+class TestDesenho(unittest.TestCase):
+    PROGRAMA = {"nome": "Placa", "arquivo": "placa.ino", "placa": "Arduino", "serial": "9600", "firmware": "3",
+                "bibliotecas": ["Adafruit_NeoPixel"], "pinos": ler_sketch(RELE + "#define LED_PINO 6\n")["pinos"]}
+
+    def conferir(self, svg):
+        """É um SVG bem formado e sem nada de fora (script, link, imagem, fonte)."""
+        xml.dom.minidom.parseString(svg)
+        self.assertTrue(svg.startswith("<svg "))
+        for proibido in ("<script", "href", "<image", "@font-face", "<foreignObject", "url(http", "javascript:"):
+            self.assertNotIn(proibido, svg)
+        return svg
+
+    def test_prancha_da_placa_traz_os_pinos_do_programa(self):
+        svg = self.conferir(desenho.prancha_da_placa("Jogo & Cia <1>", self.PROGRAMA, "Máquina de crédito",
+                                                     "arduino/placa/placa.ino"))
+        for trecho in ("JOGO &amp; CIA &lt;1&gt; · MONTAGEM DO ARDUINO", "MÁQUINA DE CRÉDITO", "ARDUINO NANO",
+                       "TABELA DE PINOS", "sinal → D2", "sinal → D8", "sinal → A2", "sinal → D6", "placa.ino",
+                       "Adafruit_NeoPixel", "serial a 9600", "firmware 3"):
+            self.assertIn(trecho, svg)
+
+    def test_esp32_e_pino_fora_do_nano_usam_a_placa_pelo_nome(self):
+        esp = {**self.PROGRAMA, "placa": "ESP32", "pinos": ler_sketch("#define PINO_SDA 21\n", "esp32/x.ino")["pinos"]}
+        svg = self.conferir(desenho.prancha_da_placa("Jogo", esp))
+        self.assertIn("MONTAGEM DO ESP32", svg)
+        self.assertIn("sinal → GPIO 21", svg)
+        self.assertNotIn("ARDUINO NANO", svg)
+        mega = {**self.PROGRAMA, "pinos": ler_sketch("#define PINO_MOTOR 44\n")["pinos"]}
+        svg = self.conferir(desenho.prancha_da_placa("Jogo", mega))
+        self.assertIn("sinal → D44", svg)
+        self.assertNotIn("ARDUINO NANO", svg)
+
+    def test_pino_que_so_vale_em_outra_placa_fica_so_na_tabela(self):
+        texto = "#if defined(__AVR_ATmega2560__)\n#define SERVO_PINO 11\n#else\n#define SERVO_PINO 9\n#endif\n"
+        svg = self.conferir(desenho.prancha_da_placa("Jogo", {**self.PROGRAMA, "pinos": ler_sketch(texto)["pinos"]}))
+        self.assertIn("sinal → D9", svg)
+        self.assertNotIn("sinal → D11", svg)
+        self.assertIn("Servo (no Mega)", svg)
+
+    def test_programa_sem_pino_e_com_muitos_pinos_nao_quebram(self):
+        self.conferir(desenho.prancha_da_placa("Jogo", {"nome": "x", "pinos": []}))
+        muitos = "".join(f"#define PINO_SENSOR_{i} {i}\n" for i in range(2, 14)) + \
+                 "".join(f"#define PINO_BOTAO_{i} A{i}\n" for i in range(8))
+        svg = self.conferir(desenho.prancha_da_placa("Jogo", {**self.PROGRAMA, "pinos": ler_sketch(muitos)["pinos"]}))
+        self.assertEqual(svg.count("sinal → "), 20)
+
+    def test_prancha_da_zero_delay(self):
+        portas = ler_controles(BOTOES)
+        svg = self.conferir(desenho.prancha_zero_delay("Strike Kids", portas, LIVRE, "autoload/ArcadeControls.gd",
+                                                       sem_credito=True))
+        for trecho in ("STRIKE KIDS · PLACA ZERO DELAY", "MÁQUINA SEMPRE LIVRE", "QUADRADO → JOGADA ESQUERDA",
+                       "SELECT → CRÉDITO", "só com moedeiro", "A ORDEM QUE O JOGO PEDE", "IMPORTANTE",
+                       "autoload/ArcadeControls.gd"):
+            self.assertIn(trecho, svg)
+        comum = self.conferir(desenho.prancha_zero_delay("Slam", [{"porta": "", "funcao": "START"},
+                                                                  {"porta": "", "funcao": "FICHA", "opcional": True}]))
+        self.assertNotIn("só com moedeiro", comum)
+        self.assertIn("o jogo aprende qual borne", comum)
+
+    def test_os_fios_nunca_se_cruzam(self):
+        """Cada fio: sobe do pino, anda deitado e sobe até o cartão. Nenhum trecho encosta em outro fio."""
+        sorteio = random.Random(7)
+        for _ in range(300):
+            n = sorteio.randint(1, 11)
+            pinos = sorted(sorteio.sample(range(400, 2000, 20), n))
+            passo = sorteio.choice([110, 160, 228])
+            inicio = sorteio.randint(40, max(40, 2360 - passo * n))
+            pontos = [(float(px), float(inicio + i * passo + 100)) for i, px in enumerate(pinos)]
+            alturas = desenho._rotas(pontos, 100.0, 0.0)
+            for i, (px, cx) in enumerate(pontos):
+                self.assertTrue(alturas[i] is None or 0.0 <= alturas[i] <= 100.0)
+                for k, (qx, dx) in enumerate(pontos):
+                    if k == i or alturas[k] is None:
+                        continue
+                    esq, dire = min(qx, dx), max(qx, dx)
+                    hi = alturas[i] if alturas[i] is not None else 0.0
+                    # o trecho em pé do pino i (de 100 até a altura dele) e o do cartão i (dela até 0)
+                    self.assertFalse(esq < px < dire and min(hi, 100.0) < alturas[k] < 100.0, (pontos, alturas))
+                    self.assertFalse(esq < cx < dire and 0.0 < alturas[k] < hi, (pontos, alturas))
+                    if alturas[i] is not None and k > i and abs(alturas[i] - alturas[k]) < 0.01:
+                        self.assertTrue(max(px, cx) < esq or dire < min(px, cx), (pontos, alturas))
+
+    def test_texto_comprido_e_cortado(self):
+        self.assertEqual(desenho.cortar("curto", 20, 500), "curto")
+        cortado = desenho.cortar("um texto bem comprido que não cabe", 20, 150)
+        self.assertTrue(cortado.endswith("…") and desenho.largura(cortado, 20) <= 150)
+        linhas = desenho.quebrar("palavra " * 30, 20, 300, linhas=3)
+        self.assertEqual(len(linhas), 3)
+        self.assertTrue(all(desenho.largura(x, 20) <= 300 for x in linhas))
+        self.assertEqual(desenho.cor_valida("javascript:x"), desenho.AZUL)
+
+
+class TestModulos(CasoDiagramas):
+    BOLICHE = {
+        "autoload/ArcadeControls.gd": BOTOES, "arduino/LEIA-ME.txt": "qual escolher",
+        "arduino/1_RELE_principal/ligacao_arduino_rele.png": PNG,
+        "arduino/1_RELE_principal/strike_kids_rele/strike_kids_rele.ino": RELE,
+        "arduino/2_PONTE_H/ligacao_arduino_ponte_h.png": PNG,
+        "arduino/2_PONTE_H/strike_kids_ponte_h/strike_kids_ponte_h.ino": PONTE}
+
+    def boliche(self, extra=None):
+        self.obra("bochino693-jogo", "a" * 12, {**self.BOLICHE, **(extra or {})})
+        return self.d.montar([self.jogo(titulo="Boliche")])["jogos"][0]
+
+    def test_boliche_sempre_livre_na_zero_delay_e_credito_no_arduino_com_cancela(self):
+        j = self.boliche()
+        self.assertEqual([(m["chave"], m["titulo"], m["etiqueta"]) for m in j["modulos"]], [
+            ("geral", "Vale para todas as montagens", ""),
+            ("zero-delay", "Placa Zero Delay", LIVRE),
+            ("placa:strike_kids_rele", "Arduino · Relé principal", CREDITO),
+            ("placa:strike_kids_ponte_h", "Arduino · Ponte H", CREDITO)])
+        self.assertTrue(all(m["resumo"] for m in j["modulos"]))
+        self.assertEqual([(t["arquivo"], t["modulo"], len(t["itens"])) for t in j["portas"]],
+                         [("ArcadeControls.gd", "zero-delay", 4)])
+        self.assertEqual(j["tem"], True)
+
+    def test_zero_delay_sem_desenho_ganha_a_prancha_no_padrao(self):
+        j = self.boliche()
+        gerados = [d for d in j["desenhos"] if d["gerado"]]
+        self.assertEqual([(d["titulo"], d["modulo"]) for d in gerados],
+                         [("Zero Delay: os bornes", "zero-delay")])
+        self.assertEqual([d["gerado"] for d in j["desenhos"]], [False, False, True])     # o feito à mão vem primeiro
+        caminho, tipo = self.d.imagem(gerados[0]["id"])
+        self.assertEqual((tipo, caminho.parent), ("image/svg+xml", (self.pastas.raiz / "diagramas").resolve()))
+        svg = caminho.read_text(encoding="utf-8")
+        xml.dom.minidom.parseString(svg)
+        for trecho in ("BOLICHE · PLACA ZERO DELAY", "MÁQUINA SEMPRE LIVRE", "QUADRADO → JOGADA ESQUERDA",
+                       "só com moedeiro", "autoload/ArcadeControls.gd · código aaaaaaa"):
+            self.assertIn(trecho, svg)
+        self.assertNotIn(str(self.tmp), svg)                         # nenhum caminho do disco no desenho
+
+    def test_jogo_que_ja_traz_o_desenho_da_zero_delay_nao_ganha_outro(self):
+        j = self.boliche({"docs/ZERO_DELAY_BOLICHE.png": PNG})
+        self.assertEqual([(d["titulo"], d["gerado"]) for d in j["desenhos"] if d["modulo"] == "zero-delay"],
+                         [("Zero delay boliche", False)])
+
+    def test_desenho_geral_do_jogo_vale_por_todos(self):
+        """Slam Arena: um desenho só, da máquina inteira -> o Gerador não desenha nada por cima."""
+        self.obra("bochino693-jogo", "a" * 12, {
+            "autoload/Controles.gd": BOTOES, "docs/diagrama_montagem.png": PNG, "arduino/leds/leds.ino": LEDS})
+        j = self.d.montar([self.jogo()])["jogos"][0]
+        self.assertEqual([d["gerado"] for d in j["desenhos"]], [False])
+        self.assertEqual([(m["chave"], m["etiqueta"]) for m in j["modulos"]],
+                         [("geral", ""), ("zero-delay", ""), ("placa:leds", "")])     # sem cancela: sem etiqueta
+        self.assertEqual(j["modulos"][2]["resumo"], "Liga: LED, Start.")
+
+    def test_programa_sem_desenho_ganha_a_prancha_e_o_de_teste_nao_conta(self):
+        self.obra("bochino693-jogo", "a" * 12, {
+            "esp32/mesa/mesa.ino": "#define PINO_SDA 21\n#include <WiFi.h>\n",
+            "esp32/mesa_teste/mesa_teste.ino": "#define PINO_TOQUE 4\n", "esp32/mesa_teste/ligacao_teste.png": PNG})
+        r = self.d.montar([self.jogo(titulo="Mesa")])
+        j = r["jogos"][0]
+        self.assertEqual(j["modulos"], [])                           # montagem de um jeito só: tudo junto
+        self.assertEqual([(d["titulo"], d["gerado"], d["modulo"]) for d in j["desenhos"]],
+                         [("Ligação teste", False, ""), ("Montagem: Mesa", True, "")])
+        self.assertEqual((r["resumo"]["desenhos"], r["resumo"]["gerados"]), (2, 1))
+        svg = self.d.imagem(j["desenhos"][1]["id"])[0].read_text(encoding="utf-8")
+        self.assertIn("sinal → GPIO 21", svg)
+        self.assertIn("REDE (Wi-Fi)", svg)
+
+    def test_programa_sem_pino_declarado_nao_ganha_desenho_vazio(self):
+        self.obra("bochino693-jogo", "a" * 12, {"arduino/x/x.ino": "void setup(){}\n"})
+        self.assertEqual(self.d.montar([self.jogo()])["jogos"][0]["desenhos"], [])
+
+    def test_codigo_novo_refaz_a_prancha_e_a_velha_sai_da_pasta(self):
+        self.obra("bochino693-jogo", "a" * 12, {"arduino/x/x.ino": "#define PINO_SENSOR 4\n"})
+        antes = self.d.montar([self.jogo()])["jogos"][0]["desenhos"][0]
+        de_novo = self.d.montar([self.jogo()])["jogos"][0]["desenhos"][0]
+        self.assertEqual(antes["id"], de_novo["id"])                 # não redesenha a cada pedido
+        pasta = self.pastas.raiz / "diagramas"
+        self.assertEqual(len(list(pasta.glob("*.svg"))), 1)
+        self.obra("bochino693-jogo", "b" * 12, {"arduino/x/x.ino": "#define PINO_SENSOR 5\n"})
+        depois = self.d.montar([self.jogo()])["jogos"][0]["desenhos"][0]
+        self.assertNotEqual(depois["id"], antes["id"])
+        self.assertIsNone(self.d.caminho(antes["id"]))
+        self.assertEqual(len(list(pasta.glob("*.svg"))), 1)
+        self.assertIn("sinal → D5", self.d.imagem(depois["id"])[0].read_text(encoding="utf-8"))
+
+    def test_prancha_apagada_da_pasta_e_refeita(self):
+        self.obra("bochino693-jogo", "a" * 12, {"arduino/x/x.ino": "#define PINO_SENSOR 4\n"})
+        d = self.d.montar([self.jogo()])["jogos"][0]["desenhos"][0]
+        self.d.imagem(d["id"])[0].unlink()
+        d = self.d.montar([self.jogo()])["jogos"][0]["desenhos"][0]
+        self.assertIsNotNone(self.d.imagem(d["id"]))
+
+    def test_arquivo_estranho_na_pasta_das_pranchas_nao_e_apagado(self):
+        pasta = self.pastas.raiz / "diagramas"
+        pasta.mkdir(parents=True)
+        (pasta / "meu-desenho.svg").write_text("<svg/>", encoding="utf-8")
+        self.obra("bochino693-jogo", "a" * 12, {"arduino/x/x.ino": "#define PINO_SENSOR 4\n"})
+        self.d.montar([self.jogo()])
+        self.assertTrue((pasta / "meu-desenho.svg").exists())
+
+    def test_tabela_diferente_em_cada_aparelho_diz_de_qual_e(self):
+        self.obra("bochino693-tvbox", "a" * 12, {"autoload/ArcadeControls.gd": BOTOES})
+        self.obra("bochino693-pc", "a" * 12, {"autoload/ArcadeControls.gd": BOTOES.replace("R2", "L3")})
+        j = self.d.montar([self.jogo(variantes=(("Bochino693/tvbox", "", "TV Box"), ("Bochino693/pc", "", "PC")))])
+        j = j["jogos"][0]
+        self.assertEqual(sorted((t["itens"][3]["porta"], tuple(t["de"])) for t in j["portas"]),
+                         [("L3", ("PC",)), ("R2", ("TV Box",))])
+        self.assertEqual(sorted(tuple(d["de"]) for d in j["desenhos"]), [("PC",), ("TV Box",)])
+        self.assertEqual(j["modulos"], [])                           # só a placa de botões: sem divisão
 
 
 class TestIds(CasoDiagramas):

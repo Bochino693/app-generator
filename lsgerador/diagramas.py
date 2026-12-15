@@ -1,10 +1,22 @@
 """Os diagramas de montagem da eletrônica (Arduino, ESP32, placa de botões) de cada jogo.
 
-Nada aqui é desenhado pelo Gerador nem vem do site: sai do CÓDIGO que ele já
-baixou (pasta obras/). Cada jogo guarda no próprio repositório os desenhos de
-ligação (png/svg/pdf), os programas da placa (.ino) e as instruções. Este
-módulo acha esses arquivos e, de cada programa, tira o MAPA DE PINOS (qual
-fio vai em qual pino), que é o que mais se consulta na bancada.
+Nada aqui vem do site: sai do CÓDIGO que o Gerador já baixou (pasta obras/).
+Cada jogo guarda no próprio repositório os desenhos de ligação (png/svg/pdf),
+os programas da placa (.ino) e as instruções. Este módulo acha esses arquivos
+e tira do código o que mais se consulta na bancada:
+
+  * de cada programa de placa, o MAPA DE PINOS (qual fio vai em qual pino);
+  * da configuração dos botões do jogo, a função de cada BORNE da placa
+    Zero Delay.
+
+A montagem de um jogo é separada em MÓDULOS (a placa Zero Delay, cada versão
+do Arduino, os LEDs...), porque a mesma máquina pode ser montada de mais de
+um jeito: máquina sempre livre (só a placa de botões) ou máquina de crédito
+(Arduino com moedeiro e cancela).
+
+O desenho feito à mão que o jogo traz vem sempre primeiro. Para o módulo que
+ainda não tem desenho, o Gerador desenha a prancha no MESMO padrão (desenho.py),
+só com o que está escrito no código.
 
 Por isso:
   * funciona sem internet (é o código já sincronizado);
@@ -17,11 +29,13 @@ mais nada: o pedido da tela nunca vira caminho de arquivo.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 import threading
 from pathlib import Path
 
+from . import VERSAO, desenho
 from .fonte import MARCA_OK, _nome_repo
 
 #: O que a tela mostra direto (imagem) e com que tipo o servidor entrega.
@@ -40,6 +54,7 @@ LIMITE_ARQUIVOS = 80_000          # repositório maior que isto: para de procura
 LIMITE_IMAGEM = 40 * 1024 * 1024
 LIMITE_SKETCH = 2 * 1024 * 1024
 LIMITE_TEXTO = 512 * 1024
+LIMITE_SCRIPT = 1024 * 1024
 
 _ACENTOS = {
     "ligacao": "ligação", "ligacoes": "ligações", "rele": "relé", "unica": "única", "botao": "botão",
@@ -240,6 +255,84 @@ def ler_sketch(texto: str, caminho: str = "") -> dict:
             "bibliotecas": bibliotecas, "pinos": pinos}
 
 
+# ====================================================================== os bornes da placa de botões
+_SEQUENCIA = re.compile(r"^const\s+SEQUENCIA\b[^=\n]*=\s*\[(.*?)^\]", re.S | re.M)
+_PASSO = re.compile(r'\[\s*"([A-Za-z_]\w*)"\s*,\s*"((?:[^"\\]|\\.)*)"\s*(?:,\s*(true|false)\s*)?,?\s*\]')
+_ZERO_DELAY = re.compile(r"(?i)zero[ _-]?delay")
+
+
+def ler_controles(texto: str) -> list:
+    """A tabela que o próprio jogo usa na configuração dos botões da placa.
+
+    Os jogos declaram a sequência do assistente assim:
+        const SEQUENCIA = [["input_start", "STR  ·  START"], ["input_credito", "FICHA\n(opcional)", false]]
+    Devolve, na ordem do jogo: [{"acao", "porta", "funcao", "obs", "opcional"}]
+    ("porta" fica vazia quando o jogo não diz o nome do borne: ele aprende na hora).
+    """
+    m = _SEQUENCIA.search(texto or "")
+    if not m:
+        return []
+    portas = []
+    for acao, rotulo, obrigatorio in _PASSO.findall(m.group(1)):
+        linhas = [x.strip() for x in rotulo.replace("\\n", "\n").replace('\\"', '"').split("\n") if x.strip()]
+        principal = linhas[0] if linhas else ""
+        obs = " ".join(linhas[1:]).strip("() ")
+        if "·" in principal:
+            porta, funcao = [x.strip() for x in principal.split("·", 1)]
+        else:
+            porta, funcao = "", principal
+        if not funcao:
+            continue
+        portas.append({"acao": acao, "porta": porta, "funcao": funcao, "obs": obs,
+                       "opcional": obrigatorio == "false" or "opcional" in obs.lower()})
+    return portas if len(portas) >= 2 else []
+
+
+# ====================================================================== os módulos da montagem
+MODULO_ZERO_DELAY = "zero-delay"
+MODULO_GERAL = "geral"
+_ATUADOR = re.compile(r"(?i)rel[eé]|servo|cancela|trava|ponte")
+_MOEDA = re.compile(r"(?i)ficha|coin|moed|cr[eé]dit|noteiro")
+
+
+def tem_cancela(sketch: dict) -> bool:
+    """O programa cuida de moedeiro E de cancela (relé, servo, ponte H)? É a montagem da máquina de crédito."""
+    nomes = " ".join("%s %s" % (p.get("nome", ""), p.get("codigo", "")) for p in sketch.get("pinos") or [])
+    return bool(_ATUADOR.search(nomes) and _MOEDA.search(nomes))
+
+
+def _raizes_dos_programas(pastas: list) -> dict:
+    """A pasta-raiz do módulo de cada programa principal.
+
+    pastas = a pasta (em partes) de cada programa. Um programa só: a raiz é a
+    primeira pasta ("arduino"). Vários: a menor pasta que é só dele
+    ("arduino/1_RELE_principal" e "arduino/2_PONTE_H").
+    """
+    unicas = sorted(set(pastas))
+    raizes = {}
+    for pasta in unicas:
+        outras = [o for o in unicas if o != pasta]
+        if not outras:
+            raizes[pasta] = pasta[:1]
+            continue
+        raiz = pasta
+        for corte in range(1, len(pasta) + 1):
+            if not any(o[:corte] == pasta[:corte] for o in outras):
+                raiz = pasta[:corte]
+                break
+        raizes[pasta] = raiz
+    return raizes
+
+
+def _titulo_do_modulo(raiz: tuple, sketch: dict) -> str:
+    """"arduino/1_RELE_principal" -> "Arduino · Relé principal"; pasta única -> o nome do programa."""
+    placa = sketch.get("placa") or "Arduino"
+    nome = sketch.get("nome") or ""
+    if len(raiz) > 1:
+        nome = titulo_legivel(re.sub(r"^\d+[\s_\-]*", "", raiz[-1])) or nome
+    return "%s · %s" % (placa, nome) if nome else placa
+
+
 # ====================================================================== achar os arquivos de um jogo
 def _pular_pasta(nome: str, pai: str) -> bool:
     baixo = nome.lower()
@@ -251,13 +344,16 @@ def varrer(raiz: Path) -> dict:
     """O que há de eletrônica dentro de UMA pasta de código.
 
     Devolve caminhos (ainda sem id):
-      desenhos: [{"titulo", "local", "imagem": Path, "extras": [(rotulo, Path)]}]
-      sketches: [{"nome", "local", "arquivo": Path, "teste": bool, + o que ler_sketch devolve}]
-      outros:   [{"titulo", "local", "tipo", "arquivo": Path}]
+      desenhos: [{"titulo", "local", "imagem": Path, "extras": [(rotulo, Path)], "modulo", "de_teste"}]
+      sketches: [{"nome", "local", "arquivo": Path, "teste": bool, "modulo", + o que ler_sketch devolve}]
+      outros:   [{"titulo", "local", "tipo", "arquivo": Path, "modulo"}]
+      portas:   [{"arquivo": Path, "local", "itens": [o que ler_controles devolve]}]  (nenhuma ou uma)
+      modulos:  [{"chave", "titulo", "tipo": "placa", "raiz"}]  (um por programa principal)
     """
     raiz = Path(raiz)
     grupos = {}     # (pasta relativa, nome sem extensão) -> {extensão: Path}
     sketches = []
+    scripts = []    # .gd que podem trazer a tabela dos botões
     vistos = 0
     for atual, pastas, arquivos in os.walk(raiz):
         pai = os.path.basename(atual)
@@ -273,6 +369,10 @@ def varrer(raiz: Path) -> dict:
             caminho = Path(atual) / nome
             if ext == ".ino":
                 sketches.append(caminho)
+                continue
+            if ext == ".gd":
+                if "addons" not in rel_pasta.parts:
+                    scripts.append(caminho)
                 continue
             if ext not in IMAGENS and ext not in ABRIR_FORA:
                 continue
@@ -335,7 +435,59 @@ def varrer(raiz: Path) -> dict:
                       "arquivo": caminho, "teste": bool(re.search(r"(?i)teste|test_|_test|exemplo|demo", caminho.stem))})
         lidos.append(dados)
     lidos.sort(key=lambda s: (s["teste"], _ordem_natural(s["local"] + "/" + s["nome"])))
-    return {"desenhos": desenhos, "sketches": lidos, "outros": outros}
+
+    # a tabela dos botões da placa (o primeiro script que a declarar; autoload/ antes)
+    portas = []
+    scripts.sort(key=lambda p: ("autoload" not in p.relative_to(raiz).parts, _ordem_natural(p.relative_to(raiz).as_posix())))
+    for caminho in scripts:
+        if not 0 < tamanho(caminho) <= LIMITE_SCRIPT:
+            continue
+        try:
+            bruto = caminho.read_bytes()
+        except OSError:
+            continue
+        if b"SEQUENCIA" not in bruto:
+            continue
+        itens = ler_controles(bruto.decode("utf-8", errors="replace"))
+        if itens:
+            local = caminho.relative_to(raiz).parent.as_posix()
+            portas.append({"arquivo": caminho, "local": "" if local == "." else local, "itens": itens})
+            break
+
+    # ---- em que módulo da montagem cada arquivo entra
+    def partes(local: str) -> tuple:
+        return tuple(p for p in local.split("/") if p)
+
+    principais = [s for s in lidos if not s["teste"]] or lidos
+    raizes = _raizes_dos_programas([partes(s["local"]) for s in principais])
+    modulos, chave_da_raiz = [], {}
+    for s in principais:
+        r = raizes[partes(s["local"])]
+        if r in chave_da_raiz:
+            continue
+        chave_da_raiz[r] = "placa:" + s["arquivo"].stem.lower()
+        modulos.append({"chave": chave_da_raiz[r], "titulo": _titulo_do_modulo(r, s), "tipo": "placa",
+                        "raiz": "/".join(r)})
+
+    def modulo_de(local: str, nome: str) -> str:
+        onde = partes(local)
+        if _ZERO_DELAY.search(nome) or any(_ZERO_DELAY.search(p) for p in onde):
+            return MODULO_ZERO_DELAY
+        melhor = None
+        for r in chave_da_raiz:
+            if onde[:len(r)] == r and (melhor is None or len(r) > len(melhor)):
+                melhor = r
+        return chave_da_raiz[melhor] if melhor is not None else MODULO_GERAL
+
+    pastas_de_teste = {s["local"] for s in lidos if s["teste"]}
+    for d in desenhos:
+        d["modulo"] = modulo_de(d["local"], d["imagem"].stem)
+        d["de_teste"] = d["local"] in pastas_de_teste
+    for o in outros:
+        o["modulo"] = modulo_de(o["local"], o["arquivo"].stem)
+    for s in lidos:
+        s["modulo"] = modulo_de(s["local"], "")
+    return {"desenhos": desenhos, "sketches": lidos, "outros": outros, "portas": portas, "modulos": modulos}
 
 
 # ====================================================================== o catálogo que a tela mostra
@@ -356,14 +508,21 @@ def _programas(sketches: list) -> int:
     return sum(1 for s in sketches if not s.get("teste")) or len(sketches)
 
 
+LIVRE = "Máquina sempre livre"
+CREDITO = "Máquina de crédito"
+_NOME_DE_ARQUIVO = re.compile(r"[^a-z0-9]+")
+
+
 class Diagramas:
     """O que há de eletrônica em cada jogo do catálogo, com um id para cada arquivo."""
 
     def __init__(self, pastas):
         self.pastas = pastas
+        self.desenhos = Path(pastas.raiz) / "diagramas"    # as pranchas que o Gerador desenha
         self._trava = threading.Lock()
         self._varridas = {}    # (pasta em obras/, escopo) -> resultado de varrer(), com id em cada arquivo
         self._arquivos = {}    # id -> Path: a lista FECHADA do que a tela pode pedir
+        self._pranchas = {}    # receita da prancha -> (id, Path)
 
     # ---------------------------------------------------------------- pastas
     def obra_de(self, repo: str):
@@ -400,17 +559,22 @@ class Diagramas:
         return ident
 
     def caminho(self, ident: str):
-        """O arquivo de um id (None se a varredura não o conhece ou ele saiu de obras/)."""
+        """O arquivo de um id (None se a varredura não o conhece ou ele saiu das pastas do Gerador)."""
         with self._trava:
             caminho = self._arquivos.get(str(ident or ""))
         if caminho is None:
             return None
         try:
             real = caminho.resolve()
-            real.relative_to(self.pastas.obras.resolve())
-        except (OSError, ValueError):
+        except OSError:
             return None
-        return real if real.is_file() else None
+        for base in (self.pastas.obras, self.desenhos):   # código baixado, ou prancha desenhada aqui
+            try:
+                real.relative_to(base.resolve())
+            except (OSError, ValueError):
+                continue
+            return real if real.is_file() else None
+        return None
 
     def imagem(self, ident: str):
         """(Path, tipo) de um desenho que a tela pode mostrar; None para o resto."""
@@ -431,12 +595,13 @@ class Diagramas:
         if pronto is not None:
             return pronto
         raiz = obra / escopo if escopo else obra
-        bruto = varrer(raiz) if raiz.is_dir() else {"desenhos": [], "sketches": [], "outros": []}
-        resultado = {"desenhos": [], "sketches": [], "outros": []}
+        vazio = {"desenhos": [], "sketches": [], "outros": [], "portas": [], "modulos": []}
+        bruto = varrer(raiz) if raiz.is_dir() else vazio
+        resultado = {"desenhos": [], "sketches": [], "outros": [], "portas": [], "modulos": bruto["modulos"]}
         for d in bruto["desenhos"]:
             resultado["desenhos"].append({
                 "id": self._registrar(d["imagem"]), "titulo": d["titulo"], "local": d["local"],
-                "digital": _digital(d["imagem"]),
+                "modulo": d["modulo"], "de_teste": d["de_teste"], "digital": _digital(d["imagem"]),
                 "extras": [{"id": self._registrar(c), "rotulo": r} for r, c in d["extras"]]})
         for s in bruto["sketches"]:
             item = {k: v for k, v in s.items() if k != "arquivo"}
@@ -446,29 +611,69 @@ class Diagramas:
         for o in bruto["outros"]:
             resultado["outros"].append({"id": self._registrar(o["arquivo"]), "titulo": o["titulo"],
                                         "local": o["local"], "tipo": o["tipo"], "arquivo": o["arquivo"].name,
-                                        "digital": _digital(o["arquivo"])})
+                                        "modulo": o["modulo"], "digital": _digital(o["arquivo"])})
+        for t in bruto["portas"]:
+            resultado["portas"].append({
+                "id": self._registrar(t["arquivo"]), "arquivo": t["arquivo"].name, "local": t["local"],
+                "itens": t["itens"], "modulo": MODULO_ZERO_DELAY,
+                "digital": hashlib.sha1(json.dumps(t["itens"], sort_keys=True).encode("utf-8")).hexdigest()})
         self._varridas[chave] = resultado
         return resultado
 
-    def _limpar_memoria(self, em_uso: set):
-        """Commit antigo que saiu do cache: esquece a varredura e os ids dele."""
+    def _limpar_memoria(self, em_uso: set, pranchas_em_uso: set):
+        """Commit antigo que saiu do cache: esquece a varredura, os ids e as pranchas dele."""
         for chave in [c for c in self._varridas if c not in em_uso]:
             del self._varridas[chave]
+        for receita in [r for r, (_i, c) in self._pranchas.items() if c not in pranchas_em_uso]:
+            del self._pranchas[receita]
         try:
             raiz = self.pastas.obras.resolve()
         except OSError:
             return
         vivas = {raiz / nome for nome, _ in em_uso}
         for ident, caminho in list(self._arquivos.items()):
+            if caminho in pranchas_em_uso:
+                continue
             if not any(pasta in caminho.parents for pasta in vivas) and not any(
                     pasta in caminho.resolve().parents for pasta in vivas):
                 del self._arquivos[ident]
+        try:   # prancha de código que mudou: o arquivo antigo sai da pasta
+            for velho in self.desenhos.glob("*-[0-9a-f]*.svg"):
+                if velho not in pranchas_em_uso and re.search(r"-[0-9a-f]{10}\.svg$", velho.name):
+                    velho.unlink()
+        except OSError:
+            pass
+
+    # ---------------------------------------------------------------- as pranchas que o Gerador desenha
+    def _prancha(self, nome: str, receita: dict, desenhar):
+        """Desenha (uma vez por conteúdo) e guarda em diagramas/. Devolve (id, Path) ou None."""
+        # a versão do Gerador entra na receita: programa novo redesenha tudo com o traço novo
+        chave = json.dumps({"traco": desenho.VERSAO_DO_TRACO, "gerador": VERSAO, **receita}, sort_keys=True,
+                           ensure_ascii=False)
+        pronta = self._pranchas.get(chave)
+        if pronta is not None and pronta[1].is_file():
+            return pronta
+        try:
+            svg = desenhar()
+            marca = hashlib.sha1(chave.encode("utf-8")).hexdigest()[:10]
+            limpo = _NOME_DE_ARQUIVO.sub("-", desenho._sem_acento(nome).lower()).strip("-")[:70] or "montagem"
+            caminho = self.desenhos / f"{limpo}-{marca}.svg"
+            self.desenhos.mkdir(parents=True, exist_ok=True)
+            if not caminho.is_file():
+                provisorio = caminho.with_suffix(".tmp")
+                provisorio.write_text(svg, encoding="utf-8")
+                os.replace(provisorio, caminho)
+        except Exception:      # desenho é enfeite: nunca derruba a página
+            return None
+        pronta = (self._registrar(caminho), caminho)
+        self._pranchas[chave] = pronta
+        return pronta
 
     # ---------------------------------------------------------------- o que a tela recebe
     def montar(self, jogos: list) -> dict:
         """O catálogo, jogo a jogo. `jogos` é a lista do site (com as variantes)."""
         with self._trava:
-            saida, em_uso = [], set()
+            saida, em_uso, pranchas_em_uso = [], set(), set()
             for jogo in jogos or []:
                 variantes = jogo.get("variantes") or []
                 fontes = {}  # (repo, escopo) -> [nomes dos aparelhos]
@@ -479,15 +684,19 @@ class Diagramas:
                             v.get("aparelho") or v.get("nome") or v.get("id") or "")
                 item = {"slug": jogo.get("slug", ""), "titulo": jogo.get("titulo", ""),
                         "cor": jogo.get("cor") or "#2f8bff", "baixado": False,
-                        "desenhos": [], "sketches": [], "outros": []}
-                achados = {"desenhos": {}, "sketches": {}, "outros": {}}
+                        "desenhos": [], "sketches": [], "outros": [], "portas": [], "modulos": []}
+                achados = {"desenhos": {}, "sketches": {}, "outros": {}, "portas": {}}
+                modulos, versao = {}, ""
                 for (repo, escopo), aparelhos in fontes.items():
                     obra = self.obra_de(repo)
                     if obra is None:
                         continue
                     item["baixado"] = True
+                    versao = versao or obra.name[-12:][:7]
                     em_uso.add((obra.name, escopo))
                     resultado = self._da_obra(obra, escopo)
+                    for m in resultado["modulos"]:
+                        modulos.setdefault(m["chave"], dict(m))
                     for tipo in achados:
                         for x in resultado[tipo]:
                             # o mesmo arquivo em dois repositórios (TV Box e Windows) aparece uma vez só
@@ -497,20 +706,112 @@ class Diagramas:
                             else:
                                 achados[tipo][chave] = {**x, "de": list(aparelhos)}
                 varias = len(fontes) > 1
+                todos = sum(len(a) for a in fontes.values())
                 for tipo, itens in achados.items():
                     for x in itens.values():
                         x.pop("digital", None)
-                        todos = sum(len(a) for a in fontes.values())
                         x["de"] = sorted(set(x["de"])) if varias and len(x["de"]) < todos else []
                         item[tipo].append(x)
-                item["tem"] = bool(item["desenhos"] or item["sketches"] or item["outros"])
+                self._modulos_do_jogo(item, modulos, versao, pranchas_em_uso)
+                item["tem"] = bool(item["desenhos"] or item["sketches"] or item["outros"] or item["portas"])
                 saida.append(item)
-            self._limpar_memoria(em_uso)
+            self._limpar_memoria(em_uso, pranchas_em_uso)
         return {
             "jogos": saida,
             "resumo": {"com": sum(1 for j in saida if j["tem"]),
                        "desenhos": sum(len(j["desenhos"]) for j in saida),
+                       "gerados": sum(1 for j in saida for d in j["desenhos"] if d.get("gerado")),
                        # os de teste (bancada) não contam: a tela mostra à parte
                        "sketches": sum(_programas(j["sketches"]) for j in saida),
                        "faltam": sum(1 for j in saida if not j["baixado"])},
         }
+
+    def _modulos_do_jogo(self, item: dict, placas: dict, versao: str, pranchas_em_uso: set):
+        """Separa a montagem em módulos, dá a etiqueta de cada um (sempre livre / crédito) e
+        desenha a prancha do módulo que não trouxe desenho."""
+        titulo_jogo = item["titulo"] or item["slug"]
+        usados = {x["modulo"] for tipo in ("desenhos", "sketches", "outros", "portas") for x in item[tipo]}
+        principais = [s for s in item["sketches"] if not s.get("teste")] or item["sketches"]
+        com_cancela = {s["modulo"] for s in principais if tem_cancela(s)}
+        tem_zero_delay = MODULO_ZERO_DELAY in usados
+        # a mesma máquina de dois jeitos: placa de botões (sempre livre) OU Arduino com cancela (crédito)
+        dois_jeitos = tem_zero_delay and bool(com_cancela)
+
+        # ---- a prancha no padrão, onde o jogo não trouxe desenho
+        a_mao = [d for d in item["desenhos"] if not d.get("de_teste")]
+        geral_tem = any(d["modulo"] == MODULO_GERAL for d in a_mao)
+        novos = []
+        if item["portas"] and not geral_tem and not any(d["modulo"] == MODULO_ZERO_DELAY for d in a_mao):
+            for t in item["portas"]:
+                onde = (t["local"] + "/" if t["local"] else "") + t["arquivo"]
+                detalhe = onde + (" · código %s" % versao if versao else "")
+                selo = LIVRE if dois_jeitos else ""
+                pronta = self._prancha(
+                    "%s-zero-delay" % item["slug"],
+                    {"tipo": "zero-delay", "jogo": titulo_jogo, "itens": t["itens"], "selo": selo, "detalhe": detalhe},
+                    lambda t=t, selo=selo, detalhe=detalhe: desenho.prancha_zero_delay(
+                        titulo_jogo, t["itens"], selo, detalhe, sem_credito=dois_jeitos))
+                if pronta:
+                    novos.append({"id": pronta[0], "titulo": "Zero Delay: os bornes", "local": "",
+                                  "modulo": MODULO_ZERO_DELAY, "extras": [], "de": t["de"], "gerado": True})
+                    pranchas_em_uso.add(pronta[1])
+        if not geral_tem:
+            for s in principais:
+                if not s.get("pinos") or s["modulo"] == MODULO_ZERO_DELAY:
+                    continue
+                if any(d["modulo"] == s["modulo"] for d in a_mao):
+                    continue
+                onde = (s["local"] + "/" if s["local"] else "") + s["arquivo"]
+                detalhe = onde + (" · código %s" % versao if versao else "")
+                selo = CREDITO if (dois_jeitos and s["modulo"] in com_cancela) else ""
+                programa = {k: s.get(k) for k in ("nome", "arquivo", "placa", "serial", "firmware", "bibliotecas",
+                                                  "pinos")}
+                pronta = self._prancha(
+                    "%s-%s" % (item["slug"], s["arquivo"].rsplit(".", 1)[0]),
+                    {"tipo": "placa", "jogo": titulo_jogo, "programa": programa, "selo": selo, "detalhe": detalhe},
+                    lambda programa=programa, selo=selo, detalhe=detalhe: desenho.prancha_da_placa(
+                        titulo_jogo, programa, selo, detalhe))
+                if pronta:
+                    novos.append({"id": pronta[0], "titulo": "Montagem: %s" % s["nome"], "local": "",
+                                  "modulo": s["modulo"], "extras": [], "de": s.get("de") or [], "gerado": True})
+                    pranchas_em_uso.add(pronta[1])
+        item["desenhos"].extend(novos)
+        for d in item["desenhos"]:
+            d.pop("de_teste", None)
+            d.setdefault("gerado", False)
+
+        # ---- os módulos, na ordem em que a tela mostra
+        partes = [m for m in placas.values() if m["chave"] in usados]
+        partes.sort(key=lambda m: _ordem_natural(m.get("raiz") or m["titulo"]))
+        if len(partes) + (1 if tem_zero_delay else 0) <= 1:
+            # montagem de um jeito só: a tela mostra tudo junto, sem divisão
+            for tipo in ("desenhos", "sketches", "outros", "portas"):
+                for x in item[tipo]:
+                    x["modulo"] = ""
+            item["modulos"] = []
+            return
+        lista = []
+        if MODULO_GERAL in usados:
+            lista.append({"chave": MODULO_GERAL, "titulo": "Vale para todas as montagens", "tipo": "geral",
+                          "etiqueta": "", "resumo": "O que serve para a máquina toda, seja qual for a placa."})
+        if tem_zero_delay:
+            lista.append({"chave": MODULO_ZERO_DELAY, "titulo": "Placa Zero Delay", "tipo": "zero-delay",
+                          "etiqueta": LIVRE if dois_jeitos else "",
+                          "resumo": ("Botões e sensores direto na placa de botões (USB). Sem cancela: é a montagem "
+                                     "da máquina sempre livre.") if dois_jeitos else
+                                    "Os botões e sensores que o jogo lê pela placa de botões (USB)."})
+        for m in partes:
+            cancela = m["chave"] in com_cancela
+            nomes = []
+            for s in principais:
+                if s["modulo"] == m["chave"]:
+                    nomes += [p["nome"] for p in s.get("pinos") or [] if p["nome"] not in nomes]
+            if dois_jeitos and cancela:
+                resumo = "Arduino com moedeiro e cancela: é a montagem da máquina de crédito."
+            elif nomes:
+                resumo = "Liga: " + ", ".join(nomes[:7]) + ("…" if len(nomes) > 7 else ".")
+            else:
+                resumo = ""
+            lista.append({"chave": m["chave"], "titulo": m["titulo"], "tipo": "placa",
+                          "etiqueta": CREDITO if (dois_jeitos and cancela) else "", "resumo": resumo})
+        item["modulos"] = lista
