@@ -6,9 +6,10 @@ qualquer coisa, os jogos são de exemplo e o GERAR só faz de conta.
 """
 from __future__ import annotations
 
+import threading
 import time
 
-from .nucleo import PASSOS_GERAR, Nucleo, rotulo_plataforma
+from .nucleo import PASSOS_GERAR, Nucleo, resumo_da_conferencia, rotulo_plataforma
 from .site import ErroSite
 from .util import Cancelado, ErroGerador
 
@@ -186,6 +187,10 @@ class NucleoDemo(Nucleo):
         super().__init__(pastas, conf, fabrica_site=SiteDemo, auto_sincronizar=False, vigiar_conexao=False)
         self._rapido = rapido
         self._pool_demo = {}
+        self._conferencias_demo = 0
+        versoes = sum(len(j["variantes"]) for j in JOGOS)
+        self.sync.update(quando=time.strftime("%H:%M"), dia=time.strftime("%d/%m"), n=1, versoes=versoes,
+                         resumo="Todos os jogos estão em dia.")
         criar_eletronica_de_exemplo(pastas)
 
     def _dormir(self, segundos):
@@ -205,11 +210,38 @@ class NucleoDemo(Nucleo):
                 v["pool"] = self._pool_demo.get((v["motor"], v["plataforma"]), 0)
         for p in e["pc"]["pool"]:
             p["compiladas"] = self._pool_demo.get((p["motor"], p["plataforma"]), 0)
-        e["sync"] = {"ativo": False, "feitos": 14, "total": 14, "quando": time.strftime("%H:%M"), "pendente": False}
         e["demo"] = True
         return e
 
     def sincronizar(self, forcar=False, catalogo=None):
+        """A conferência de faz de conta: confere, e de vez em quando "acha" uma atualização."""
+        if self._sync_thread is not None and self._sync_thread.is_alive():
+            return {"ok": True, "ja_conferindo": True}
+
+        def _trabalho():
+            self._conferencias_demo += 1
+            achou = self._conferencias_demo % 2 == 0      # a segunda conferência traz novidade
+            jogo = JOGOS[self._conferencias_demo % len(JOGOS)]["titulo"]
+            with self._trava:
+                self.sync.update(ativo=True, fase="conferindo", jogo="", feitos=0, total=0, pendente=False)
+            self.mudou()
+            time.sleep(0.25 if self._rapido else 1.3)
+            if achou:
+                with self._trava:
+                    self.sync.update(fase="baixando", jogo=jogo, total=1)
+                self.mudou()
+                time.sleep(0.25 if self._rapido else 1.6)
+            atualizados = [jogo] if achou else []
+            with self._trava:
+                self.sync.update(ativo=False, fase="", jogo="", feitos=len(atualizados),
+                                 quando=time.strftime("%H:%M"), dia=time.strftime("%d/%m"),
+                                 n=self.sync["n"] + 1, baixados=[], atualizados=atualizados, erros=[],
+                                 resumo=resumo_da_conferencia(self.sync["versoes"], [], atualizados, []))
+            self.log(f"Jogos conferidos ({self.sync['versoes']} versões). {self.sync['resumo']}")
+            self.mudou()
+
+        self._sync_thread = threading.Thread(target=_trabalho, daemon=True, name="ls-sync-demo")
+        self._sync_thread.start()
         return {"ok": True}
 
     def gerar(self, d):

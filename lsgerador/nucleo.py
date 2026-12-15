@@ -29,7 +29,7 @@ from .compilar import compilar_pool, compilar_template
 from .config import SITE_PADRAO, caminho_problematico
 from .diagramas import ABRIR_FORA, IMAGENS, Diagramas
 from .ferramentas import Ferramentas
-from .fonte import preparar_fonte
+from .fonte import nome_da_obra, obra_pronta, obras_do_repo, preparar_fonte
 from .montar import Montador, Pedido, ler_historico
 from .site import ErroSite, SemInternet, Site, versao_ok
 from .util import Cancelado, ErroGerador, eh_windows, tamanho_legivel
@@ -37,9 +37,10 @@ from .util import Cancelado, ErroGerador, eh_windows, tamanho_legivel
 COMBINACOES = [("3.6", "android"), ("3.6", "windows"), ("4.6.1", "android"), ("4.6.1", "windows")]
 
 #: De quanto em quanto tempo o app reconfere os jogos no GitHub enquanto fica aberto
-#: (o GERAR sempre confere na hora; isto só adianta o download).
-INTERVALO_SYNC = 30 * 60
-INTERVALO_SYNC_PENDENTE = 5 * 60
+#: (o GERAR sempre confere na hora; isto só adianta o download). A conferência é uma
+#: pergunta só ao site e não baixa nada de quem está em dia: pode ser frequente.
+INTERVALO_SYNC = 10 * 60
+INTERVALO_SYNC_PENDENTE = 5 * 60    # a conferência foi interrompida (internet caiu no meio)
 
 SO_SUPER = "Por enquanto só o superadministrador pode entrar no Gerador."
 LOGIN_SEM_INTERNET = "O login precisa de internet. Conecte e tente de novo."
@@ -53,6 +54,36 @@ PASSOS_GERAR = [
     ("montar", "Montagem"),
     ("conferir", "Conferência"),
 ]
+
+
+def _lista(nomes) -> str:
+    nomes = list(nomes)
+    return nomes[0] if len(nomes) == 1 else ", ".join(nomes[:-1]) + " e " + nomes[-1] if nomes else ""
+
+
+def resumo_da_conferencia(versoes: int, baixados, atualizados, erros) -> str:
+    """Uma frase curta e VERDADEIRA sobre a última conferência dos jogos.
+
+    Só fala do que aconteceu: o que baixou, o que atualizou e o que não deu
+    para conferir (com o motivo). Sem isso, "em dia".
+    """
+    partes = []
+    if baixados:
+        partes.append(f"Baixei {_lista(baixados)}." if len(baixados) <= 3 else f"Baixei {len(baixados)} jogos.")
+    if atualizados:
+        partes.append(f"Atualizei {_lista(atualizados)}." if len(atualizados) <= 3
+                      else f"Atualizei {len(atualizados)} jogos.")
+    if erros:
+        if len(erros) == 1:
+            alvo = erros[0]["jogo"] or "os jogos"
+            partes.append(f"Não consegui conferir {alvo}: {erros[0]['erro']}")
+        else:
+            nomes = [e["jogo"] for e in erros[:3]]
+            partes.append(f"{len(erros)} jogos não puderam ser conferidos ({_lista(nomes)}"
+                          f"{' e outros' if len(erros) > 3 else ''}).")
+    elif not partes:
+        partes.append("Todos os jogos estão em dia." if versoes else "Nenhum jogo para conferir.")
+    return " ".join(partes)
 
 
 def rotulo_plataforma(plataforma: str) -> str:
@@ -78,7 +109,10 @@ class Nucleo:
         self.modo_offline = False
         self.tarefa = None                 # o que está rodando (dict) ou None
         self.resultado = None              # o último arquivo montado (dict)
-        self.sync = {"ativo": False, "feitos": 0, "total": 0, "quando": "", "pendente": False}
+        # a conferência dos jogos: o que está fazendo agora e o resultado da última
+        self.sync = {"ativo": False, "fase": "", "jogo": "", "feitos": 0, "total": 0, "pendente": False,
+                     "quando": "", "dia": "", "n": 0, "versoes": 0, "baixados": [], "atualizados": [],
+                     "erros": [], "resumo": ""}
         self.dialogo_pasta = None          # a janela ensina a abrir o "escolher pasta" nativo
 
         self.cancelar = threading.Event()
@@ -457,11 +491,12 @@ class Nucleo:
         return True
 
     def sincronizar(self, forcar=False, catalogo=None) -> dict:
-        """Baixa/atualiza o código de todas as versões em segundo plano.
+        """Confere se saiu código novo dos jogos e baixa só o que mudou, em segundo plano.
 
-        Roda sozinha ao entrar e a cada reconexão. O cache é por commit: o
-        que já está atual não baixa nada. Não trava a tela e cede a vez ao
-        GERAR pela trava_fonte. Com `catalogo` (o padrão quando alguém pede
+        Roda sozinha ao entrar, a cada reconexão e de tempos em tempos. Uma
+        pergunta ao site devolve o commit atual de todas as versões; o que já
+        está neste PC não baixa nem pede nada. Não trava a tela e cede a vez
+        ao GERAR pela trava_fonte. Com `catalogo` (o padrão quando alguém pede
         pelo botão, e na conferência periódica), antes relê a lista de jogos
         do site: é assim que jogo novo entra sem reabrir o programa.
         """
@@ -470,7 +505,7 @@ class Nucleo:
         if self.modo_offline or self.online is False or not self.site.token:
             return {"ok": False, "offline": True, "erro": "Sem internet. A atualização dos jogos precisa de conexão."}
         if self._sync_thread is not None and self._sync_thread.is_alive():
-            return {"ok": True}
+            return {"ok": True, "ja_conferindo": True}
         if catalogo is None:
             catalogo = forcar
         if not catalogo and not any(j.get("variantes") for j in (self.jogos or [])):
@@ -478,64 +513,130 @@ class Nucleo:
         self._cancelar_sync.clear()
         self._ultima_sync = time.monotonic()
         with self._trava:
-            self.sync.update(ativo=True, feitos=0, pendente=False,
-                             total=sum(len(j.get("variantes", [])) for j in (self.jogos or [])))
-
-        def _trabalho():
-            site = self.site
-            feitos = 0
-            completo = True
-            if catalogo:
-                try:
-                    self._atualizar_catalogo(site)
-                except SemInternet:
-                    self.log("Atualização dos jogos pausada: sem internet. Continua quando a conexão voltar.")
-                    self._definir_online(False)
-                    with self._trava:
-                        self.sync.update(ativo=False, pendente=True)
-                    self.mudou()
-                    return
-            variantes = [v for j in (self.jogos or []) for v in j.get("variantes", [])]
-            with self._trava:
-                self.sync["total"] = len(variantes)
-            for v in variantes:
-                if self._cancelar_sync.is_set() or site is not self.site:
-                    completo = False
-                    break
-                try:
-                    with self.trava_fonte:
-                        if self._cancelar_sync.is_set():
-                            completo = False
-                            break
-                        preparar_fonte(site, v, self.pastas, lambda _t: None, cancelar=self._cancelar_sync)
-                    feitos += 1
-                except Cancelado:
-                    completo = False
-                    break
-                except SemInternet:
-                    self.log("Atualização dos jogos pausada: sem internet. Continua quando a conexão voltar.")
-                    self._definir_online(False)
-                    completo = False
-                    break
-                except Exception as exc:  # um jogo com problema não pode parar os outros
-                    completo = False
-                    self.log(f"Não consegui atualizar “{v.get('nome', v.get('id', '?'))}”: {exc}")
-                with self._trava:
-                    self.sync["feitos"] = feitos
-                self.mudou()
-            with self._trava:
-                self.sync["ativo"] = False
-                self.sync["pendente"] = not completo
-                if completo:
-                    self.sync["quando"] = time.strftime("%H:%M")
-            if completo:
-                self.log(f"Jogos atualizados ({feitos} de {len(variantes)}).")
-            self.mudou()
-
-        self._sync_thread = threading.Thread(target=_trabalho, daemon=True, name="ls-sync")
+            self.sync.update(ativo=True, fase="conferindo", jogo="", feitos=0, total=0, pendente=False)
+        self._sync_thread = threading.Thread(target=self._conferir_jogos, args=(self.site, bool(catalogo), bool(forcar)),
+                                             daemon=True, name="ls-sync")
         self._sync_thread.start()
         self.mudou()
         return {"ok": True}
+
+    def _commits_do_site(self, site):
+        """({id: sha}, {id: motivo}) de todas as versões, ou None se o site ainda não sabe responder de uma vez."""
+        if not hasattr(site, "commits"):
+            return None
+        try:
+            r = site.commits()
+        except SemInternet:
+            raise
+        except ErroSite as exc:
+            if exc.status in (404, 405):
+                return None
+            raise
+        if not isinstance(r, dict):
+            return None
+        return dict(r.get("commits") or {}), dict(r.get("erros") or {})
+
+    def _conferir_jogos(self, site, catalogo, avisar):
+        def interromper(motivo=""):
+            if motivo:
+                self.log(motivo)
+            with self._trava:
+                self.sync.update(ativo=False, fase="", jogo="", pendente=True)
+            self.mudou()
+
+        def sem_internet():
+            self._definir_online(False)
+            interromper("Conferência dos jogos pausada: sem internet. Continua quando a conexão voltar.")
+
+        erros = {}          # título do jogo -> motivo (o primeiro)
+        baixados, atualizados = [], []
+        try:
+            if catalogo:
+                self._atualizar_catalogo(site)
+            pares = [(j, v) for j in (self.jogos or []) for v in j.get("variantes", [])]
+            commits = self._commits_do_site(site)
+        except SemInternet:
+            return sem_internet()
+        except ErroSite as exc:
+            if exc.status in (401, 403):       # o login caiu: volta para a tela de entrar
+                self._esquecer_login()
+                self.fase = "login"
+                with self._trava:
+                    self.sync.update(ativo=False, fase="", jogo="")
+                self.mudou()
+                return
+            pares, commits = [], ({}, {})
+            erros[""] = str(exc)
+
+        def titulo_de(jogo):
+            return jogo.get("titulo") or jogo.get("slug") or "?"
+
+        a_baixar = []
+        if commits is None:
+            a_baixar = list(pares)             # site antigo: pergunta versão por versão
+        else:
+            shas, falhas = commits
+            for jogo, v in pares:
+                if v.get("id") in falhas:
+                    erros.setdefault(titulo_de(jogo), str(falhas[v["id"]]))
+                elif not shas.get(v.get("id")):
+                    erros.setdefault(titulo_de(jogo), "O site não informou a versão atual deste jogo.")
+                elif not obra_pronta(self.pastas, v, shas[v["id"]]):
+                    a_baixar.append((jogo, v))
+
+        with self._trava:
+            self.sync.update(fase="baixando" if a_baixar and commits is not None else "conferindo",
+                             feitos=0, total=len(a_baixar))
+        self.mudou()
+
+        feitos = 0
+        falhas_ao_baixar = []      # (jogo, versão, motivo)
+        for jogo, v in a_baixar:
+            titulo = titulo_de(jogo)
+            if self._cancelar_sync.is_set() or site is not self.site:
+                return interromper()
+            with self._trava:
+                self.sync["jogo"] = titulo
+            self.mudou()
+            try:
+                with self.trava_fonte:
+                    if self._cancelar_sync.is_set():
+                        return interromper()
+                    # outra versão do mesmo repositório pode ter acabado de baixar este commit
+                    if commits is None or not obra_pronta(self.pastas, v, commits[0][v["id"]]):
+                        antes = obras_do_repo(self.pastas, v.get("repo") or "")
+                        _, sha = preparar_fonte(site, v, self.pastas, lambda _t: None, cancelar=self._cancelar_sync)
+                        if nome_da_obra(v.get("repo") or "", sha) not in antes:
+                            alvo = atualizados if antes else baixados
+                            if titulo not in alvo:
+                                alvo.append(titulo)
+            except Cancelado:
+                return interromper()
+            except SemInternet:
+                return sem_internet()
+            except Exception as exc:  # um jogo com problema não pode parar os outros
+                falhas_ao_baixar.append((titulo, v, str(exc)))
+                self.log(f"Não consegui atualizar “{v.get('nome', v.get('id', '?'))}”: {exc}")
+            feitos += 1
+            with self._trava:
+                self.sync["feitos"] = feitos
+            self.mudou()
+        for titulo, v, motivo in falhas_ao_baixar:
+            # se outra versão do mesmo repositório trouxe o código, este jogo ficou em dia
+            if commits is None or not obra_pronta(self.pastas, v, commits[0].get(v.get("id"), "")):
+                erros.setdefault(titulo, motivo)
+
+        lista_erros = [{"jogo": j, "erro": e} for j, e in erros.items()]
+        resumo = resumo_da_conferencia(len(pares), baixados, atualizados, lista_erros)
+        with self._trava:
+            self.sync.update(ativo=False, fase="", jogo="", pendente=False,
+                             quando=time.strftime("%H:%M"), dia=time.strftime("%d/%m"),
+                             n=int(self.sync.get("n") or 0) + 1, versoes=len(pares),
+                             baixados=list(baixados), atualizados=list(atualizados),
+                             erros=lista_erros, resumo=resumo)
+        if avisar or baixados or atualizados or lista_erros:
+            self.log(f"Jogos conferidos ({len(pares)} versões). {resumo}")
+        self.mudou()
 
     # ================================================================ tarefas (uma por vez)
     def _iniciar_tarefa(self, tipo, titulo, func, passos=None) -> dict:

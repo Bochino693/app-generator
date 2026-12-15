@@ -124,6 +124,7 @@ function desenhar() {
 
 // ------------------------------------------------------------------ login
 function desenharLogin() {
+  conferencia.vista = -1; conferencia.pedida = false; conferencia.erroAvisado = "";
   $("#login-versao").textContent = `versão ${E.app.versao}`;
   $("#login-offline").hidden = E.online !== false;
   const usuario = $("#login-usuario");
@@ -186,13 +187,8 @@ function desenharApp() {
   $("#faixa-offline").hidden = !semRede;
   $(".lateral-marca span").textContent = E.demo ? "Lazer & Sport · demo" : "Lazer & Sport";
 
-  // jogos sempre atualizados
-  const s = E.sync || {};
-  const icone = $("#sync-ico");
-  icone.className = "sync-ico" + (s.ativo ? " rodando" : (semRede || s.pendente) ? " parado" : "");
-  $("#sync-titulo").textContent = s.ativo ? "Atualizando os jogos" : (semRede || s.pendente) ? "Jogos: aguardando" : "Jogos atualizados";
-  $("#sync-sub").textContent = s.ativo ? `${s.feitos} de ${s.total}` :
-    semRede ? "volta com a internet" : s.pendente ? "tento de novo em instantes" : s.quando ? `conferido às ${s.quando}` : "confere sozinho";
+  // a conferência dos jogos: o cartão diz só o que é verdade agora
+  desenharConferencia(semRede);
 
   // avisos importantes
   $("#avisos").innerHTML = (E.avisos || []).map((a) => `
@@ -204,7 +200,8 @@ function desenharApp() {
   desenharDoca();
   if (pagina === "maquinas" && maquinas.sujo) carregarMaquinas();
   // os diagramas saem do código baixado: quando a sincronização anda, a página se refaz sozinha
-  const marca = `${s.ativo ? 1 : 0}|${s.feitos}|${(E.jogos || []).length}`;
+  const s = E.sync || {};
+  const marca = `${s.ativo ? 1 : 0}|${s.feitos}|${s.n}|${(E.jogos || []).length}`;
   if (pagina === "diagramas" && marca !== diag.marca) carregarDiagramas();
 }
 
@@ -241,9 +238,71 @@ $("#btn-reconectar").addEventListener("click", async (e) => {
   carregarEstado();
 });
 
+// ---- a conferência dos jogos (cartão embaixo, à esquerda)
+// O cartão mostra o que o programa está fazendo e, parado, o resultado da ÚLTIMA
+// conferência de verdade: em dia, o que atualizou, ou o que deu erro e por quê.
+const conferencia = { vista: -1, pedida: false, erroAvisado: "" };
+
+function quandoConferiu(s) {
+  const d = new Date();
+  const hoje = `${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")}`;
+  return s.dia && s.dia !== hoje ? `em ${s.dia} às ${s.quando}` : `às ${s.quando}`;
+}
+
+function desenharConferencia(semRede) {
+  const s = E.sync || {};
+  const erros = s.erros || [], novos = (s.baixados || []).length + (s.atualizados || []).length;
+  let classe = "", titulo, sub, dica = "Conferir agora se saiu versão nova dos jogos";
+  if (s.ativo) {
+    classe = " rodando";
+    if (s.fase === "baixando" && s.total) {
+      titulo = "Baixando atualização";
+      sub = `${s.jogo || "jogo"} · ${Math.min((s.feitos || 0) + 1, s.total)} de ${s.total}`;
+    } else {
+      titulo = "Conferindo os jogos";
+      sub = s.total ? `${s.feitos || 0} de ${s.total}` : "vendo se saiu versão nova";
+    }
+    dica = "Conferindo agora…";
+  } else if (semRede) {
+    classe = " parado"; titulo = "Jogos sem conferir"; sub = "volta com a internet";
+    dica = s.quando ? `Última conferência ${quandoConferiu(s)}. Sem internet não dá para conferir.` : "Sem internet não dá para conferir.";
+  } else if (s.pendente) {
+    classe = " parado"; titulo = "Conferência interrompida"; sub = "tento de novo em 5 min";
+    dica = "A conferência parou no meio. Clique para tentar agora.";
+  } else if (!s.quando) {
+    titulo = "Jogos"; sub = "ainda não conferidos";
+  } else if (erros.length) {
+    classe = " parado";
+    titulo = erros.length === 1 ? `${erros[0].jogo || "Jogos"}: erro` : `${erros.length} jogos com erro`;
+    sub = `conferido ${quandoConferiu(s)}`;
+    dica = `${s.resumo} Clique para conferir de novo.`;
+  } else {
+    titulo = "Jogos em dia";
+    sub = novos ? `${novos === 1 ? "1 atualizado" : novos + " atualizados"} ${quandoConferiu(s)}` : `conferido ${quandoConferiu(s)}`;
+    dica = `${s.resumo || "Todos os jogos estão em dia."} Clique para conferir de novo.`;
+  }
+  $("#sync-ico").className = "sync-ico" + classe;
+  $("#sync-titulo").textContent = titulo;
+  $("#sync-sub").textContent = sub;
+  $("#sync-cartao").dataset.dica = dica;
+
+  // terminou uma conferência: conta o resultado (a pedida, sempre; a automática, só se houve novidade)
+  const n = s.n || 0;
+  if (conferencia.vista < 0) conferencia.vista = n;
+  else if (n !== conferencia.vista && !s.ativo) {
+    conferencia.vista = n;
+    const textoErros = erros.map((e) => `${e.jogo}|${e.erro}`).join("\n");
+    const novidade = novos > 0 || (erros.length && textoErros !== conferencia.erroAvisado);
+    if (conferencia.pedida || novidade) toast(s.resumo || "Jogos conferidos.", erros.length ? "ruim" : "bom");
+    conferencia.erroAvisado = textoErros;
+    conferencia.pedida = false;
+  }
+}
+
 $("#sync-cartao").addEventListener("click", async () => {
   const r = await POST("/api/sincronizar");
-  toast(r.ok ? "Conferindo se há versão nova dos jogos…" : (r.erro || "Não consegui atualizar agora."), r.ok ? "" : "ruim");
+  if (!r.ok) return void toast(r.erro || "Não consegui conferir agora.", "ruim");
+  conferencia.pedida = true;   // o resultado aparece quando a conferência terminar
 });
 
 $("#avisos").addEventListener("click", async (e) => {
@@ -718,7 +777,7 @@ const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
 async function carregarDiagramas() {
   if (!E || E.fase !== "app" || diag.pedindo) return;
   const s = E.sync || {};
-  diag.marca = `${s.ativo ? 1 : 0}|${s.feitos}|${(E.jogos || []).length}`;
+  diag.marca = `${s.ativo ? 1 : 0}|${s.feitos}|${s.n}|${(E.jogos || []).length}`;
   diag.pedindo = true;
   const r = await GET("/api/diagramas");
   diag.pedindo = false;
