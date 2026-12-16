@@ -31,8 +31,9 @@ jobs:
           - { motor: "4.6.1", plataforma: windows }
     env:
       LSGERADOR_RAIZ: C:\lsg
-      SCONS_CACHE: ${{ github.event.inputs.cache == 'nao' && '' || 'C:\scons-cache' }}
-      SCONS_CACHE_LIMIT: ${{ github.event.inputs.cache == 'nao' && '' || '6144' }}
+      # (a conta é "se não for nao, usa": o contrário daria sempre o cache, porque '' conta como falso)
+      SCONS_CACHE: ${{ github.event.inputs.cache != 'nao' && 'C:\scons-cache' || '' }}
+      SCONS_CACHE_LIMIT: ${{ github.event.inputs.cache != 'nao' && '6144' || '' }}
       PYTHONUTF8: "1"
       ALVO: ${{ matrix.motor }}-${{ matrix.plataforma }}
     steps:
