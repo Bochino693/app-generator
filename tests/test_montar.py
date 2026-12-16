@@ -680,6 +680,31 @@ class TestMontar(CasoComPasta):
                 self.setUp()
                 self._reprovado(variante, "SEM criptografia", modo="script_aberto")
 
+    CENA_COM_SCRIPT = ('[gd_scene load_steps=2 format=2]\n\n[sub_resource type="GDScript" id=1]\n'
+                       'script/source = "extends Node\\nvar segredo = 42\\n"\n\n'
+                       '[node name="Fase" type="Node"]\nscript = SubResource( 1 )\n')
+
+    def test_godot3_com_script_dentro_de_cena_nao_monta(self):
+        # o Godot 3 só criptografa .gd: código embutido numa cena sairia legível
+        def mexer(arquivos):
+            arquivos["cenas/fase.tscn"] = self.CENA_COM_SCRIPT
+        for variante in ("3.6-android", "3.6-windows"):
+            with self.subTest(variante=variante):
+                self.setUp()
+                self.preparar(variante, mexer=mexer)
+                with self.assertRaisesRegex(ErroGerador, "DENTRO de cena ou recurso \\(cenas/fase.tscn\\)"):
+                    self.montador.montar(self.pedido())
+                self.assertEqual([x for x in self.vistos() if x["tipo"] == "exportar"], [])
+                self.assertEqual(list((self.tmp / "saida").glob("*")), [])
+                self.conferir_projeto_limpo()
+
+    def test_godot4_com_script_dentro_de_cena_monta(self):
+        # no Godot 4 as cenas entram na criptografia do pacote: não é motivo para parar
+        def mexer(arquivos):
+            arquivos["cenas/fase.tscn"] = self.CENA_COM_SCRIPT.replace("format=2", "format=3")
+        self.preparar("4.6.1-windows", mexer=mexer)
+        self.assertTrue(self.montador.montar(self.pedido()).criptografado)
+
     def test_arquivo_bom_diz_que_todos_os_scripts_estao_criptografados(self):
         for variante in VARIANTES:
             with self.subTest(variante=variante):

@@ -320,6 +320,14 @@ GitHub.
   script tem que ter virado `.gde`; no Godot 4, cada script tem que estar
   marcado como criptografado no pacote (EXE) ou ilegível (APK). Um único
   script aberto reprova o arquivo.
+- **Godot 3: código só em arquivo `.gd`.** O Godot 3 criptografa os scripts
+  `.gd` e mais nada; um script escrito **dentro** de uma cena (`.tscn`) ou de
+  um recurso (`.tres`) sairia legível. Por isso a montagem criptografada do
+  Godot 3 para, antes de exportar, se o jogo tiver script embutido — com o
+  nome dos arquivos, para passar o código a um `.gd`. (Cenas, imagens e sons
+  de um jogo do Godot 3 **não** são criptografados: dá para extraí-los do
+  arquivo. O que fica protegido é o código. No Godot 4 cenas e recursos de
+  texto também entram na criptografia; mídia grande fica de fora.)
 - **Cada máquina tem uma chave diferente.** O site guarda só a chave-mestra;
   a chave que cifra cada máquina é **derivada** dela (HMAC) — no modo pool,
   da mestra + um índice; no modo única, da mestra + o serial. A chave-mestra

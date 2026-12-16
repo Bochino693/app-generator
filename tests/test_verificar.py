@@ -12,7 +12,7 @@ import unittest
 import pacotes
 from ajuda import CasoComPasta
 from lsgerador.verificar import (_parece_aberto, abrir_cifrado_godot4, arquivos_do_pacote, indice_do_pacote,
-                                 motor_tem_a_chave, verificar)
+                                 motor_tem_a_chave, scripts_embutidos, verificar)
 
 H = "ab" * 32            # o hash do serial
 S = "cd" * 16            # o sal
@@ -150,6 +150,26 @@ class TestVerificar(CasoComPasta):
                 rel = self.conferir(self.jogo(motor, plataforma, cripto=False), motor, plataforma, cripto=False)
                 self.assertTrue(rel.ok, rel.texto())
                 self.assertFalse(any("scripts do jogo" in t for t in rel.ok_itens + rel.avisos), rel.texto())
+
+    def test_scripts_embutidos_em_cenas_e_recursos(self):
+        proj = self.tmp / "jogo"
+        arquivos = {
+            "main.tscn": '[gd_scene load_steps=2 format=2]\n\n[ext_resource path="res://main.gd" type="Script" id=1]\n',
+            "cenas/fase.tscn": '[gd_scene format=2]\n\n[sub_resource type="GDScript" id=1]\nscript/source = "extends Node"\n',
+            "dados/regra.tres": '[gd_resource type="GDScript" format=2]\n\n[resource]\nscript/source = "extends Node"\n',
+            "dados/tema.tres": '[gd_resource type="Theme" format=2]\n\n[resource]\n',
+            "texto.tscn": '[gd_scene format=2]\n\n[node name="A" type="Label"]\ntext = "type=\\"GDScript\\" num texto"\n',
+            ".import/velha.tscn": '[sub_resource type="GDScript" id=1]\n',
+            "main.gd": "extends Node\n",
+        }
+        for nome, texto in arquivos.items():
+            (proj / nome).parent.mkdir(parents=True, exist_ok=True)
+            (proj / nome).write_text(texto, encoding="utf-8")
+        (proj / "bin.scn").write_bytes(b"RSRC\0\0" + b"GDScript\0" + b"script/source\0extends Node")
+        (proj / "arte.res").write_bytes(b"RSRC\0\0" + b"StreamTexture\0")
+        self.assertEqual(scripts_embutidos(proj), ["bin.scn", "cenas/fase.tscn", "dados/regra.tres"])
+        self.assertEqual(scripts_embutidos(proj, limite=1), ["bin.scn"])
+        self.assertEqual(scripts_embutidos(self.tmp / "nao-existe"), [])
 
     def test_parece_aberto(self):
         self.assertTrue(_parece_aberto(b"extends Node\n"))

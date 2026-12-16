@@ -5,7 +5,9 @@ A ordem:
   2. criptografia: pega a chave no site e confere que o template deste PC
      foi compilado com ela (a digital tem que bater) -- senão, para;
   3. gera o serial da máquina nova no site (ou acha a que já existe);
-  4. baixa o código do jogo (commit atual) pelo link do site;
+  4. baixa o código do jogo (commit atual) pelo link do site (Godot 3 com
+     criptografia: se o jogo tem script embutido em cena, para -- esse código
+     sairia legível);
   5. coloca a TRAVA DE LICENÇA PADRÃO do Gerador (trava.py) -- sempre, mesmo que
      o jogo traga uma: a trava que vai para a máquina é a daqui, igual em todos
      os jogos, e nenhum atalho escrito no repositório do jogo a desliga --,
@@ -42,7 +44,7 @@ from .ferramentas import ALIAS_ASSINATURA
 from .licenca import conteudo_licenca_local, hash_serial, novo_sal, validar
 from .presets import PRESET_AUTOMATICO, aplicar_montagem, garantir_preset, pacote_android, preset_do_jogo
 from .util import Cancelado, ErroGerador, rodar, sha256_arquivo, tamanho_legivel
-from .verificar import motor_tem_a_chave, verificar
+from .verificar import motor_tem_a_chave, scripts_embutidos, verificar
 
 TEMPO_IMPORTAR = 30 * 60
 TEMPO_EXPORTAR = 45 * 60
@@ -301,6 +303,16 @@ class Montador:
                 projeto, commit = preparar_fonte(self.site, v, self.p, self.log, self.progresso, self.cancelar)
         else:
             projeto, commit = preparar_fonte(self.site, v, self.p, self.log, self.progresso, self.cancelar)
+
+        # O Godot 3 só criptografa os arquivos .gd: código escrito DENTRO de uma cena sairia legível.
+        if chave and motor.startswith("3."):
+            embutidos = scripts_embutidos(projeto)
+            if embutidos:
+                nomes = ", ".join(embutidos[:5]) + (f" (e mais {len(embutidos) - 5})" if len(embutidos) > 5 else "")
+                raise ErroGerador(
+                    f"Este jogo tem código escrito DENTRO de cena ou recurso ({nomes}). O Godot {motor} só "
+                    "criptografa os arquivos .gd: esse código sairia legível para quem abrir o arquivo. Passe "
+                    "cada script embutido para um arquivo .gd, envie para o GitHub e gere de novo. Nada foi gerado.")
 
         # 5..7. grava, exporta, desfaz
         saida_dir = Path(pedido.pasta_saida or self.config.pasta_de_saida())

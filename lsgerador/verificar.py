@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import re
 import struct
 import zipfile
 from pathlib import Path
@@ -61,6 +62,43 @@ MOTOR_OK = "Motor do jogo com a chave desta máquina (ele abre o que foi criptog
 MOTOR_ERRADO = ("O motor deste {tipo} NÃO carrega a chave desta máquina: o jogo NÃO ABRIRIA (o Godot avisa "
                 "“Couldn't load project data”). O motor criptografado deste PC foi compilado com outra chave -- "
                 "gere de novo (o Gerador recompila o motor sozinho); se repetir, mande o log da pasta “logs”.")
+
+
+_SCRIPT_EMBUTIDO = re.compile(rb'^\[(?:sub_resource|gd_resource)\s[^\]]*type="GDScript"')
+
+
+def scripts_embutidos(projeto: Path, limite: int = 20) -> list:
+    """As cenas e os recursos do projeto que têm código escrito DENTRO deles (script embutido).
+
+    O Godot 3 só criptografa os arquivos .gd. Um script embutido numa cena (.tscn/.scn) ou num
+    recurso (.tres/.res) vai para o arquivo pronto como texto -- qualquer um lê. Por isso a
+    montagem criptografada do Godot 3 não aceita jogo com script embutido. (No Godot 4 as cenas
+    e os recursos entram na criptografia do pacote.)
+    """
+    projeto = Path(projeto)
+    achados = []
+    for arquivo in sorted(projeto.rglob("*")):
+        if arquivo.suffix.lower() not in (".tscn", ".tres", ".scn", ".res") or not arquivo.is_file():
+            continue
+        relativo = arquivo.relative_to(projeto)
+        if any(parte.startswith(".") for parte in relativo.parts):   # .import, .godot, .git
+            continue
+        try:
+            if arquivo.suffix.lower() in (".tscn", ".tres"):
+                with open(arquivo, "rb") as f:
+                    embutido = any(_SCRIPT_EMBUTIDO.match(linha) for linha in f)
+            elif arquivo.stat().st_size <= _LIMITE:
+                dados = arquivo.read_bytes()
+                embutido = b"GDScript" in dados and b"script/source" in dados
+            else:
+                embutido = False
+        except OSError:
+            continue
+        if embutido:
+            achados.append(relativo.as_posix())
+            if len(achados) >= limite:
+                break
+    return achados
 
 
 class Relatorio:
