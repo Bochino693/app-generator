@@ -80,20 +80,50 @@ def pacote(arquivos: dict, formato: int, chave: str = "", cifrados=(), indice_ci
     return cab + b"\0" * 64 + corpo + quantos + indice
 
 
-def exe(caminho, pacote_do_jogo: bytes | None) -> Path:
-    """Um .exe com o jogo embutido no fim (None = sem jogo dentro)."""
+def motor_falso(chave: str = "") -> bytes:
+    """O "motor" de um EXE. O de verdade carrega a chave com que foi compilado (os 32 bytes, em fila)."""
+    return b"MZ" + b"\0" * 2000 + (bytes.fromhex(chave) if chave else b"") + b"\0" * 2000
+
+
+def bibliotecas_falsas(chave: str = "", arquiteturas=("armeabi-v7a", "arm64-v8a")) -> dict:
+    """As bibliotecas do motor de um APK ({"lib/<arquitetura>/libgodot_android.so": bytes}), com a chave dentro."""
+    dentro = bytes.fromhex(chave) if chave else os.urandom(32)
+    return {f"lib/{a}/libgodot_android.so": b"\x7fELF" + os.urandom(2000) + dentro + os.urandom(2000)
+            for a in arquiteturas}
+
+
+def modelo_apk(caminho, chave: str = "") -> Path:
+    """O modelo (template) de Android que a compilação deixa pronto: um APK só com o motor."""
+    with zipfile.ZipFile(caminho, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("AndroidManifest.xml", b"\x03\x00\x08\x00" + os.urandom(100))
+        for nome, dados in bibliotecas_falsas(chave).items():
+            z.writestr(nome, dados)
+    return Path(caminho)
+
+
+def bibliotecas_de(modelo) -> dict | None:
+    """As bibliotecas do motor que estão num modelo de Android (None se ele não for um APK)."""
+    if not zipfile.is_zipfile(modelo):
+        return None
+    with zipfile.ZipFile(modelo) as z:
+        return {n: z.read(n) for n in z.namelist() if n.startswith("lib/") and n.endswith(".so")}
+
+
+def exe(caminho, pacote_do_jogo: bytes | None, motor: bytes | None = None) -> Path:
+    """Um .exe com o jogo embutido no fim (None = sem jogo dentro). `motor`: o começo do arquivo."""
     with open(caminho, "wb") as f:
-        f.write(b"MZ" + b"\0" * 4000)
+        f.write(motor if motor is not None else motor_falso())
         if pacote_do_jogo is not None:
             f.write(pacote_do_jogo + struct.pack("<Q", len(pacote_do_jogo)) + b"GDPC")
     return Path(caminho)
 
 
-def apk(caminho, arquivos: dict, assinado: bool = True) -> Path:
-    """Um .apk com os arquivos do jogo em assets/ ({"autoload/Licenca.gde": bytes})."""
+def apk(caminho, arquivos: dict, assinado: bool = True, bibliotecas: dict | None = None) -> Path:
+    """Um .apk com os arquivos do jogo em assets/ ({"autoload/Licenca.gde": bytes}) e o motor em lib/."""
     with zipfile.ZipFile(caminho, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("AndroidManifest.xml", b"\x03\x00\x08\x00" + os.urandom(500))
-        z.writestr("lib/arm64-v8a/libgodot_android.so", b"\x7fELF" + os.urandom(4096))
+        for nome, dados in (bibliotecas if bibliotecas is not None else bibliotecas_falsas()).items():
+            z.writestr(nome, dados)
         if assinado:
             z.writestr("META-INF/CERT.SF", "Signature-Version: 1.0\n")
         for nome, dados in arquivos.items():

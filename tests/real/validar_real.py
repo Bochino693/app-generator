@@ -265,7 +265,8 @@ def defeitos_do_relatorio(relatorio: str, avisos: list, motor: str, plataforma: 
     """O que a conferência do Gerador TEM que ter dito de um arquivo bom (lista vazia = tudo certo)."""
     tipo = "APK" if plataforma == "android" else "EXE"
     esperado = [f"Trava de licença dentro do {tipo} e registrada para abrir junto com o jogo.",
-                "Hash e sal do serial não aparecem em texto aberto."]
+                "Hash e sal do serial não aparecem em texto aberto.",
+                "Motor do jogo com a chave desta máquina (ele abre o que foi criptografado)."]
     if motor.startswith("3."):
         esperado.append("Script da licença criptografado (.gde).")
     elif plataforma == "android":

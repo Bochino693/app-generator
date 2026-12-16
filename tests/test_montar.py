@@ -14,6 +14,7 @@ from lsgerador.ferramentas import Ferramentas
 from lsgerador.licenca import hash_serial
 from lsgerador.montar import Montador, Pedido, ler_historico, nome_do_arquivo
 from lsgerador.util import ErroGerador
+from lsgerador.verificar import motor_tem_a_chave
 
 VARIANTES = {
     "3.6-android": {"id": "grid-blast", "nome": "GRID BLAST (TV Box)", "repo": "Bochino693/grid-blast",
@@ -73,7 +74,7 @@ class TestMontar(CasoComPasta):
         """Faz o papel de compilar_template: instala um template de mentira com a digital da chave."""
         digital = digital_da_chave(chave)
         self.compilados.append((motor, plataforma, chave))
-        return instalar_template_falso(fer, motor, plataforma, digital)
+        return instalar_template_falso(fer, motor, plataforma, digital, chave)
 
     def pedido(self, **kw):
         base = dict(variante=self.v, jogo="grid-blast", nova=True, estabelecimento="Bar do Ze",
@@ -327,6 +328,51 @@ class TestMontar(CasoComPasta):
 
     def test_godot4_pacote_cifrado_com_outra_chave_e_reprovado(self):
         self._reprovado("4.6.1-windows", "NÃO abre com a chave desta máquina", modo="outra_chave")
+
+    def test_arquivo_bom_diz_que_o_motor_carrega_a_chave_da_maquina(self):
+        for variante in VARIANTES:
+            with self.subTest(variante=variante):
+                self.setUp()
+                self.preparar(variante)
+                res = self.montador.montar(self.pedido())
+                self.assertIn("Motor do jogo com a chave desta máquina", res.relatorio)
+                self.assertEqual(self.compilados, [])   # o motor guardado estava certo: nada a recompilar
+
+    def test_motor_guardado_com_outra_chave_e_recompilado_sozinho(self):
+        # aconteceu: o motor de uma chave do pool ficou com a chave da compilação anterior -- o jogo não abria
+        for variante in VARIANTES:
+            with self.subTest(variante=variante):
+                self.setUp()
+                self.preparar(variante)
+                v = self.v
+                errado = instalar_template_falso(self.fer, v["motor"], v["plataforma"], self.digital_esperado,
+                                                 OUTRA_CHAVE)
+                self.assertIs(motor_tem_a_chave(errado, self.chave_esperada), False)
+                res = self.montador.montar(self.pedido())
+                self.assertEqual(self.compilados, [(v["motor"], v["plataforma"], self.chave_esperada)])
+                self.assertTrue(any("está com outra chave" in l for l in self.logs), self.logs)
+                self.assertIs(motor_tem_a_chave(errado, self.chave_esperada), True)
+                self.assertIs(motor_tem_a_chave(res.arquivo, self.chave_esperada), True)
+                self.assertIn("Motor do jogo com a chave desta máquina", res.relatorio)
+
+    def test_motor_que_nao_fica_com_a_chave_nem_recompilando_nao_gera_nada(self):
+        self.preparar("4.6.1-windows")
+        v = self.v
+        instalar_template_falso(self.fer, v["motor"], v["plataforma"], self.digital_esperado, OUTRA_CHAVE)
+        self.montador._compilar_fn = lambda fer, motor, plataforma, chave: instalar_template_falso(
+            fer, motor, plataforma, digital_da_chave(chave), OUTRA_CHAVE)
+        with self.assertRaises(ErroGerador) as erro:
+            self.montador.montar(self.pedido())
+        self.assertIn("não ficou com a chave desta máquina", str(erro.exception))
+        self.assertEqual([x for x in self.vistos() if x["tipo"] == "exportar"], [])   # o Godot nem foi chamado
+        self.assertEqual(list((self.tmp / "saida").glob("*.exe")), [])
+
+    def test_exportado_com_um_motor_sem_a_chave_e_reprovado(self):
+        # o motor guardado está certo, mas o arquivo saiu com outro motor: o jogo não abriria
+        for variante in VARIANTES:
+            with self.subTest(variante=variante):
+                self.setUp()
+                self._reprovado(variante, "NÃO carrega a chave desta máquina", modo="outro_motor")
 
     def test_preset_vazio_no_catalogo_usa_o_preset_que_o_jogo_traz(self):
         # o jogo traz o preset dele (ícone, nome de pacote do Android): o Gerador não cria outro

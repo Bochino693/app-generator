@@ -15,7 +15,11 @@ GODOT_FALSO_MODO:
   vaza         -> "esquece" de criptografar a licença (o hash fica aberto);
   sem_trava    -> o script da trava não entra no pacote;
   sem_registro -> o script entra, mas o autoload "Licenca" não fica registrado;
-  outra_chave  -> (Godot 4) criptografa com uma chave que não é a da máquina.
+  outra_chave  -> (Godot 4) criptografa com uma chave que não é a da máquina;
+  outro_motor  -> exporta com um motor que não é o do template pedido (sem a chave dentro).
+
+O motor do arquivo exportado é o do template que o preset aponta
+("custom_template/release"), como no Godot de verdade.
 """
 import fnmatch
 import json
@@ -124,13 +128,21 @@ abertos = ("licenca_local.gd",) if modo == "vaza" else ()
 arquivos, cifrados = pacotes.scripts_exportados(scripts, motor, cripto, chave, abertos)
 arquivos["project.binary"] = pacotes.project_binary(autoloads)
 
+# --- o motor: o do template que o preset pede (o Godot de verdade copia o template e põe o jogo dentro)
+modelo = Path(_texto_de(lidos.valor(f"preset.{indice}.options", "custom_template/release") or ""))
+motor_exe, bibliotecas = None, None
+if modo != "outro_motor" and modelo.name and modelo.is_file():
+    bibliotecas = pacotes.bibliotecas_de(modelo)
+    if bibliotecas is None and modelo.read_bytes()[:2] == b"MZ":
+        motor_exe = modelo.read_bytes()
+
 saida.parent.mkdir(parents=True, exist_ok=True)
 if saida.suffix == ".apk":
     if motor == "4":
         arquivos = {n: (pacotes.cifrado_godot4(d, chave) if n in cifrados else d) for n, d in arquivos.items()}
-    pacotes.apk(saida, arquivos)
+    pacotes.apk(saida, arquivos, bibliotecas=bibliotecas or None)
 elif motor == "3":
-    pacotes.exe(saida, pacotes.pacote(arquivos, 1))
+    pacotes.exe(saida, pacotes.pacote(arquivos, 1), motor_exe)
 else:
-    pacotes.exe(saida, pacotes.pacote(arquivos, 3, chave, cifrados, indice_cifrado=cripto))
+    pacotes.exe(saida, pacotes.pacote(arquivos, 3, chave, cifrados, indice_cifrado=cripto), motor_exe)
 print("Exportado.")

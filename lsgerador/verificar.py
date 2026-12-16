@@ -40,6 +40,12 @@ SEM_REGISTRO = ("A trava de licença está dentro do {tipo}, mas NÃO está regi
                 "(autoload “Licenca”): o jogo abriria sem pedir o serial.")
 
 
+MOTOR_OK = "Motor do jogo com a chave desta máquina (ele abre o que foi criptografado)."
+MOTOR_ERRADO = ("O motor deste {tipo} NÃO carrega a chave desta máquina: o jogo NÃO ABRIRIA (o Godot avisa "
+                "“Couldn't load project data”). O motor criptografado deste PC foi compilado com outra chave -- "
+                "gere de novo (o Gerador recompila o motor sozinho); se repetir, mande o log da pasta “logs”.")
+
+
 class Relatorio:
     def __init__(self):
         self.erros = []
@@ -89,12 +95,23 @@ def _chave_em_bytes(chave: str) -> bytes | None:
     return bruta if len(bruta) == 32 else None
 
 
+def _motores_do_apk(nomes) -> dict:
+    """{pasta da arquitetura: [bibliotecas]} -- o motor do Godot é uma das .so de cada lib/<arquitetura>/."""
+    grupos = {}
+    for nome in nomes:
+        partes = nome.split("/")
+        if len(partes) >= 3 and partes[0] == "lib" and nome.endswith(".so"):
+            grupos.setdefault(partes[1], []).append(nome)
+    return grupos
+
+
 def motor_tem_a_chave(caminho: Path, chave: str) -> bool | None:
     """O motor do Godot que está em `caminho` foi compilado com esta `chave`?
 
     A chave fica gravada dentro do motor (os 32 bytes, um atrás do outro): é com ela que o jogo
     abre o que foi criptografado. Motor compilado com OUTRA chave não abre o jogo ("Couldn't load
-    project data"). Serve para o EXE (o próprio arquivo) e para o APK (as bibliotecas lib/*/libgodot*.so).
+    project data"). Serve para o EXE (o próprio arquivo) e para o APK (em cada lib/<arquitetura>/
+    uma das bibliotecas tem que carregar a chave).
     Devolve None quando não dá para saber (chave inválida, APK sem o motor, arquivo ilegível).
     """
     agulha = _chave_em_bytes(chave)
@@ -104,14 +121,18 @@ def motor_tem_a_chave(caminho: Path, chave: str) -> bool | None:
     try:
         if zipfile.is_zipfile(caminho):
             with zipfile.ZipFile(caminho) as zf:
-                motores = [i for i in zf.infolist() if i.filename.startswith("lib/")
-                           and Path(i.filename).name.startswith("libgodot") and i.filename.endswith(".so")]
-                if not motores:
+                grupos = _motores_do_apk(zf.namelist())
+                if not grupos:
                     return None
-                for info in motores:
-                    with zf.open(info) as f:
-                        if not _procurar_em_fluxo(f, {agulha}):
-                            return False
+                for bibliotecas in grupos.values():
+                    achou = False
+                    for nome in bibliotecas:
+                        with zf.open(nome) as f:
+                            if _procurar_em_fluxo(f, {agulha}):
+                                achou = True
+                                break
+                    if not achou:
+                        return False
                 return True
         with open(caminho, "rb") as f:
             return bool(_procurar_em_fluxo(f, {agulha}))
@@ -204,14 +225,25 @@ def verificar_apk(caminho: Path, motor: str, cripto: bool, hash_hex: str, sal: s
             rel.avisos.append("O APK parece não estar assinado (sem META-INF/).")
 
         padroes = _padroes(hash_hex, sal)
+        agulha = _chave_em_bytes(chave) if cripto else None
+        com_a_chave = set()
         vazou = []
         for info in zf.infolist():
             if info.is_dir():
                 continue
             with zf.open(info) as f:
-                if _procurar_em_fluxo(f, padroes):
-                    vazou.append(info.filename)
+                achados = _procurar_em_fluxo(f, padroes | ({agulha} if agulha else set()))
+            if agulha in achados:
+                com_a_chave.add(info.filename)
+            if achados - {agulha}:
+                vazou.append(info.filename)
         _avaliar_vazamento(rel, vazou, cripto)
+        if agulha:
+            grupos = _motores_do_apk(nomes)
+            if grupos and all(com_a_chave & set(bibliotecas) for bibliotecas in grupos.values()):
+                rel.ok_itens.append(MOTOR_OK)
+            elif grupos:
+                rel.erros.append(MOTOR_ERRADO.format(tipo="APK"))
 
         if cripto and licencas:
             if motor.startswith("3."):
@@ -354,7 +386,9 @@ def verificar_exe(caminho: Path, motor: str, cripto: bool, hash_hex: str, sal: s
         f.seek(0)
         # os nomes da licença só servem se o índice do pacote não der para ler (conferência antiga)
         nomes_no_fluxo = {b"licenca_local.gde", b"licenca_local.gdc", b"licenca_local.gd"}
-        achados = _procurar_em_fluxo(f, _padroes(hash_hex, sal) | {REGISTRO_DA_TRAVA} | nomes_no_fluxo)
+        agulha = _chave_em_bytes(chave) if cripto else None
+        achados = _procurar_em_fluxo(f, _padroes(hash_hex, sal) | {REGISTRO_DA_TRAVA} | nomes_no_fluxo
+                                     | ({agulha} if agulha else set()))
         f.seek(-12, 2)
         embutido = f.read(12)[-4:] == b"GDPC"
         if embutido:
@@ -371,8 +405,13 @@ def verificar_exe(caminho: Path, motor: str, cripto: bool, hash_hex: str, sal: s
     else:
         rel.ok_itens.append("Jogo embutido no EXE (um arquivo só).")
 
-    vazou = achados - {REGISTRO_DA_TRAVA} - nomes_no_fluxo
+    vazou = achados - {REGISTRO_DA_TRAVA} - nomes_no_fluxo - {agulha}
     _avaliar_vazamento(rel, ["o EXE"] if vazou else [], cripto)
+    if agulha:
+        if agulha in achados:
+            rel.ok_itens.append(MOTOR_OK)
+        else:
+            rel.erros.append(MOTOR_ERRADO.format(tipo="EXE"))
 
     if chave_errada:
         rel.erros.append("O pacote do jogo NÃO abre com a chave desta máquina: a criptografia saiu errada.")

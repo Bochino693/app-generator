@@ -26,6 +26,7 @@ from pathlib import Path
 from .chaves import chave_valida, digital_da_chave, pool_de
 from .ferramentas import GODOT, versoes_gradle
 from .util import Cancelado, ErroGerador, apagar_pasta, baixar, extrair_zip, rodar
+from .verificar import motor_tem_a_chave
 
 #: Quantas linhas uma compilação COMPLETA imprime (por arquitetura), para a barra
 #: de progresso andar de verdade (medido na validação real, no GitHub). A barra nunca passa de 98%
@@ -130,6 +131,25 @@ def _achar_saida(pasta: Path, padrao: str) -> Path:
     return max(candidatos, key=lambda p: p.stat().st_mtime)
 
 
+#: O que, dentro do código do Godot, é feito A PARTIR DA CHAVE (o arquivo que a carrega, o que foi
+#: compilado dele, a biblioteca onde ele entra e o motor pronto). Sai tudo antes de compilar com outra
+#: chave: o que não existe o scons é obrigado a refazer -- não sobra motor "pronto" com a chave anterior.
+DEPENDE_DA_CHAVE = ("core/script_encryption_key.gen.*", "bin/obj/core/script_encryption_key.gen.*",
+                    "core/libcore.*", "bin/obj/core/libcore.*")
+MOTOR_PRONTO = {"windows": ("bin/godot.windows.*",), "android": ("bin/libgodot.android.*", "bin/android_release.apk")}
+
+
+def limpar_o_que_depende_da_chave(fonte: Path, plataforma: str) -> int:
+    """Apaga o que foi compilado com a chave anterior. Devolve quantos arquivos saíram."""
+    apagados = 0
+    for padrao in DEPENDE_DA_CHAVE + MOTOR_PRONTO.get(plataforma, ()):
+        for arquivo in fonte.glob(padrao):
+            if arquivo.is_file():
+                arquivo.unlink(missing_ok=True)
+                apagados += 1
+    return apagados
+
+
 def compilar_template(fer, motor: str, plataforma: str, chave: str) -> Path:
     """Compila e instala UM template criptografado com `chave` (derivada da mestra)."""
     if motor not in GODOT or plataforma not in ("android", "windows"):
@@ -145,6 +165,8 @@ def compilar_template(fer, motor: str, plataforma: str, chave: str) -> Path:
     remendar_fonte(fonte, motor, fer.log)
     env = fer.env()
     env["SCRIPT_AES256_ENCRYPTION_KEY"] = chave
+    # o que sobrou de uma compilação com OUTRA chave não pode ser reaproveitado
+    limpar_o_que_depende_da_chave(fonte, plataforma)
     fer.p.logs.mkdir(parents=True, exist_ok=True)
     nome_log = fer.p.logs / f"compilar-{motor}-{plataforma}-{time.strftime('%Y%m%d-%H%M%S')}.log"
 
@@ -215,6 +237,11 @@ def compilar_template(fer, motor: str, plataforma: str, chave: str) -> Path:
                        LINHAS_ESPERADAS[(motor, plataforma)])
                 saida = _achar_saida(fonte / "bin", "godot.windows.template_release.x86_64*.exe")
 
+    # a prova: o motor que saiu carrega ESTA chave? (sem ela o jogo montado não abre)
+    if motor_tem_a_chave(saida, chave) is not True:
+        raise ErroGerador(f"O motor do Godot {motor} foi compilado, mas NÃO ficou com a chave desta máquina "
+                          "(um jogo montado com ele não abriria). Nada foi instalado. Tente de novo; se repetir, "
+                          f"mande o log {nome_log.name} (pasta “logs”).")
     fer.instalar_template(saida, motor, plataforma, digital)
     destino = fer.template_por_digital(motor, plataforma, digital)
     meta = destino.with_suffix(destino.suffix + ".json")
@@ -228,7 +255,9 @@ def compilar_pool(fer, motor: str, plataforma: str, mestra: str, tamanho: int) -
     feitos = []
     for indice, chave, digital in pool_de(mestra, tamanho):
         if fer.tem_template(motor, plataforma, digital):
-            continue
+            if motor_tem_a_chave(fer.template_por_digital(motor, plataforma, digital), chave) is not False:
+                continue
+            fer.log(f"O motor guardado para a chave {indice + 1} do pool está com a chave errada: refazendo.")
         if fer.cancelar is not None and fer.cancelar.is_set():
             raise Cancelado()
         fer.log(f"### Pool {indice + 1}/{tamanho} — Godot {motor} {plataforma}")

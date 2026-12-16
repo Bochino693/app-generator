@@ -137,7 +137,7 @@ class CasoNucleo(CasoComPasta):
 
     def _compilar_falso(self, fer, motor, plataforma, chave):
         self.compilados.append((motor, plataforma))
-        return instalar_template_falso(fer, motor, plataforma, digital_da_chave(chave))
+        return instalar_template_falso(fer, motor, plataforma, digital_da_chave(chave), chave)
 
     def esperar(self, condicao, segundos=10.0, o_que="a condição"):
         fim = time.monotonic() + segundos

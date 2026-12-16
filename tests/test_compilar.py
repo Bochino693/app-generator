@@ -1,13 +1,17 @@
 """A compilação do motor do Godot (o que dá para conferir sem compilar de verdade)."""
 import os
+import shutil
 import stat
 import subprocess
+import sys
 import unittest
 
-from ajuda import CHAVE, CasoComPasta
+from ajuda import CHAVE, OUTRA_CHAVE, CasoComPasta, instalar_template_falso
 
-from lsgerador.chaves import digital_da_chave
-from lsgerador.compilar import MARCA_OK, REMENDOS, compilar_template, remendar_fonte
+from lsgerador.chaves import digital_da_chave, pool_de
+from lsgerador.compilar import (MARCA_OK, REMENDOS, compilar_pool, compilar_template,
+                                limpar_o_que_depende_da_chave, remendar_fonte)
+from lsgerador.verificar import motor_tem_a_chave
 from lsgerador.ferramentas import GODOT, Ferramentas
 from lsgerador.util import ErroGerador
 
@@ -98,7 +102,14 @@ scons conferido-pelo-gradle
 echo "tarefa: $*" >> "$REGISTRO"
 echo "chave no gradle: $SCRIPT_AES256_ENCRYPTION_KEY" >> "$REGISTRO"
 mkdir -p ../../../bin
-printf 'apk com a chave %s' "$SCRIPT_AES256_ENCRYPTION_KEY" > ../../../bin/android_release.apk
+# o template de verdade é um APK com o motor em lib/<arquitetura>/, e o motor carrega a chave
+"$PYTHON_DO_TESTE" - "${CHAVE_NO_MOTOR:-$SCRIPT_AES256_ENCRYPTION_KEY}" <<'PY'
+import sys, zipfile
+chave = bytes.fromhex(sys.argv[1])
+with zipfile.ZipFile("../../../bin/android_release.apk", "w") as z:
+    for arquitetura in ("armeabi-v7a", "arm64-v8a"):
+        z.writestr(f"lib/{arquitetura}/libgodot_android.so", b"\x7fELF" + bytes(300) + chave + bytes(300))
+PY
 echo "BUILD SUCCESSFUL in 1s"
 """
 
@@ -108,6 +119,8 @@ echo "BUILD SUCCESSFUL in 1s"
         self.registro = self.tmp / "registro.txt"
         os.environ["REGISTRO"] = str(self.registro)
         self.addCleanup(os.environ.pop, "REGISTRO", None)
+        os.environ["PYTHON_DO_TESTE"] = sys.executable
+        self.addCleanup(os.environ.pop, "PYTHON_DO_TESTE", None)
         # o "python" do Gerador: anota como o scons foi chamado
         _script(self.fer.pasta_python / "tools" / "python",
                 '#!/bin/sh\necho "scons: $* chave=$SCRIPT_AES256_ENCRYPTION_KEY ndk=$ANDROID_NDK_ROOT" >> "$REGISTRO"\n')
@@ -134,7 +147,8 @@ echo "BUILD SUCCESSFUL in 1s"
         destino = compilar_template(self.fer, "3.6", "android", CHAVE)
         digital = digital_da_chave(CHAVE)
         self.assertEqual(destino, self.fer.template_por_digital("3.6", "android", digital))
-        self.assertEqual(destino.read_text(encoding="utf-8"), f"apk com a chave {CHAVE}")
+        self.assertIs(motor_tem_a_chave(destino, CHAVE), True)
+        self.assertIs(motor_tem_a_chave(destino, OUTRA_CHAVE), False)
         self.assertTrue(self.fer.tem_template("3.6", "android", digital))
         linhas = self._linhas()
         scons = [linha for linha in linhas if linha.startswith("scons:") and "platform=" in linha]
@@ -163,6 +177,52 @@ echo "BUILD SUCCESSFUL in 1s"
         self.assertEqual(len(scons), 2)
         self.assertIn("platform=android target=template_release arch=arm32", scons[0])
         self.assertIn("arch=arm64", scons[1])
+
+    def test_o_que_foi_feito_com_a_chave_anterior_sai_antes_de_compilar(self):
+        for motor in ("3.6", "4.6.1"):
+            with self.subTest(motor=motor):
+                fonte = self._fonte(motor)
+                velhos = ["core/script_encryption_key.gen.cpp", "core/script_encryption_key.gen.android.opt.armv7.o",
+                          "core/libcore.android.opt.armv7.a", "bin/obj/core/script_encryption_key.gen.android.o",
+                          "bin/obj/core/libcore.android.template_release.arm64.a",
+                          "bin/libgodot.android.template_release.arm64.so", "bin/android_release.apk"]
+                ficam = ["core/os/os.cpp", "bin/obj/core/os/os.android.o", "bin/godot.windows.opt.64.exe"]
+                for relativo in velhos + ficam:
+                    (fonte / relativo).parent.mkdir(parents=True, exist_ok=True)
+                    (fonte / relativo).write_text("da chave anterior", encoding="utf-8")
+                # o scons de mentira não refaz nada: o que sumiu continua sumido depois da compilação
+                compilar_template(self.fer, motor, "android", CHAVE)
+                for relativo in velhos[:-1]:
+                    self.assertFalse((fonte / relativo).exists(), relativo)
+                for relativo in ficam:   # o que não depende da chave (e o motor de outra plataforma) fica
+                    self.assertTrue((fonte / relativo).exists(), relativo)
+                self.assertEqual(limpar_o_que_depende_da_chave(fonte, "windows"), 1)
+                self.assertFalse((fonte / "bin/godot.windows.opt.64.exe").exists())
+                shutil.rmtree(fonte)
+
+    def test_motor_que_saiu_com_outra_chave_nao_e_instalado(self):
+        # o caso real: o scons "reaproveita" o motor da chave anterior e entrega como se fosse o novo
+        self._fonte("4.6.1")
+        os.environ["CHAVE_NO_MOTOR"] = OUTRA_CHAVE
+        self.addCleanup(os.environ.pop, "CHAVE_NO_MOTOR", None)
+        with self.assertRaises(ErroGerador) as erro:
+            compilar_template(self.fer, "4.6.1", "android", CHAVE)
+        self.assertIn("NÃO ficou com a chave desta máquina", str(erro.exception))
+        self.assertIn("Nada foi instalado", str(erro.exception))
+        self.assertFalse(self.fer.tem_template("4.6.1", "android", digital_da_chave(CHAVE)))
+
+    def test_o_pool_refaz_o_motor_guardado_com_a_chave_errada(self):
+        self._fonte("4.6.1")
+        pool = pool_de(CHAVE, 2)
+        # a chave 1 está certa; a 2 foi "compilada" por uma versão antiga e ficou com a chave da 1
+        instalar_template_falso(self.fer, "4.6.1", "android", pool[0][2], pool[0][1])
+        errado = instalar_template_falso(self.fer, "4.6.1", "android", pool[1][2], pool[0][1])
+        self.assertIs(motor_tem_a_chave(errado, pool[1][1]), False)
+        feitos = compilar_pool(self.fer, "4.6.1", "android", CHAVE, 2)
+        self.assertEqual(feitos, [1])
+        self.assertIs(motor_tem_a_chave(errado, pool[1][1]), True)
+        self.assertTrue(any("está com a chave errada" in linha for linha in self.logs))
+        self.assertEqual(compilar_pool(self.fer, "4.6.1", "android", CHAVE, 2), [])   # agora está tudo certo
 
     def test_quando_o_gradle_falha_o_erro_diz_o_motivo(self):
         self._fonte("3.6", gradlew="""#!/bin/sh
