@@ -11,6 +11,10 @@ on:
         description: "Quais combinações (ex.: 3.6-android,3.6-windows) — vazio = todas"
         required: false
         default: ""
+      cache:
+        description: "Usar o cache de compilação? (nao = compila do zero, como no PC de quem usa o Gerador)"
+        required: false
+        default: "sim"
 
 jobs:
   validar:
@@ -27,8 +31,8 @@ jobs:
           - { motor: "4.6.1", plataforma: windows }
     env:
       LSGERADOR_RAIZ: C:\lsg
-      SCONS_CACHE: C:\scons-cache
-      SCONS_CACHE_LIMIT: "6144"
+      SCONS_CACHE: ${{ github.event.inputs.cache == 'nao' && '' || 'C:\scons-cache' }}
+      SCONS_CACHE_LIMIT: ${{ github.event.inputs.cache == 'nao' && '' || '6144' }}
       PYTHONUTF8: "1"
       ALVO: ${{ matrix.motor }}-${{ matrix.plataforma }}
     steps:
@@ -52,7 +56,7 @@ jobs:
           python-version: "3.12"
 
       - name: Cache do SCons (recompilar depois de um conserto fica rápido)
-        if: steps.alvo.outputs.rodar == 'sim'
+        if: steps.alvo.outputs.rodar == 'sim' && github.event.inputs.cache != 'nao'
         uses: actions/cache/restore@v4
         with:
           path: C:\scons-cache
@@ -70,7 +74,7 @@ jobs:
         run: python tests/real/validar_real.py --motor "${{ matrix.motor }}" --plataforma ${{ matrix.plataforma }}
 
       - name: Guardar o cache do SCons
-        if: always() && steps.alvo.outputs.rodar == 'sim'
+        if: always() && steps.alvo.outputs.rodar == 'sim' && github.event.inputs.cache != 'nao'
         uses: actions/cache/save@v4
         with:
           path: C:\scons-cache

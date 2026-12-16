@@ -89,6 +89,36 @@ def _chave_em_bytes(chave: str) -> bytes | None:
     return bruta if len(bruta) == 32 else None
 
 
+def motor_tem_a_chave(caminho: Path, chave: str) -> bool | None:
+    """O motor do Godot que está em `caminho` foi compilado com esta `chave`?
+
+    A chave fica gravada dentro do motor (os 32 bytes, um atrás do outro): é com ela que o jogo
+    abre o que foi criptografado. Motor compilado com OUTRA chave não abre o jogo ("Couldn't load
+    project data"). Serve para o EXE (o próprio arquivo) e para o APK (as bibliotecas lib/*/libgodot*.so).
+    Devolve None quando não dá para saber (chave inválida, APK sem o motor, arquivo ilegível).
+    """
+    agulha = _chave_em_bytes(chave)
+    if agulha is None:
+        return None
+    caminho = Path(caminho)
+    try:
+        if zipfile.is_zipfile(caminho):
+            with zipfile.ZipFile(caminho) as zf:
+                motores = [i for i in zf.infolist() if i.filename.startswith("lib/")
+                           and Path(i.filename).name.startswith("libgodot") and i.filename.endswith(".so")]
+                if not motores:
+                    return None
+                for info in motores:
+                    with zf.open(info) as f:
+                        if not _procurar_em_fluxo(f, {agulha}):
+                            return False
+                return True
+        with open(caminho, "rb") as f:
+            return bool(_procurar_em_fluxo(f, {agulha}))
+    except (OSError, zipfile.BadZipFile):
+        return None
+
+
 def abrir_cifrado_godot4(dados: bytes, chave: str) -> bytes | None:
     """O conteúdo de um arquivo que o Godot 4 criptografou, aberto com a chave (None se não abre).
 

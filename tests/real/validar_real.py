@@ -43,7 +43,9 @@ sys.path.insert(0, str(RAIZ))
 sys.path.insert(0, str(RAIZ / "tests"))
 
 from ajuda import CHAVE, FIXTURES, SiteFalso, zip_github  # noqa: E402
+from lsgerador.chaves import pool_de  # noqa: E402
 from lsgerador.compilar import compilar_pool  # noqa: E402
+from lsgerador.verificar import motor_tem_a_chave  # noqa: E402
 from lsgerador.config import Config, Pastas, pasta_raiz  # noqa: E402
 from lsgerador import montar as modulo_montar  # noqa: E402
 from lsgerador.ferramentas import Ferramentas  # noqa: E402
@@ -490,7 +492,25 @@ def main() -> int:
         compilar_pool(fer, motor, plataforma, CHAVE, n)   # n=1 compila a 1ª; n=2 só a que falta
         tempos.append((time.monotonic() - t0) / 60)
         log(f"chave {n} do pool pronta em {tempos[-1]:.1f} min")
+        for registro in sorted(pastas.logs.glob("compilar-*.log"), key=lambda a: a.stat().st_mtime)[-1:]:
+            linhas = registro.read_text(encoding="utf-8", errors="replace").splitlines()
+            log(f"   {registro.name}: {len(linhas)} linhas" + ("" if len(linhas) <= 120 else " (as últimas 25)"))
+            for linha in (linhas if len(linhas) <= 120 else linhas[-25:]):
+                log("      | " + linha[:260])
     log("digitais compiladas: " + ", ".join(fer.digitais_compiladas(motor, plataforma)))
+
+    # cada motor compilado tem que carregar a chave DELE (e só ela): é com ela que o jogo abre
+    defeitos = []
+    pool = pool_de(CHAVE, args.pool)
+    for indice, chave, digital in pool:
+        modelo = fer.template_por_digital(motor, plataforma, digital)
+        tem = {j: motor_tem_a_chave(modelo, outra) for j, outra, _d in pool}
+        log(f"   motor da chave {indice + 1} ({digital}): " + ", ".join(
+            f"chave {j + 1}={'sim' if v else 'NÃO' if v is False else '?'}" for j, v in tem.items()))
+        if tem[indice] is not True:
+            defeitos.append(f"o motor compilado para a chave {indice + 1} do pool NÃO carrega essa chave")
+        if any(v for j, v in tem.items() if j != indice):
+            defeitos.append(f"o motor compilado para a chave {indice + 1} do pool carrega a chave de outra")
 
     # os sais de cada montagem (o sal é sorteado na hora): a prova da trava precisa deles
     sais = []
@@ -501,7 +521,6 @@ def main() -> int:
         return sais[-1]
 
     modulo_montar.novo_sal = sal_anotado
-    defeitos = []
 
     log("=== 3/7 Montar o mini-jogo com serial (o caminho do botão GERAR)")
     log("    (o repositório dele traz uma trava com atalho e um preset que se diz “editor”)")
