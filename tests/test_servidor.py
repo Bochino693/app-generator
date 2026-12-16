@@ -471,6 +471,25 @@ class TestVersaoDoGerador(CasoServidor):
                        b'id="ver-conferir"', b'id="ver-aplicar"', b'id="vv-depois"'):
             self.assertIn(pedaco, pagina)
 
+    def test_sem_trava_nasce_desligada_na_tela_e_pede_confirmacao(self):
+        """A opção de gerar sem a trava: desmarcada no HTML, nunca lida das preferências, e só com um "sim"."""
+        import re
+        _, pagina = self.pedir("GET", "/")
+        _, script = self.pedir("GET", "/app.js")
+        pagina, script = pagina.decode("utf-8"), script.decode("utf-8")
+        caixa = re.search(r'<input[^>]*id="g-semtrava"[^>]*>', pagina).group(0)
+        self.assertNotIn("checked", caixa)
+        # fica dentro das opções avançadas (fechadas até alguém abrir)
+        avancado = re.search(r'<details class="avancado" id="avancado">(.*?)</details>', pagina, re.S).group(1)
+        self.assertIn('id="g-semtrava"', avancado)
+        self.assertNotIn("open", re.search(r'<details class="avancado"[^>]*>', pagina).group(0))
+        # nenhuma linha do script liga a caixa: ela só é ligada pela mão de quem usa
+        self.assertEqual(re.findall(r'g-semtrava"\)\.checked\s*=(?!=)(?!\s*false\b)[^;]*', script), [])
+        self.assertNotRegex(script, r"prefs\.sem_?trava")
+        # o pedido sem trava passa pela confirmação -- no botão Gerar e no "Tentar de novo"
+        self.assertEqual(len(re.findall(r"await confirmarSemTrava\(", script)), 2)
+        self.assertIn('titulo: "Gerar SEM a trava do serial?"', script)
+
     def test_toda_rota_que_a_tela_chama_existe(self):
         import re
         _, script = self.pedir("GET", "/app.js")

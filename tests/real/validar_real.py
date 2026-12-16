@@ -17,7 +17,11 @@ Os outros testes usam um Godot de mentira. Este faz o que o PC do dono faz:
      ativar fica congelado; com o comprovante deste aparelho abre; com o
      comprovante copiado de outro aparelho fica congelado;
   7. (Godot 3.6) monta os quatro jogos da linha Kids direto do GitHub, com o
-     preset que cada um traz, e confere os arquivos.
+     preset que cada um traz, e confere os arquivos;
+  8. monta os dois mini-jogos SEM TRAVA (a opção avançada, pedida de propósito):
+     nada é criado no "site", o arquivo sai sem nenhum pedaço da trava e com o
+     código criptografado, e (Windows) abre direto, sem serial. Depois monta de
+     novo do jeito normal e confere que a trava voltou -- "sem trava" não gruda.
 
 Uso:  python tests/real/validar_real.py --motor 3.6 --plataforma android
 A pasta de trabalho vem de LSGERADOR_RAIZ (curta e sem acento).
@@ -266,7 +270,8 @@ def defeitos_do_relatorio(relatorio: str, avisos: list, motor: str, plataforma: 
     tipo = "APK" if plataforma == "android" else "EXE"
     esperado = [f"Trava de licença dentro do {tipo} e registrada para abrir junto com o jogo.",
                 "Hash e sal do serial não aparecem em texto aberto.",
-                "Motor do jogo com a chave desta máquina (ele abre o que foi criptografado)."]
+                "Motor do jogo com a chave desta máquina (ele abre o que foi criptografado).",
+                "Todos os scripts do jogo estão criptografados ("]
     if motor.startswith("3."):
         esperado.append("Script da licença criptografado (.gde).")
     elif plataforma == "android":
@@ -277,6 +282,30 @@ def defeitos_do_relatorio(relatorio: str, avisos: list, motor: str, plataforma: 
     faltam += [f"aviso que não podia aparecer: {a}" for a in avisos
                if "Não consegui ler" in a or "Não reconheci" in a or "project.binary" in a]
     return faltam
+
+
+def defeitos_sem_trava(resultado, motor: str, plataforma: str) -> list:
+    """O que tem que ser verdade num arquivo pedido SEM TRAVA (lista vazia = tudo certo)."""
+    tipo = "APK" if plataforma == "android" else "EXE"
+    relatorio = resultado.relatorio
+    defeitos = []
+    if not resultado.sem_trava or "-SEM-TRAVA." not in resultado.arquivo.name:
+        defeitos.append(f"o arquivo sem trava não saiu marcado como tal ({resultado.arquivo.name})")
+    if not resultado.criptografado:
+        defeitos.append("o arquivo sem trava saiu sem criptografia")
+    if resultado.serial or resultado.numero:
+        defeitos.append("a montagem sem trava devolveu um serial")
+    esperado = [f"SEM A TRAVA DO SERIAL (como foi pedido): este {tipo} abre em QUALQUER aparelho",
+                "Motor do jogo com a chave desta máquina (ele abre o que foi criptografado).",
+                "Todos os scripts do jogo estão criptografados ("]
+    if not motor.startswith("3.") and plataforma == "windows":
+        esperado.append("Pacote do Godot 4 com o índice criptografado (abre com a chave desta máquina).")
+    defeitos += [f"a conferência não disse: {linha}" for linha in esperado if linha not in relatorio]
+    defeitos += [f"a conferência disse o que não podia: {linha}" for linha in ("Trava de licença dentro", "Licença embutida")
+                 if linha in relatorio]
+    defeitos += [f"aviso que não podia aparecer: {a}" for a in resultado.avisos
+                 if "Não consegui ler" in a or "Não reconheci" in a or "Não achei scripts" in a]
+    return defeitos
 
 
 def janelas_do_processo(pid: int) -> list:
@@ -479,14 +508,14 @@ def main() -> int:
     conf["tamanho_pool"] = args.pool
     fer = Ferramentas(pastas, conf, log=log, progresso=progresso)
 
-    log(f"=== 1/7 Preparar o PC ({pastas.raiz})")
+    log(f"=== 1/8 Preparar o PC ({pastas.raiz})")
     fer.preparar_para_montar()
     falta = fer.pronto_para_montar(motor, plataforma)
     if falta:
         log(f"FALHOU: depois de preparar ainda falta {falta}")
         return 1
 
-    log(f"=== 2/7 Compilar o pool de criptografia (Godot {motor}, {plataforma}, {args.pool} chave(s))")
+    log(f"=== 2/8 Compilar o pool de criptografia (Godot {motor}, {plataforma}, {args.pool} chave(s))")
     tempos = []
     for n in range(1, args.pool + 1):
         t0 = time.monotonic()
@@ -523,7 +552,7 @@ def main() -> int:
 
     modulo_montar.novo_sal = sal_anotado
 
-    log("=== 3/7 Montar o mini-jogo com serial (o caminho do botão GERAR)")
+    log("=== 3/8 Montar o mini-jogo com serial (o caminho do botão GERAR)")
     log("    (o repositório dele traz uma trava com atalho e um preset que se diz “editor”)")
     zip_jogo = mini_jogo(pastas.raiz / "mini-jogo.zip", motor, plataforma)
     site = SiteFalso(zip_jogo, chave=CHAVE, jogo="validacao")
@@ -535,7 +564,7 @@ def main() -> int:
                                        criptografar=True, modo_chave="pool"))
     sal_do_primeiro = sais[-1]
 
-    log("=== 4/7 Conferência")
+    log("=== 4/8 Conferência")
     print(resultado.relatorio, flush=True)
     for aviso in resultado.avisos:
         log(f"aviso: {aviso}")
@@ -543,7 +572,7 @@ def main() -> int:
     log("TEMPOS do pool (min): " + ", ".join(f"{t:.1f}" for t in tempos))
     defeitos += defeitos_do_relatorio(resultado.relatorio, resultado.avisos, motor, plataforma)
 
-    log("=== 5/7 Jogo NOVO: sem trava e sem preset (o Gerador põe os dois)")
+    log("=== 5/8 Jogo NOVO: sem trava e sem preset (o Gerador põe os dois)")
     zip_novo = mini_jogo_novo(pastas.raiz / "mini-jogo-novo.zip", motor)
     site_novo = SiteFalso(zip_novo, chave=CHAVE, numero=8, serial="STUV-WXYZ-2345-6789", jogo="validacao-nova")
     variante_nova = {"id": f"validacao-nova-{plataforma}", "nome": "Validação Nova", "repo": "Bochino693/jogo-novo",
@@ -560,7 +589,7 @@ def main() -> int:
         defeitos.append("o jogo novo saiu sem criptografia")
     defeitos += defeitos_do_relatorio(novo.relatorio, novo.avisos, motor, plataforma)
 
-    log("=== 6/7 A trava funcionando no jogo montado")
+    log("=== 6/8 A trava funcionando no jogo montado")
     if plataforma != "windows":
         log("   (APK não abre neste computador: fica a conferência do arquivo, feita acima)")
     else:
@@ -569,7 +598,7 @@ def main() -> int:
         log(f"   {novo.arquivo.name} -- jogo novo, trava posta pelo Gerador:")
         defeitos += provar_a_trava(log, novo.arquivo, motor, site_novo.serial, sal_do_novo, True)
 
-    log("=== 7/7 Os quatro jogos da linha Kids, direto do GitHub")
+    log("=== 7/8 Os quatro jogos da linha Kids, direto do GitHub")
     if not motor.startswith("3."):
         log("   (são jogos do Godot 3.6: ficam para os alvos 3.6)")
     else:
@@ -594,6 +623,41 @@ def main() -> int:
                 log(f"   aberto por 20 s: código de saída {a['saiu']} (None = continuou aberto, na tela do serial)")
                 if a["saiu"] is not None:
                     defeitos.append(f"{titulo}: o jogo montado fechou sozinho (código {a['saiu']})")
+
+    log("=== 8/8 SEM TRAVA (opção avançada, pedida de propósito) -- e a volta ao normal")
+    casos = [("repositório com trava própria", site, variante, "validacao", "Validação"),
+             ("jogo novo", site_novo, variante_nova, "validacao-nova", "Validação Nova")]
+    for rotulo, site_do_caso, variante_do_caso, slug, titulo in casos:
+        antes = (len(site_do_caso.criadas), len(site_do_caso.buscas), len(site_do_caso.registrados))
+        livre = Montador(site_do_caso, fer, pastas, conf, log=log, progresso=progresso).montar(
+            Pedido(variante=variante_do_caso, jogo=slug, titulo=titulo, criptografar=True, sem_trava=True))
+        print(livre.relatorio, flush=True)
+        log(f"ARQUIVO (sem trava, {rotulo}): {livre.arquivo.name} ({livre.arquivo.stat().st_size / 1e6:.1f} MB)")
+        defeitos += [f"sem trava ({rotulo}): {d}" for d in defeitos_sem_trava(livre, motor, plataforma)]
+        if (len(site_do_caso.criadas), len(site_do_caso.buscas), len(site_do_caso.registrados)) != antes:
+            defeitos.append(f"sem trava ({rotulo}): a montagem falou com o site sobre máquina/serial")
+        if plataforma == "windows":
+            a = abrir_o_jogo(livre.arquivo, motor, espera_rodando=40.0)
+            log(f"   sem trava, sem ativar nada: abriu={a['pronto']} destravou={a['rodando']}")
+            if not a["pronto"]:
+                for linha in a["diagnostico"]:
+                    log("      " + linha)
+                defeitos.append(f"sem trava ({rotulo}): o jogo montado nem abriu")
+            elif not a["rodando"]:
+                defeitos.append(f"sem trava ({rotulo}): o jogo ficou congelado (sobrou trava?)")
+    # "sem trava" não gruda: a montagem seguinte, sem dizer nada, sai COM a trava
+    de_volta = Montador(site, fer, pastas, conf, log=log, progresso=progresso).montar(
+        Pedido(variante=variante, jogo="validacao", nova=False, busca=site.serial, criptografar=True))
+    sal_de_volta = sais[-1]
+    print(de_volta.relatorio, flush=True)
+    log(f"ARQUIVO (de volta ao normal): {de_volta.arquivo.name}")
+    if de_volta.sem_trava or "SEM-TRAVA" in de_volta.arquivo.name:
+        defeitos.append("depois de uma montagem sem trava, a seguinte saiu sem trava também")
+    defeitos += [f"de volta ao normal: {d}" for d in
+                 defeitos_do_relatorio(de_volta.relatorio, de_volta.avisos, motor, plataforma)]
+    if plataforma == "windows":
+        log(f"   {de_volta.arquivo.name} -- montado depois do sem trava:")
+        defeitos += provar_a_trava(log, de_volta.arquivo, motor, site.serial, sal_de_volta, True)
 
     if defeitos:
         for defeito in defeitos:

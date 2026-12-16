@@ -316,6 +316,22 @@ body.fase-app #tela-app{display:flex;animation:surgir .45s var(--suavidade) both
 .chave i::after{content:"";position:absolute;left:0.1875rem;top:0.1875rem;width:1.1875rem;height:1.1875rem;border-radius:50%;background:#dfe9ff;transition:transform .25s cubic-bezier(.3,1.5,.5,1);box-shadow:0 2px 0.375rem rgba(0,0,0,.4)}
 .chave input:checked+i{background:linear-gradient(135deg,#2f8bff,#3fd0ff);border-color:transparent;box-shadow:0 0 1rem -2px rgba(63,208,255,.8)}
 .chave input:checked+i::after{transform:translateX(1.1875rem);background:#fff}
+.chave-perigo input:checked+i{background:linear-gradient(135deg,#ff8a3f,#ff2d46);box-shadow:0 0 1rem -2px rgba(255,90,70,.8)}
+.linha-opcao.perigo{border-color:rgba(255,120,90,.5);background:rgba(70,18,22,.45)}
+.linha-opcao.perigo .opcao-texto small{color:#ffc3b3}
+.linha-opcao.travada{opacity:.55}
+.linha-opcao.travada .chave,.linha-opcao.travada .chave input{cursor:not-allowed}
+.aviso-perigo{display:flex;gap:0.6875rem;align-items:flex-start;padding:0.8125rem 0.875rem;border-radius:0.875rem;margin-top:0.5rem;font-size:0.7812rem;line-height:1.5;
+  color:#ffd9cf;background:rgba(255,70,60,.10);border:1px solid rgba(255,120,90,.45);animation:entrar .4s var(--suavidade)}
+.aviso-perigo svg{width:1.125rem;height:1.125rem;margin-top:1px;color:#ff8a6b;flex:none}
+.aviso-perigo b{color:#fff;font-weight:600}
+.link-aviso{display:block;margin-top:0.375rem;color:#fff;font-weight:600;font-size:0.7812rem;text-decoration:underline;text-underline-offset:0.1875rem;cursor:pointer}
+.link-aviso:hover{color:#ffe08a}
+.btn-gerar.sem-trava{background:linear-gradient(135deg,#ff8a3f,#ff2d46)}
+.pronto-semtrava{margin-top:0.875rem;display:flex;flex-direction:column;align-items:center;gap:0.25rem;color:#ffd9cf}
+.pronto-semtrava svg{width:2.25rem;height:2.25rem;color:#ff8a6b}
+.pronto-semtrava b{font-size:2.25rem;line-height:1.1;font-weight:800;letter-spacing:.02em;color:#ffb39f}
+.pronto-semtrava small{font-size:0.8125rem;color:#ffd9cf}
 .avancado{margin-top:0.625rem}
 .avancado summary{display:flex;align-items:center;gap:0.5rem;list-style:none;cursor:pointer;color:var(--suave);font-size:0.7812rem;font-weight:500;padding:0.5rem 0.25rem;border-radius:0.625rem;transition:color .2s}
 .avancado summary::-webkit-details-marker{display:none}
@@ -407,6 +423,8 @@ body.fase-app #tela-app{display:flex;animation:surgir .45s var(--suavidade) both
 .chip svg{width:0.8125rem;height:0.8125rem}
 .chip-verde{color:#8df3c8;background:rgba(46,229,157,.10);border-color:rgba(46,229,157,.3)}
 .chip-amarelo{color:#ffe08a;background:rgba(255,210,63,.10);border-color:rgba(255,210,63,.3)}
+.chip-vermelho{color:#ffc3b3;background:rgba(255,70,60,.14);border-color:rgba(255,120,90,.45)}
+.btn.perigo{background:linear-gradient(135deg,#ff8a3f,#ff2d46);color:#fff;box-shadow:0 0.75rem 1.75rem -0.75rem rgba(255,70,60,.9)}
 .chip-azul{color:#a9d6ff;background:rgba(47,139,255,.14);border-color:rgba(47,139,255,.34)}
 .chip-mono{font-family:var(--mono);font-size:0.7188rem}
 .pronto-lembrete{display:inline-flex;align-items:center;gap:0.5625rem;margin-top:1.125rem;padding:0.625rem 1rem;border-radius:0.8125rem;font-size:0.8125rem;font-weight:500;

@@ -171,7 +171,12 @@
         </div>
 
         <div class="gerar-dir vidro">
-          <div class="secao-titulo"><span class="num">3</span>De quem é a máquina?</div>
+          <div class="secao-titulo"><span class="num">3</span><span id="titulo-maquina">De quem é a máquina?</span></div>
+          <div class="aviso-perigo" id="aviso-semtrava" hidden>
+            <svg><use href="#i-cadeado-aberto"/></svg>
+            <span><b>Sem a trava do serial.</b> O arquivo vai abrir em qualquer aparelho, sem pedir serial, e pode ser copiado. Nenhuma máquina é criada. Para máquina de cliente, desligue esta opção.
+              <button class="link-aviso" id="btn-comtrava" type="button">Voltar para “com a trava”</button></span>
+          </div>
           <div class="segmentado" id="seg-maquina">
             <button data-valor="nova" class="ativo">Máquina nova</button>
             <button data-valor="existe">Já existe</button>
@@ -209,6 +214,10 @@
             <div class="linha-opcao">
               <span class="opcao-texto"><b>Chave única desta máquina</b><small>Recompila o motor só para ela. Mais seguro, bem mais demorado.</small></span>
               <label class="chave"><input type="checkbox" id="g-unica"><i></i></label>
+            </div>
+            <div class="linha-opcao" id="linha-semtrava">
+              <span class="opcao-texto"><b>Gerar sem a trava do serial</b><small id="semtrava-info">Desligada: o jogo sai com a trava, como deve ser. Ligue só para demonstração.</small></span>
+              <label class="chave chave-perigo"><input type="checkbox" id="g-semtrava" autocomplete="off"><i></i></label>
             </div>
             <div class="pasta-linha">
               <label class="campo campo-baixo">
@@ -265,9 +274,10 @@
         <div class="pronto vidro">
           <div class="confete" id="confete" aria-hidden="true"></div>
           <div class="pronto-selo"><svg viewBox="0 0 52 52"><circle cx="26" cy="26" r="23"/><path d="M15 27l8 8 15-17"/></svg></div>
-          <p class="sobre">Pronto para instalar</p>
+          <p class="sobre" id="pronto-sobre">Pronto para instalar</p>
           <h2 id="pronto-jogo">—</h2>
-          <div class="pronto-numero"><small>Máquina</small><b id="pronto-numero">Nº 0000</b></div>
+          <div class="pronto-numero" id="pronto-maquina"><small>Máquina</small><b id="pronto-numero">Nº 0000</b></div>
+          <div class="pronto-semtrava" id="pronto-semtrava" hidden><svg><use href="#i-cadeado-aberto"/></svg><b>SEM TRAVA</b><small>Abre em qualquer aparelho, sem pedir serial</small></div>
           <button class="serial" id="pronto-serial" data-dica="Copiar o serial" aria-label="Copiar o serial"><span>—</span><svg><use href="#i-copiar"/></svg></button>
           <div class="pronto-chips" id="pronto-chips"></div>
           <p class="pronto-lembrete"><svg><use href="#i-etiqueta"/></svg><span id="pronto-lembrete">Escreva o Nº dentro da máquina.</span></p>

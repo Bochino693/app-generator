@@ -16,7 +16,10 @@ GODOT_FALSO_MODO:
   sem_trava    -> o script da trava não entra no pacote;
   sem_registro -> o script entra, mas o autoload "Licenca" não fica registrado;
   outra_chave  -> (Godot 4) criptografa com uma chave que não é a da máquina;
-  outro_motor  -> exporta com um motor que não é o do template pedido (sem a chave dentro).
+  outro_motor  -> exporta com um motor que não é o do template pedido (sem a chave dentro);
+  script_aberto-> "esquece" de criptografar um script do jogo (main.gd);
+  poe_trava    -> o pacote sai com a trava dentro e registrada mesmo que o projeto não a tenha
+                  (para a montagem SEM TRAVA: o Gerador tem que reprovar).
 
 O motor do arquivo exportado é o do template que o preset aponta
 ("custom_template/release"), como no Godot de verdade.
@@ -61,7 +64,8 @@ else:
 i = args.index(flag)
 preset, saida = args[i + 1], Path(args[i + 2])
 presets = (proj / "export_presets.cfg").read_text(encoding="utf-8")
-licenca = (proj / "licenca_local.gd").read_text(encoding="utf-8")
+arq_licenca = proj / "licenca_local.gd"
+licenca = arq_licenca.read_text(encoding="utf-8") if arq_licenca.exists() else ""  # sem trava: não existe
 projeto_godot = (proj / "project.godot").read_text(encoding="utf-8")
 chave_env = os.environ.get("GODOT_SCRIPT_ENCRYPTION_KEY", "")
 arq_trava = proj / "autoload" / "Licenca.gd"
@@ -120,11 +124,14 @@ for linha in projeto_godot.replace("\r\n", "\n").split("\n"):
         autoloads[m.group(1)] = m.group(2)
 if modo == "sem_registro":
     autoloads.pop("Licenca", None)
+if modo == "poe_trava":
+    scripts.setdefault("autoload/Licenca.gd", "extends Node\n# trava que não devia estar aqui\n")
+    autoloads["Licenca"] = "*res://autoload/Licenca.gd"
 
 chave = chave_env
 if modo == "outra_chave" and chave_env:
     chave = "f" * 64
-abertos = ("licenca_local.gd",) if modo == "vaza" else ()
+abertos = ("licenca_local.gd",) if modo == "vaza" else ("main.gd",) if modo == "script_aberto" else ()
 arquivos, cifrados = pacotes.scripts_exportados(scripts, motor, cripto, chave, abertos)
 arquivos["project.binary"] = pacotes.project_binary(autoloads)
 

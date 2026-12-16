@@ -11,7 +11,8 @@ import unittest
 
 import pacotes
 from ajuda import CasoComPasta
-from lsgerador.verificar import abrir_cifrado_godot4, indice_do_pacote, motor_tem_a_chave, verificar
+from lsgerador.verificar import (_parece_aberto, abrir_cifrado_godot4, arquivos_do_pacote, indice_do_pacote,
+                                 motor_tem_a_chave, verificar)
 
 H = "ab" * 32            # o hash do serial
 S = "cd" * 16            # o sal
@@ -52,12 +53,121 @@ class TestVerificar(CasoComPasta):
                            pacotes.pacote(arquivos, formato, chave, cifrados, indice_cifrado),
                            pacotes.motor_falso(chave_do_motor))
 
-    def conferir(self, arquivo, motor, plataforma, cripto=True, chave=CHAVE):
+    def conferir(self, arquivo, motor, plataforma, cripto=True, chave=CHAVE, sem_trava=False):
+        if sem_trava:  # sem trava não há serial: a conferência não recebe hash nem sal
+            return verificar(arquivo, plataforma, motor, cripto, "", "", chave, sem_trava=True)
         return verificar(arquivo, plataforma, motor, cripto, H, S, chave)
+
+    SO_O_JOGO = ("licenca_local.gd", "autoload/Licenca.gd")     # o que NÃO entra numa montagem sem trava
+    SEM_LICENCA = {"Som": "*res://som.gd"}
 
     def reprova(self, rel, pedaco):
         self.assertFalse(rel.ok, rel.texto())
         self.assertTrue(any(pedaco in e for e in rel.erros), rel.texto())
+
+    # ------------------------------------------------------------ SEM TRAVA (pedida de propósito)
+    def test_sem_trava_os_quatro_tipos_passam_com_o_aviso(self):
+        for motor, plataforma in ALVOS:
+            with self.subTest(motor=motor, plataforma=plataforma):
+                arquivo = self.jogo(motor, plataforma, sem=self.SO_O_JOGO, autoloads=self.SEM_LICENCA)
+                rel = self.conferir(arquivo, motor, plataforma, sem_trava=True)
+                self.assertTrue(rel.ok, rel.texto())
+                self.assertEqual(len(rel.avisos), 1, rel.texto())
+                self.assertIn("SEM A TRAVA DO SERIAL", rel.avisos[0])
+                self.assertIn("QUALQUER aparelho", rel.avisos[0])
+                self.assertIn("Motor do jogo com a chave desta máquina (ele abre o que foi criptografado).",
+                              rel.ok_itens)
+                self.assertIn("Todos os scripts do jogo estão criptografados (1).", rel.ok_itens)
+                self.assertFalse(any("Hash e sal" in t or "Trava de licença" in t for t in rel.ok_itens), rel.texto())
+
+    def test_sem_trava_com_a_trava_dentro_reprova(self):
+        # pediu sem trava e o arquivo saiu com ela: o jogo pediria um serial que ninguém tem
+        for motor, plataforma in ALVOS:
+            with self.subTest(motor=motor, plataforma=plataforma):
+                rel = self.conferir(self.jogo(motor, plataforma), motor, plataforma, sem_trava=True)
+                self.reprova(rel, "SEM a trava, mas um pedaço dela ficou dentro")
+                self.assertEqual(rel.avisos, [], rel.texto())
+
+    def test_sem_trava_cada_pedaco_que_sobra_reprova(self):
+        sobras = [
+            (("licenca_local.gd",), self.SEM_LICENCA, "autoload/Licenca"),       # ficou o script da trava
+            (("autoload/Licenca.gd",), self.SEM_LICENCA, "licenca_local"),       # ficou a licença
+            (self.SO_O_JOGO, AUTOLOADS, "o registro do autoload"),               # ficou só o registro
+        ]
+        for motor, plataforma in ALVOS:
+            for sem, autoloads, pedaco in sobras:
+                with self.subTest(motor=motor, plataforma=plataforma, pedaco=pedaco):
+                    arquivo = self.jogo(motor, plataforma, sem=sem, autoloads=autoloads)
+                    rel = self.conferir(arquivo, motor, plataforma, sem_trava=True)
+                    self.reprova(rel, "um pedaço dela ficou dentro")
+                    self.assertTrue(any(pedaco in e for e in rel.erros), rel.texto())
+
+    def test_sem_trava_continua_cobrando_a_criptografia_e_o_motor(self):
+        for motor, plataforma in ALVOS:
+            with self.subTest(motor=motor, plataforma=plataforma):
+                aberto = self.jogo(motor, plataforma, sem=self.SO_O_JOGO, autoloads=self.SEM_LICENCA,
+                                   abertos=("main.gd",))
+                self.reprova(self.conferir(aberto, motor, plataforma, sem_trava=True), "SEM criptografia")
+                outro = self.jogo(motor, plataforma, sem=self.SO_O_JOGO, autoloads=self.SEM_LICENCA,
+                                  chave_do_motor=OUTRA)
+                self.reprova(self.conferir(outro, motor, plataforma, sem_trava=True),
+                             "NÃO carrega a chave desta máquina")
+
+    def test_sem_trava_exe_com_indice_ilegivel_olha_o_arquivo(self):
+        # sem a lista de arquivos, vale o que aparece no EXE: o nome da licença ou o registro da trava
+        com = self.jogo("3.6", "windows")
+        dados = bytearray(com.read_bytes())
+        fim = len(dados) - 12
+        inicio = fim - struct.unpack("<Q", dados[fim:fim + 8])[0]
+        dados[inicio + 84:inicio + 88] = struct.pack("<I", 999_999_999)   # quantidade de arquivos absurda
+        com.write_bytes(dados)
+        rel = self.conferir(com, "3.6", "windows", sem_trava=True)
+        self.reprova(rel, "um pedaço dela ficou dentro")
+        self.assertTrue(any("nada da trava ficou dentro" in a for a in rel.avisos), rel.texto())
+
+    # ------------------------------------------------------------ todos os scripts criptografados
+    def test_script_do_jogo_aberto_reprova_nos_quatro_tipos(self):
+        for motor, plataforma in ALVOS:
+            with self.subTest(motor=motor, plataforma=plataforma):
+                rel = self.conferir(self.jogo(motor, plataforma, abertos=("main.gd",)), motor, plataforma)
+                self.reprova(rel, "Há script do jogo SEM criptografia")
+                self.assertTrue(any("main.gdc" in e for e in rel.erros), rel.texto())
+
+    def test_arquivo_bom_conta_os_scripts_criptografados(self):
+        for motor, plataforma in ALVOS:
+            with self.subTest(motor=motor, plataforma=plataforma):
+                rel = self.conferir(self.jogo(motor, plataforma), motor, plataforma)
+                self.assertIn("Todos os scripts do jogo estão criptografados (3).", rel.ok_itens)
+
+    def test_muitos_scripts_abertos_cabem_numa_linha(self):
+        extras = {f"cenas/n{i}.gdc": b"GDSC" + b"x" * 40 for i in range(9)}
+        rel = self.conferir(self.jogo("3.6", "android", extras=extras), "3.6", "android")
+        self.reprova(rel, "(e mais 4)")
+
+    def test_sem_criptografia_nao_cobra_os_scripts(self):
+        for motor, plataforma in ALVOS:
+            with self.subTest(motor=motor, plataforma=plataforma):
+                rel = self.conferir(self.jogo(motor, plataforma, cripto=False), motor, plataforma, cripto=False)
+                self.assertTrue(rel.ok, rel.texto())
+                self.assertFalse(any("scripts do jogo" in t for t in rel.ok_itens + rel.avisos), rel.texto())
+
+    def test_parece_aberto(self):
+        self.assertTrue(_parece_aberto(b"extends Node\n"))
+        self.assertTrue(_parece_aberto(b"# coment\xc3\xa1rio\nclass_name Jogo\nextends Node\n"))
+        self.assertTrue(_parece_aberto(b"@tool\nextends EditorPlugin\n"))
+        self.assertTrue(_parece_aberto(b"GDSC\x65\x00\x00\x00" + os.urandom(40)))     # os "tokens" do Godot 4
+        self.assertFalse(_parece_aberto(b""))
+        self.assertFalse(_parece_aberto(pacotes.cifrado_godot4(b"extends Node\n" * 30, CHAVE)[:256]))
+        self.assertFalse(_parece_aberto(b"GDEC" + pacotes.cifrado_godot4(b"extends Node\n", CHAVE)))
+
+    def test_arquivos_do_pacote_diz_quais_estao_criptografados(self):
+        exe = self.jogo("4.6.1", "windows", abertos=("main.gd",))
+        with open(exe, "rb") as f:
+            marcas, arquivos = arquivos_do_pacote(f, CHAVE)
+        self.assertTrue(marcas & 1)
+        estado = dict(arquivos)
+        self.assertEqual((estado["main.gdc"] & 1, estado["licenca_local.gdc"] & 1, estado["autoload/Licenca.gdc"] & 1),
+                         (0, 1, 1))
 
     # ------------------------------------------------------------ o arquivo bom
     def test_os_quatro_tipos_criptografados_passam_sem_aviso(self):

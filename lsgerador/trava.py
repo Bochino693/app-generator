@@ -15,6 +15,11 @@ proteção. Então, na hora de montar, o Gerador:
 
 Tudo isso é feito na CÓPIA de trabalho e desfeito no fim (TravaPosta.desfazer),
 como o serial e a chave: o código baixado volta a ser o do GitHub.
+
+A montagem SEM TRAVA (opção avançada do Gerador, desligada por padrão e pedida
+de propósito a cada vez) faz o contrário, com `tirar`: sai do projeto a trava
+que o jogo trouxer e nenhuma entra no lugar. O modelo da trava continua sem
+atalho nenhum -- "sem trava" é não pôr a trava, nunca uma trava que se desliga.
 """
 from __future__ import annotations
 
@@ -101,8 +106,25 @@ def com_autoload(texto: str) -> str:
     return nl.join(linhas)
 
 
+def sem_autoload(texto: str) -> str:
+    """O project.godot SEM o autoload "Licenca" (aponte ele para onde apontar)."""
+    if not _QUALQUER_LICENCA.search(texto):
+        return texto
+    nl = "\r\n" if "\r\n" in texto else "\n"
+    linhas = texto.replace("\r\n", "\n").split("\n")
+    saida, secao = [], ""
+    for linha in linhas:
+        m = _SECAO.match(linha)
+        if m:
+            secao = m.group(1).strip()
+        elif secao == "autoload" and _QUALQUER_LICENCA.match(linha):
+            continue
+        saida.append(linha)
+    return nl.join(saida)
+
+
 class TravaPosta:
-    """O que foi mexido para pôr a trava -- e como voltar ao que era."""
+    """O que foi mexido para pôr (ou tirar) a trava -- e como voltar ao que era."""
 
     def __init__(self, projeto: Path):
         self.projeto = Path(projeto)
@@ -121,6 +143,13 @@ class TravaPosta:
             self._pastas_novas.append(pasta)
         caminho.write_bytes(conteudo)
 
+    def apagar(self, caminho: Path):
+        """Tira um arquivo do projeto (ele volta no desfazer). O ".uid" do Godot 4 vai junto."""
+        for alvo in (caminho, caminho.with_name(caminho.name + ".uid")):
+            if alvo.is_file():
+                self._guardar(alvo)
+                alvo.unlink()
+
     def desfazer(self):
         for caminho, original in self._originais.items():
             try:
@@ -129,6 +158,7 @@ class TravaPosta:
                     # o Godot 4 cria um ".uid" ao lado de cada script novo
                     caminho.with_name(caminho.name + ".uid").unlink(missing_ok=True)
                 else:
+                    caminho.parent.mkdir(parents=True, exist_ok=True)
                     caminho.write_bytes(original)
             except OSError:
                 pass
@@ -156,6 +186,30 @@ def por(projeto: Path, motor: str, titulo: str) -> TravaPosta:
     except (OSError, UnicodeDecodeError) as exc:
         posta.desfazer()
         raise ErroGerador(f"Não consegui colocar a trava de licença no jogo: {exc}") from exc
+    except Exception:
+        posta.desfazer()
+        raise
+    return posta
+
+
+def tirar(projeto: Path) -> TravaPosta:
+    """Deixa o projeto SEM trava de licença nesta montagem (a que o jogo trouxer sai).
+
+    Sai o registro do autoload "Licenca", o autoload/Licenca.gd e o licenca_local.gd.
+    Devolve o que desfaz (chame .desfazer() no fim): o código volta a ser o do GitHub."""
+    projeto = Path(projeto)
+    arq_projeto = projeto / "project.godot"
+    posta = TravaPosta(projeto)
+    try:
+        texto = arq_projeto.read_bytes().decode("utf-8")
+        novo = sem_autoload(texto)
+        if novo != texto:
+            posta.escrever(arq_projeto, novo.encode("utf-8"))
+        posta.apagar(projeto / CAMINHO)
+        posta.apagar(projeto / "licenca_local.gd")
+    except (OSError, UnicodeDecodeError) as exc:
+        posta.desfazer()
+        raise ErroGerador(f"Não consegui tirar a trava de licença do jogo: {exc}") from exc
     except Exception:
         posta.desfazer()
         raise

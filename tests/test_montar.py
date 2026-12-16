@@ -553,12 +553,152 @@ class TestMontar(CasoComPasta):
         self.assertEqual(exportou["chave_env"], self.chave_esperada)
         self.assertEqual(self.compilados, [])  # pool já pronto: não recompilou nada
 
+    # ------------------------------------------------------------ SEM TRAVA (opção avançada, desligada por padrão)
+    def test_o_padrao_e_com_a_trava(self):
+        self.preparar("3.6-android")
+        self.assertIs(self.pedido().sem_trava, False)
+        self.assertIs(Pedido(variante=self.v, jogo="grid-blast").sem_trava, False)
+        res = self.montador.montar(self.pedido())
+        self.assertIs(res.sem_trava, False)
+        self.assertIn("Trava de licença dentro do APK", res.relatorio)
+        self.assertNotIn("SEM-TRAVA", res.arquivo.name)
+
+    def _sem_trava(self, variante, extensao, **preparo):
+        self.preparar(variante, **preparo)
+        res = self.montador.montar(self.pedido(sem_trava=True))
+        v = self.v
+        base = re.sub(r"[^A-Za-z0-9]+", "-", v["id"]).strip("-").upper()
+        self.assertEqual(res.arquivo.name, f"{base}-SEM-TRAVA{extensao}")   # o nome avisa
+        self.assertTrue(res.arquivo.exists())
+        self.assertTrue(res.sem_trava)
+        self.assertTrue(res.criptografado)                                   # o código continua protegido
+        self.assertEqual((res.serial, res.numero, res.licenca_id), ("", None, 0))
+        # nada foi criado nem registrado no site: sem trava não existe máquina
+        self.assertEqual((self.site.criadas, self.site.buscas, self.site.registrados), ([], [], []))
+        visto = self._exportou()
+        # na hora de exportar o projeto estava SEM a trava: nem script, nem registro, nem licença
+        self.assertEqual((visto["licenca"], visto["trava"]), ("", ""))
+        self.assertNotIn("Licenca=", visto["projeto"])
+        # a chave é a primeira do pool deste PC (não há serial para escolher outra)
+        chave0 = chave_pool(CHAVE, 0)
+        tpl = self.fer.template_por_digital(v["motor"], v["plataforma"], digital_da_chave(chave0)).as_posix()
+        self.assertIn(f'custom_template/release="{tpl}"', visto["presets"])
+        self.assertIs(motor_tem_a_chave(res.arquivo, chave0), True)
+        self.assertEqual(self.compilados, [])
+        # a conferência diz o que o arquivo é, e confere o resto (criptografia e motor)
+        self.assertTrue(any("SEM A TRAVA DO SERIAL" in a for a in res.avisos), res.avisos)
+        self.assertIn("Motor do jogo com a chave desta máquina", res.relatorio)
+        self.assertIn("Todos os scripts do jogo estão criptografados", res.relatorio)
+        self.assertNotIn("Trava de licença dentro do", res.relatorio)
+        # o histórico deste PC guarda que saiu sem trava
+        linha = ler_historico(self.pastas)[0]
+        self.assertEqual((linha["serial"], linha["numero"], linha["estabelecimento"]), ("SEM TRAVA", "", ""))
+        # e o código baixado volta a ser o do GitHub (com a trava que o jogo trouxe, se trouxe)
+        self.conferir_projeto_limpo()
+        return res
+
+    def test_sem_trava_godot3_apk(self):
+        res = self._sem_trava("3.6-android", ".apk")
+        with zipfile.ZipFile(res.arquivo) as z:
+            nomes = z.namelist()
+        self.assertFalse([n for n in nomes if "licenca_local" in n or "autoload/Licenca" in n], nomes)
+        self.assertIn("assets/main.gde", nomes)
+
+    def test_sem_trava_godot3_exe(self):
+        self._sem_trava("3.6-windows", ".exe")
+
+    def test_sem_trava_godot4_apk(self):
+        self._sem_trava("4.6.1-android", ".apk")
+
+    def test_sem_trava_godot4_exe(self):
+        self._sem_trava("4.6.1-windows", ".exe")
+
+    def test_sem_trava_em_jogo_que_nao_traz_trava(self):
+        self._sem_trava("3.6-android", ".apk", com_trava=False)
+        self.assertFalse(any("Tirando a trava" in l for l in self.logs))
+
+    def test_sem_trava_tira_a_trava_que_veio_no_jogo_e_devolve_depois(self):
+        self._sem_trava("4.6.1-windows", ".exe")
+        self.assertTrue(any("Tirando a trava de licença que veio no código do jogo" in l for l in self.logs))
+        proj = self.projeto()
+        self.assertEqual(trava.situacao(proj), "propria")   # o repositório baixado continua com a trava dele
+
+    def test_sem_trava_exige_criptografia(self):
+        self.preparar("3.6-android")
+        with self.assertRaisesRegex(ErroGerador, "criptografia é obrigatória"):
+            self.montador.montar(self.pedido(sem_trava=True, criptografar=False))
+        self.assertEqual(self.vistos(), [])
+        self.assertEqual(list((self.tmp / "saida").glob("*")) if (self.tmp / "saida").exists() else [], [])
+
+    def test_sem_trava_ignora_a_chave_unica(self):
+        # sem serial não há "chave única desta máquina": vale a primeira chave do pool, sem recompilar nada
+        self.preparar("3.6-windows")
+        res = self.montador.montar(self.pedido(sem_trava=True, modo_chave="unica"))
+        self.assertEqual(self.compilados, [])
+        self.assertIs(motor_tem_a_chave(res.arquivo, chave_pool(CHAVE, 0)), True)
+
+    def test_sem_trava_sem_pool_compila_a_primeira_chave(self):
+        self.preparar("3.6-android", sem_template=True)
+        res = self.montador.montar(self.pedido(sem_trava=True))
+        self.assertEqual(self.compilados, [("3.6", "android", chave_pool(CHAVE, 0))])
+        self.assertTrue(res.sem_trava)
+
+    def test_sem_trava_que_saiu_com_a_trava_dentro_e_reprovado(self):
+        for variante in VARIANTES:
+            with self.subTest(variante=variante):
+                self.setUp()
+                self.preparar(variante, modo="poe_trava")
+                with self.assertRaisesRegex(ErroGerador, "NÃO passou na conferência") as ctx:
+                    self.montador.montar(self.pedido(sem_trava=True))
+                self.assertIn("SEM a trava, mas um pedaço dela ficou dentro", str(ctx.exception))
+                saida = self.tmp / "saida"
+                self.assertEqual([p.name for p in saida.iterdir()],
+                                 [nome_do_arquivo(self.v, None, True).replace("-SEM-TRAVA", "-SEM-TRAVA.REPROVADO")])
+                self.assertEqual(ler_historico(self.pastas), [])
+                self.conferir_projeto_limpo()
+
+    def test_sem_trava_com_trava_pela_metade_no_jogo_nao_monta(self):
+        def mexer(arquivos):
+            del arquivos["licenca_local.gd"]
+        self.preparar("3.6-android", mexer=mexer)
+        with self.assertRaisesRegex(ErroGerador, "PELA METADE"):
+            self.montador.montar(self.pedido(sem_trava=True))
+        self.assertEqual([x for x in self.vistos() if x["tipo"] == "exportar"], [])
+
+    def test_sem_trava_falha_do_godot_devolve_o_projeto(self):
+        self.preparar("4.6.1-android", modo="falha")
+        with self.assertRaises(ErroGerador) as ctx:
+            self.montador.montar(self.pedido(sem_trava=True))
+        self.assertNotIn("JÁ FOI CRIADO", str(ctx.exception))   # não há serial para reaproveitar
+        self.assertEqual(self._exportou()["trava"], "")
+        self.conferir_projeto_limpo()
+
+    # ------------------------------------------------------------ todos os scripts criptografados
+    def test_script_do_jogo_que_saiu_aberto_e_reprovado(self):
+        for variante in VARIANTES:
+            with self.subTest(variante=variante):
+                self.setUp()
+                self._reprovado(variante, "SEM criptografia", modo="script_aberto")
+
+    def test_arquivo_bom_diz_que_todos_os_scripts_estao_criptografados(self):
+        for variante in VARIANTES:
+            with self.subTest(variante=variante):
+                self.setUp()
+                self.preparar(variante)
+                res = self.montador.montar(self.pedido())
+                self.assertIn("Todos os scripts do jogo estão criptografados (3).", res.relatorio)
+
     def test_nome_do_arquivo(self):
         self.assertEqual(nome_do_arquivo({"id": "dragon-bowling-tvbox", "plataforma": "android"}, 3),
                          "DRAGON-BOWLING-TVBOX-N0003.apk")
         self.assertEqual(nome_do_arquivo({"id": "hit-music-windows", "plataforma": "windows"}, 1234),
                          "HIT-MUSIC-WINDOWS-N1234.exe")
         self.assertEqual(nome_do_arquivo({"id": "x", "plataforma": "windows"}, None), "X-SEM-NUMERO.exe")
+        # sem trava: o nome não leva Nº (não há máquina) e avisa o que o arquivo é
+        self.assertEqual(nome_do_arquivo({"id": "sky-kids-tvbox", "plataforma": "android"}, None, True),
+                         "SKY-KIDS-TVBOX-SEM-TRAVA.apk")
+        self.assertEqual(nome_do_arquivo({"id": "hit-music-windows", "plataforma": "windows"}, 12, True),
+                         "HIT-MUSIC-WINDOWS-SEM-TRAVA.exe")
 
 
 class TestChavesDerivadas(unittest.TestCase):

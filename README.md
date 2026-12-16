@@ -96,6 +96,35 @@ exclusiva dela (derivada do serial). É o máximo de proteção, mas a montagem
 demora bem mais por causa da recompilação. A chave é a mesma toda vez que
 você remonta a MESMA máquina, então remontar não recompila de novo.
 
+### Gerar sem a trava do serial (só para demonstração)
+
+**O padrão é sempre COM a trava.** Em **Gerar → Opções avançadas** existe a
+caixa **“Gerar sem a trava do serial”**, que nasce **desligada**. Ligada, o
+arquivo abre em **qualquer aparelho**, sem pedir serial, e pode ser copiado —
+serve para mostrar um jogo, nunca para máquina de cliente. Por isso:
+
+- ela **não é preferência**: não fica guardada, volta a ficar desligada
+  depois de cada montagem, ao trocar de jogo ou de aparelho e toda vez que o
+  Gerador abre;
+- antes de gerar o Gerador **pergunta** (“Gerar SEM a trava do serial?”); o
+  botão de confirmar é vermelho, quem nasce escolhido é o “Cancelar” e o
+  Enter solto não confirma. “Tentar de novo” pergunta outra vez;
+- **nenhuma máquina e nenhum serial** são criados no site, e nada vai para o
+  histórico de máquinas dele. No **Histórico** deste PC a linha aparece como
+  “Sem trava”;
+- o arquivo sai com **SEM-TRAVA** no nome (ex.: `SKY-KIDS-TVBOX-SEM-TRAVA.apk`)
+  e a tela do resultado diz o mesmo em letras grandes;
+- a **criptografia é obrigatória** nesse modo (o código não sai aberto) e a
+  “chave única” não se aplica (não há serial): vale a primeira chave do
+  pool deste PC;
+- a conferência do arquivo continua valendo, ao contrário na parte da trava:
+  se sobrar **qualquer pedaço** dela dentro do arquivo (o jogo pediria um
+  serial que não existe), ele sai `...REPROVADO`.
+
+Só existe pelo Gerador, e o Gerador só abre para quem entra com a conta de
+administrador do site. O modelo da trava continua sem atalho nenhum: “sem
+trava” é **não pôr** a trava — não é uma trava que se desliga.
+
 ### Os jogos se atualizam sozinhos
 
 O Gerador **baixa/atualiza sozinho**, em segundo plano, o código de todos os
@@ -191,9 +220,10 @@ jogo e o Nº (ex.: `GRID-BLAST-N0007.apk`); a pasta pode ser trocada em
 
 Antes de entregar o arquivo o Gerador confere se a licença e a **trava de
 licença** estão dentro do jogo (e se a trava está registrada para abrir
-junto com ele), se o código saiu mesmo criptografado e se o **motor do jogo
-carrega a chave desta máquina** (sem ela o jogo nem abre). Se algo deu
-errado o arquivo sai como `...REPROVADO.apk` e **não deve ser instalado**.
+junto com ele), se **todos os scripts** do jogo saíram mesmo criptografados
+(não só os da licença) e se o **motor do jogo carrega a chave desta
+máquina** (sem ela o jogo nem abre). Se algo deu errado o arquivo sai como
+`...REPROVADO.apk` e **não deve ser instalado**.
 
 Se a montagem de uma máquina NOVA falhar depois de o serial ter sido criado,
 a tela de erro já oferece **Tentar de novo** com o mesmo Nº — não é criado
@@ -258,10 +288,13 @@ GitHub.
 
 ## Segurança — o que protege e o que não protege
 
-- **Não existe montar sem serial.** Toda montagem cria (ou busca) a licença
-  da máquina no site e grava o hash dela no jogo; não há opção, nem
-  escondida, que pule isso. As únicas opções são “Criptografar o jogo”
-  (ligada por padrão) e “Chave única por máquina”.
+- **O padrão é com serial, sempre.** Toda montagem cria (ou busca) a licença
+  da máquina no site e grava o hash dela no jogo. Sair sem a trava só
+  acontece pela opção avançada **“Gerar sem a trava do serial”** (acima):
+  desligada por padrão, nunca guardada, pedida e confirmada a cada vez, e
+  com o arquivo marcado SEM-TRAVA. Um arquivo assim **não tem proteção
+  contra cópia** — quem o recebe instala onde quiser. É decisão de quem
+  gera; o Gerador só garante que ninguém faça isso sem querer.
 - **A trava de licença é sempre a do Gerador** (`lsgerador/modelos/`), a
   mesma em todos os jogos. A cópia que alguns repositórios trazem em
   `autoload/Licenca.gd` não é usada na montagem: o Gerador põe a dele no
@@ -282,7 +315,11 @@ GitHub.
   Windows deixava o motor da 2ª chave do pool em diante com a chave da 1ª —
   o EXE saía “aprovado” e não abria.
 - O serial **não entra** no jogo: só o hash (SHA-256 com sal novo a cada montagem).
-- Com criptografia, os scripts do jogo ficam cifrados com AES-256 dentro do APK/EXE.
+- Com criptografia, os scripts do jogo ficam cifrados com AES-256 dentro do
+  APK/EXE — e o Gerador **confere todos** no arquivo pronto: no Godot 3 cada
+  script tem que ter virado `.gde`; no Godot 4, cada script tem que estar
+  marcado como criptografado no pacote (EXE) ou ilegível (APK). Um único
+  script aberto reprova o arquivo.
 - **Cada máquina tem uma chave diferente.** O site guarda só a chave-mestra;
   a chave que cifra cada máquina é **derivada** dela (HMAC) — no modo pool,
   da mestra + um índice; no modo única, da mestra + o serial. A chave-mestra
@@ -383,7 +420,10 @@ outro aparelho (ou de outro serial) fica congelado. Compila **duas** chaves
 do pool e confere que o motor de cada uma carrega a chave dela (e só ela);
 os dois mini-jogos usam chaves diferentes, então um motor trocado aparece
 como jogo que não abre. Nos alvos do Godot 3.6 monta também os quatro jogos
-da linha Kids direto do GitHub. A entrada `cache: nao` compila do zero, sem
+da linha Kids direto do GitHub. No fim monta os dois mini-jogos **sem trava**
+(nada é criado no “site”, nenhum pedaço da trava dentro, código
+criptografado; no Windows o jogo abre direto) e depois monta de novo do
+jeito normal, provando que a trava voltou. A entrada `cache: nao` compila do zero, sem
 o cache de compilação, como no PC de quem usa o Gerador (demora bem mais).
 Use depois de mexer em `compilar.py`, `montar.py`, `verificar.py` ou nos
 modelos da trava.

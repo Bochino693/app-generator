@@ -116,6 +116,49 @@ class TestSituacaoEDesfazer(CasoComPasta):
         posta.desfazer()  # de novo não estraga nada
         self.assertEqual(trava.situacao(proj), "nenhuma")
 
+    # ------------------------------------------------------------ tirar (montagem SEM TRAVA)
+    def test_sem_autoload_tira_so_a_licenca(self):
+        texto = 'config_version=4\r\n\r\n[autoload]\r\n\r\n' + LINHA + '\r\nSom="*res://som.gd"\r\n\r\n[input]\r\n'
+        novo = trava.sem_autoload(texto)
+        self.assertEqual(novo, 'config_version=4\r\n\r\n[autoload]\r\n\r\nSom="*res://som.gd"\r\n\r\n[input]\r\n')
+        self.assertEqual(trava.sem_autoload(novo), novo)
+        # qualquer autoload chamado "Licenca" sai, aponte para onde apontar; fora da seção ninguém mexe
+        outro = '[application]\n\nLicenca="x"\n\n[autoload]\n\nLicenca="*res://outra/Trava.gd"\n'
+        self.assertEqual(trava.sem_autoload(outro), '[application]\n\nLicenca="x"\n\n[autoload]\n\n')
+        self.assertEqual(trava.sem_autoload("config_version=4\n"), "config_version=4\n")
+
+    def test_tirar_e_desfazer_deixa_o_projeto_como_veio(self):
+        original = f'config_version=5\n\n[autoload]\n\n{LINHA}\nGame="*res://g.gd"\n'
+        arquivos = {"project.godot": original, "g.gd": "extends Node\n", "autoload/Licenca.gd": "extends Node\n# a do jogo\n",
+                    "autoload/Licenca.gd.uid": "uid://trava\n", "licenca_local.gd": "extends RefCounted\n",
+                    "licenca_local.gd.uid": "uid://lic\n"}
+        proj = self.projeto(**arquivos)
+        self.assertEqual(trava.situacao(proj), "propria")
+        posta = trava.tirar(proj)
+        self.assertEqual(trava.situacao(proj), "nenhuma")
+        self.assertNotIn("Licenca", (proj / "project.godot").read_text(encoding="utf-8"))
+        self.assertIn('Game="*res://g.gd"', (proj / "project.godot").read_text(encoding="utf-8"))
+        self.assertEqual(sorted(p.name for p in proj.rglob("*") if p.is_file()), ["g.gd", "project.godot"])
+        posta.desfazer()
+        for nome, conteudo in arquivos.items():
+            self.assertEqual((proj / nome).read_text(encoding="utf-8"), conteudo, nome)
+        self.assertEqual(trava.situacao(proj), "propria")
+        posta.desfazer()  # de novo não estraga nada
+        self.assertEqual(trava.situacao(proj), "propria")
+
+    def test_tirar_em_jogo_sem_trava_nao_mexe_em_nada(self):
+        proj = self.projeto(**{"project.godot": "config_version=4\n", "g.gd": "extends Node\n"})
+        antes = (proj / "project.godot").stat().st_mtime_ns
+        posta = trava.tirar(proj)
+        self.assertEqual((proj / "project.godot").stat().st_mtime_ns, antes)
+        posta.desfazer()
+        self.assertEqual(sorted(p.name for p in proj.iterdir()), ["g.gd", "project.godot"])
+
+    def test_tirar_sem_project_godot_da_erro_claro(self):
+        proj = self.projeto(**{"g.gd": "extends Node\n"})
+        with self.assertRaisesRegex(ErroGerador, "tirar a trava"):
+            trava.tirar(proj)
+
     def test_desfazer_nao_apaga_pasta_autoload_que_ja_era_do_jogo(self):
         proj = self.projeto(**{"project.godot": "config_version=4\n", "autoload/Som.gd": "extends Node\n"})
         posta = trava.por(proj, "3.6", "Jogo")

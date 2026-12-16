@@ -256,13 +256,17 @@ class NucleoDemo(Nucleo):
         v = next((x for x in (jogo or {}).get("variantes", []) if x["id"] == d.get("variante")), None)
         if not jogo or not v:
             return {"ok": False, "erro": "Escolha o jogo e a versão."}
+        sem_trava = d.get("sem_trava") is True
         nova = bool(d.get("nova", True))
         estab = (d.get("estabelecimento") or "").strip()
-        if nova and not estab:
-            return {"ok": False, "campo": "estabelecimento", "erro": "Digite o nome do estabelecimento."}
-        if not nova and not (d.get("busca") or "").strip():
-            return {"ok": False, "campo": "busca", "erro": "Digite o serial ou o Nº da máquina."}
+        if not sem_trava:
+            if nova and not estab:
+                return {"ok": False, "campo": "estabelecimento", "erro": "Digite o nome do estabelecimento."}
+            if not nova and not (d.get("busca") or "").strip():
+                return {"ok": False, "campo": "busca", "erro": "Digite o serial ou o Nº da máquina."}
         cripto = bool(d.get("criptografar", True))
+        if sem_trava and not cripto:
+            return {"ok": False, "erro": "Sem a trava do serial a criptografia é obrigatória."}
         tipo = rotulo_plataforma(v["plataforma"])
         chave_pool = (v["motor"], v["plataforma"])
 
@@ -285,17 +289,21 @@ class NucleoDemo(Nucleo):
                 else:
                     self.progresso("Conferindo a criptografia")
                     self._dormir(0.6)
-            self._passo("serial")
-            self.progresso("Gerando o serial da máquina no site")
-            self._dormir(0.8)
-            if nova:
-                lic = self.site.criar_licenca(jogo["slug"], estab, (d.get("apelido") or "").strip())
+            if sem_trava:
+                lic = None
+                self.log("SEM A TRAVA DO SERIAL: nenhuma máquina e nenhum serial são criados no site.")
             else:
-                try:
-                    lic = self.site.buscar_licenca(d.get("busca") or "")
-                except ErroSite as exc:
-                    raise ErroGerador(str(exc)) from exc
-            self.log(f"Máquina Nº {lic['numero_maquina']:04d} — serial {lic['serial']}")
+                self._passo("serial")
+                self.progresso("Gerando o serial da máquina no site")
+                self._dormir(0.8)
+                if nova:
+                    lic = self.site.criar_licenca(jogo["slug"], estab, (d.get("apelido") or "").strip())
+                else:
+                    try:
+                        lic = self.site.buscar_licenca(d.get("busca") or "")
+                    except ErroSite as exc:
+                        raise ErroGerador(str(exc)) from exc
+                self.log(f"Máquina Nº {lic['numero_maquina']:04d} — serial {lic['serial']}")
             self._passo("codigo")
             for i in range(0, 101, 5):
                 self.progresso("Baixando o código do jogo", i, 100)
@@ -303,19 +311,23 @@ class NucleoDemo(Nucleo):
             self._passo("montar")
             self.progresso(f"Montando o {tipo} no Godot {v['motor']}")
             self._dormir(2.2)
-            if nova and "falha" in estab.lower():  # para ver a tela de erro
+            if lic and nova and "falha" in estab.lower():  # para ver a tela de erro
                 criada["lic"] = lic
                 raise ErroGerador("O Godot não conseguiu exportar o jogo: o preset “Android” não existe "
                                   "no export_presets.cfg deste projeto.")
             self._passo("conferir")
             self.progresso("Conferindo o arquivo pronto")
             self._dormir(0.8)
-            nome = f"{v['id'].upper()}-N{lic['numero_maquina']:04d}." + ("apk" if tipo == "APK" else "exe")
+            marca = f"N{lic['numero_maquina']:04d}" if lic else "SEM-TRAVA"
+            nome = f"{v['id'].upper()}-{marca}." + ("apk" if tipo == "APK" else "exe")
             pasta = str(self.conf.pasta_de_saida())
+            avisos = [] if lic else [f"SEM A TRAVA DO SERIAL (como foi pedido): este {tipo} abre em QUALQUER aparelho, "
+                                     "sem pedir serial, e pode ser copiado. Nenhum serial foi gravado nele."]
             self.resultado = {
-                "numero": f"{lic['numero_maquina']:04d}", "serial": lic["serial"], "arquivo": f"{pasta}\\{nome}",
+                "numero": f"{lic['numero_maquina']:04d}" if lic else "", "serial": lic["serial"] if lic else "",
+                "arquivo": f"{pasta}\\{nome}", "sem_trava": not lic,
                 "nome_arquivo": nome, "pasta": pasta, "tamanho": "48,3 MB", "criptografado": cripto,
-                "jogo": jogo["titulo"], "slug": jogo["slug"], "versao": v["nome"], "tipo": tipo, "avisos": [],
+                "jogo": jogo["titulo"], "slug": jogo["slug"], "versao": v["nome"], "tipo": tipo, "avisos": avisos,
                 "quando": time.strftime("%H:%M"),
             }
             return self.resultado
@@ -326,8 +338,9 @@ class NucleoDemo(Nucleo):
 
         _tarefa.ao_falhar = _ao_falhar
         self.resultado = None
-        passos = [p for p in PASSOS_GERAR if cripto or p[0] != "cripto"]
-        return self._iniciar_tarefa("gerar", f"Montando {v['nome']}", _tarefa, passos)
+        passos = [p for p in PASSOS_GERAR if (cripto or p[0] != "cripto") and not (sem_trava and p[0] == "serial")]
+        return self._iniciar_tarefa("gerar", f"Montando {v['nome']}" + (" SEM a trava" if sem_trava else ""),
+                                    _tarefa, passos)
 
     def preparar(self):
         def _tarefa():

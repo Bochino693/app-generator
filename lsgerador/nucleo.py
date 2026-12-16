@@ -974,25 +974,33 @@ class Nucleo:
         v = next((x for x in (jogo or {}).get("variantes", []) if x.get("id") == d.get("variante")), None)
         if not jogo or not v:
             return {"ok": False, "erro": "Escolha o jogo e a versão."}
-        nova = bool(d.get("nova", True))
-        estab = (d.get("estabelecimento") or "").strip() if nova else ""
-        apelido = (d.get("apelido") or "").strip() if nova else ""
+        # SEM TRAVA: só com um "sim" explícito (True) em CADA pedido -- a tela pergunta antes de mandar.
+        # Não é preferência: nada disso fica guardado, e o que não disser nada sai COM a trava.
+        sem_trava = d.get("sem_trava") is True
+        nova = bool(d.get("nova", True)) or sem_trava
+        estab = (d.get("estabelecimento") or "").strip() if nova and not sem_trava else ""
+        apelido = (d.get("apelido") or "").strip() if nova and not sem_trava else ""
         busca = "" if nova else (d.get("busca") or "").strip()
-        if nova and not estab:
-            return {"ok": False, "campo": "estabelecimento", "erro": "Digite o nome do estabelecimento."}
-        if not nova and not busca:
-            return {"ok": False, "campo": "busca", "erro": "Digite o serial ou o Nº da máquina."}
+        if not sem_trava:
+            if nova and not estab:
+                return {"ok": False, "campo": "estabelecimento", "erro": "Digite o nome do estabelecimento."}
+            if not nova and not busca:
+                return {"ok": False, "campo": "busca", "erro": "Digite o serial ou o Nº da máquina."}
         cripto = bool(d.get("criptografar", True))
-        modo_chave = "unica" if d.get("modo_chave") == "unica" else "pool"
+        if sem_trava and not cripto:
+            return {"ok": False, "erro": "Sem a trava do serial a criptografia é obrigatória (senão o jogo sairia "
+                                         "sem proteção nenhuma). Ligue “Criptografar o jogo”."}
+        modo_chave = "unica" if d.get("modo_chave") == "unica" and not sem_trava else "pool"
         pasta = (d.get("pasta_saida") or "").strip()
         if self._godot_cmd is None and not eh_windows():
             return {"ok": False, "erro": "Montar APK/EXE só funciona no Windows."}
 
         self.conf["ultimo_jogo"] = jogo["slug"]
         self.conf["ultima_variante"] = v["id"]
-        self.conf["modo_chave"] = modo_chave
-        if nova:
-            self.conf["ultimo_estabelecimento"] = estab
+        if not sem_trava:  # o pedido sem trava não muda as preferências de quem monta
+            self.conf["modo_chave"] = modo_chave
+            if nova:
+                self.conf["ultimo_estabelecimento"] = estab
         if pasta:
             self.conf["pasta_saida"] = pasta
         try:
@@ -1003,7 +1011,7 @@ class Nucleo:
         pedido = Pedido(variante=v, jogo=jogo["slug"], titulo=jogo.get("titulo", ""), nova=nova,
                         estabelecimento=estab, apelido=apelido,
                         busca=busca, criptografar=cripto, modo_chave=modo_chave,
-                        pasta_saida=Path(pasta) if pasta else None)
+                        pasta_saida=Path(pasta) if pasta else None, sem_trava=sem_trava)
         montador = Montador(self.site, self.ferramentas(), self.pastas, self.conf, log=self.log,
                             progresso=self.progresso, cancelar=self.cancelar, trava_fonte=self.trava_fonte,
                             godot_cmd=self._godot_cmd, compilar_fn=self._compilar_fn or compilar_template,
@@ -1025,8 +1033,9 @@ class Nucleo:
 
         _tarefa.ao_falhar = _ao_falhar
         self.resultado = None
-        passos = [p for p in PASSOS_GERAR if cripto or p[0] != "cripto"]
-        return self._iniciar_tarefa("gerar", f"Montando {v.get('nome', v['id'])}", _tarefa, passos)
+        passos = [p for p in PASSOS_GERAR if (cripto or p[0] != "cripto") and not (sem_trava and p[0] == "serial")]
+        titulo = f"Montando {v.get('nome', v['id'])}" + (" SEM a trava" if sem_trava else "")
+        return self._iniciar_tarefa("gerar", titulo, _tarefa, passos)
 
     @staticmethod
     def _resultado_dict(res, jogo, v) -> dict:
@@ -1042,6 +1051,7 @@ class Nucleo:
             "pasta": str(res.arquivo.parent),
             "tamanho": tamanho,
             "criptografado": bool(res.criptografado),
+            "sem_trava": bool(getattr(res, "sem_trava", False)),
             "jogo": jogo.get("titulo", ""),
             "slug": jogo.get("slug", ""),
             "versao": v.get("nome", ""),

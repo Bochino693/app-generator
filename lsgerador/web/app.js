@@ -53,7 +53,9 @@ function toast(texto, tipo = "") {
   setTimeout(() => { el.classList.add("saindo"); setTimeout(() => el.remove(), 320); }, tipo === "ruim" ? 6000 : 3200);
 }
 
-function confirmar({ titulo, texto = "", sim = "Continuar", nao = "Cancelar", atencao = false, soAviso = false }) {
+// `perigo`: a pergunta é séria (gerar sem a trava). O botão do "sim" fica vermelho, quem nasce
+// escolhido é o "Cancelar" e o Enter solto NÃO confirma -- só o clique (ou Enter em cima do botão).
+function confirmar({ titulo, texto = "", sim = "Continuar", nao = "Cancelar", atencao = false, soAviso = false, perigo = false }) {
   return new Promise((resolver) => {
     $("#dlg-titulo").textContent = titulo;
     $("#dlg-texto").textContent = texto;
@@ -62,6 +64,7 @@ function confirmar({ titulo, texto = "", sim = "Continuar", nao = "Cancelar", at
     $("#dlg-nao").hidden = soAviso;
     $("#dlg-ico").className = "dialogo-ico" + (atencao ? " atencao" : "");
     $("#dlg-ico").innerHTML = ico(atencao ? "alerta" : "info");
+    $("#dlg-sim").classList.toggle("perigo", perigo);
     $("#veu").hidden = false;
     const fechar = (valor) => {
       $("#veu").hidden = true;
@@ -69,11 +72,11 @@ function confirmar({ titulo, texto = "", sim = "Continuar", nao = "Cancelar", at
       document.removeEventListener("keydown", tecla);
       resolver(valor);
     };
-    const tecla = (e) => { if (e.key === "Escape") fechar(false); if (e.key === "Enter") fechar(true); };
+    const tecla = (e) => { if (e.key === "Escape") fechar(false); if (e.key === "Enter" && !perigo) fechar(true); };
     $("#dlg-sim").onclick = () => fechar(true);
     $("#dlg-nao").onclick = () => fechar(false);
     document.addEventListener("keydown", tecla);
-    $("#dlg-sim").focus();
+    (perigo ? $("#dlg-nao") : $("#dlg-sim")).focus();
   });
 }
 
@@ -529,8 +532,33 @@ function desenharVersoes() {
     </button>`).join("");
 }
 
+// "Sem a trava do serial": NUNCA vem das preferências nem fica guardada. Nasce desligada, volta a
+// ficar desligada depois de cada pedido e quando se troca de jogo; e o pedido só sai com um "sim".
+function semTrava() { return $("#g-semtrava").checked; }
+function desligarSemTrava() {
+  if (!semTrava()) return;
+  $("#g-semtrava").checked = false;
+  atualizarOpcoes();
+}
+
 function atualizarOpcoes() {
   const v = varianteAtual();
+  const livre = semTrava();
+  if (livre) { $("#g-cripto").checked = true; $("#g-unica").checked = false; }  // sem trava: criptografia obrigatória
+  $("#g-cripto").disabled = livre;
+  $("#g-unica").disabled = livre;
+  $("#g-cripto").closest(".linha-opcao").classList.toggle("travada", livre);
+  $("#g-unica").closest(".linha-opcao").classList.toggle("travada", livre);
+  $("#linha-semtrava").classList.toggle("perigo", livre);
+  $("#semtrava-info").textContent = livre
+    ? "LIGADA: o arquivo abre em qualquer aparelho. Desliga sozinha depois de gerar."
+    : "Desligada: o jogo sai com a trava, como deve ser. Ligue só para demonstração.";
+  $("#aviso-semtrava").hidden = !livre;
+  $("#titulo-maquina").textContent = livre ? "Sem máquina (demonstração)" : "De quem é a máquina?";
+  $("#seg-maquina").hidden = livre;
+  $("#campos-nova").hidden = livre || sel.modo !== "nova";
+  $("#campos-existe").hidden = livre || sel.modo !== "existe";
+  $("#btn-gerar").classList.toggle("sem-trava", livre);
   const cripto = $("#g-cripto").checked;
   const unica = $("#g-unica").checked;
   const info = $("#cripto-info");
@@ -544,7 +572,7 @@ function atualizarOpcoes() {
   } else {
     info.className = "info"; info.textContent = "Primeira vez deste motor: o Gerador prepara sozinho (30 a 60 min, uma vez só).";
   }
-  $("#btn-gerar-texto").textContent = v ? `Gerar ${tipoDe(v)}` : "Gerar";
+  $("#btn-gerar-texto").textContent = v ? `Gerar ${tipoDe(v)}${livre ? " sem a trava" : ""}` : "Gerar";
   $("#btn-gerar").disabled = !v;
   const jogo = jogoAtual();
   const resumo = $("#resumo");
@@ -559,7 +587,8 @@ function atualizarOpcoes() {
     resumo.dataset.slug = ""; $("#resumo-capa").innerHTML = ""; $("#resumo-tipo").innerHTML = "";
     $("#resumo-jogo").textContent = "Escolha um jogo"; $("#resumo-detalhe").textContent = "para começar";
   }
-  $("#gerar-resumo").textContent = "Sai pronto para instalar, com o serial dentro.";
+  $("#gerar-resumo").textContent = livre ? "Sai SEM a trava: abre em qualquer aparelho. O código continua criptografado."
+                                         : "Sai pronto para instalar, com o serial dentro.";
 }
 
 $("#jogos").addEventListener("click", (e) => {
@@ -568,6 +597,7 @@ $("#jogos").addEventListener("click", (e) => {
   sel.jogo = b.dataset.slug;
   sel.variante = jogoAtual()?.variantes[0]?.id || "";
   $$("#jogos .jogo").forEach((x) => x.classList.toggle("ativo", x === b));
+  $("#g-semtrava").checked = false;  // outro jogo: volta a ser COM a trava
   desenharVersoes();
   atualizarOpcoes();
 });
@@ -576,6 +606,7 @@ $("#versoes").addEventListener("click", (e) => {
   if (!b) return;
   sel.variante = b.dataset.id;
   $$("#versoes .versao").forEach((x) => x.classList.toggle("ativo", x === b));
+  $("#g-semtrava").checked = false;  // outro aparelho: volta a ser COM a trava
   atualizarOpcoes();
 });
 
@@ -583,8 +614,8 @@ function definirModo(modo) {
   sel.modo = modo;
   $("#seg-maquina").dataset.valor = modo;
   $$("#seg-maquina button").forEach((b) => b.classList.toggle("ativo", b.dataset.valor === modo));
-  $("#campos-nova").hidden = modo !== "nova";
-  $("#campos-existe").hidden = modo !== "existe";
+  $("#campos-nova").hidden = modo !== "nova" || semTrava();
+  $("#campos-existe").hidden = modo !== "existe" || semTrava();
   limparErroGerar();
 }
 $("#seg-maquina").addEventListener("click", (e) => {
@@ -593,6 +624,8 @@ $("#seg-maquina").addEventListener("click", (e) => {
 });
 $("#g-cripto").addEventListener("change", atualizarOpcoes);
 $("#g-unica").addEventListener("change", atualizarOpcoes);
+$("#g-semtrava").addEventListener("change", () => { limparErroGerar(); atualizarOpcoes(); });
+$("#btn-comtrava").addEventListener("click", desligarSemTrava);
 ["g-estab", "g-apelido", "g-busca"].forEach((id) => $("#" + id).addEventListener("input", limparErroGerar));
 ["g-estab", "g-apelido", "g-busca"].forEach((id) => $("#" + id).addEventListener("keydown", (e) => { if (e.key === "Enter") gerar(); }));
 
@@ -615,14 +648,32 @@ function erroGerar(texto, campo) {
 }
 
 function montarPedido() {
+  const pasta_saida = $("#g-pasta").value.trim();
+  if (semTrava()) {  // sem máquina, sem serial; criptografia obrigatória
+    return { jogo: sel.jogo, variante: sel.variante, sem_trava: true, nova: true, estabelecimento: "", apelido: "",
+             busca: "", criptografar: true, modo_chave: "pool", pasta_saida };
+  }
   const nova = sel.modo === "nova";
   return {
-    jogo: sel.jogo, variante: sel.variante, nova,
+    jogo: sel.jogo, variante: sel.variante, sem_trava: false, nova,
     estabelecimento: $("#g-estab").value.trim(), apelido: $("#g-apelido").value.trim(),
     busca: $("#g-busca").value.trim(),
     criptografar: $("#g-cripto").checked, modo_chave: $("#g-unica").checked ? "unica" : "pool",
-    pasta_saida: $("#g-pasta").value.trim(),
+    pasta_saida,
   };
+}
+
+// O "sim" de quem pediu sem a trava. Sem ele o pedido não sai -- nem no "Tentar de novo".
+function confirmarSemTrava(jogo, v, primeiraVez) {
+  const tipo = v ? tipoDe(v) : "arquivo";
+  const linhas = [
+    `O ${tipo} de ${jogo ? jogo.titulo : "este jogo"} vai abrir em QUALQUER aparelho, sem pedir serial, e pode ser copiado à vontade.`,
+    "\nNenhuma máquina é criada e o arquivo sai com SEM-TRAVA no nome. O código continua criptografado.",
+    "\nUse só para demonstração. Para máquina de cliente, cancele e gere com a trava.",
+  ];
+  if (primeiraVez) linhas.push("\nÉ a primeira vez deste motor neste PC: antes, preparo a criptografia (30 a 60 minutos, uma vez só).");
+  return confirmar({ titulo: "Gerar SEM a trava do serial?", texto: linhas.join("\n"), atencao: true, perigo: true,
+                     sim: "Gerar sem a trava", nao: "Cancelar" });
 }
 
 async function gerar() {
@@ -631,6 +682,11 @@ async function gerar() {
   const jogo = jogoAtual(), v = varianteAtual();
   if (!jogo || !v) return erroGerar("Escolha o jogo e o aparelho.");
   const p = montarPedido();
+  if (p.sem_trava) {
+    if (!(await confirmarSemTrava(jogo, v, !(v.pool > 0)))) return;
+    desligarSemTrava();  // vale para ESTE pedido só: a próxima montagem volta a ser com a trava
+    return enviarPedido(p);
+  }
   if (p.nova && !p.estabelecimento) return erroGerar("Digite o nome do estabelecimento.", "estabelecimento");
   if (!p.nova && !p.busca) return erroGerar("Digite o Nº da máquina ou o serial.", "busca");
 
@@ -690,7 +746,8 @@ function desenharAndamento(t) {
     capa.innerHTML = `${capaHtml(jogo)}<div class="capa-rotulo"><b>${esc(jogo.titulo)}</b>${esc(v ? (v.aparelho || v.nome) : "")}</div>`;
   }
   $("#and-sobre").textContent = v ? `Gerando ${tipoDe(v)}` : "Gerando";
-  $("#and-titulo").textContent = pedido.nova === false ? `Máquina ${pedido.busca}` : (pedido.estabelecimento || t.titulo);
+  $("#and-titulo").textContent = pedido.sem_trava ? "Sem a trava do serial"
+    : pedido.nova === false ? `Máquina ${pedido.busca}` : (pedido.estabelecimento || t.titulo);
   const lista = $("#and-passos");
   const chaves = t.passos.map((p) => p.chave).join(",");
   if (lista.dataset.chaves !== chaves) {
@@ -739,18 +796,25 @@ function desenharPronto(r) {
   const caixa = $("#gerar-pronto");
   if (caixa.dataset.arquivo === r.arquivo + r.quando) return;
   caixa.dataset.arquivo = r.arquivo + r.quando;
+  const livre = !!r.sem_trava;
+  $("#pronto-sobre").textContent = livre ? "Pronto · só para demonstração" : "Pronto para instalar";
   $("#pronto-jogo").textContent = r.jogo;
+  $("#pronto-maquina").hidden = livre;
+  $("#pronto-serial").hidden = livre;
+  $("#pronto-semtrava").hidden = !livre;
   $("#pronto-numero").textContent = r.numero ? `Nº ${r.numero}` : "Sem Nº";
   $("#pronto-serial span").textContent = r.serial;
   $("#pronto-serial").classList.remove("copiado");
   $("#pronto-chips").innerHTML = [
     `<span class="chip chip-azul">${ico(r.tipo === "APK" ? "android" : "windows")}${esc(r.tipo)}</span>`,
+    livre ? `<span class="chip chip-vermelho">${ico("cadeado-aberto")}Sem trava</span>` : "",
     r.criptografado ? `<span class="chip chip-verde">${ico("cadeado")}Criptografado</span>`
                     : `<span class="chip chip-amarelo">${ico("cadeado-aberto")}Sem criptografia</span>`,
     r.tamanho ? `<span class="chip">${esc(r.tamanho)}</span>` : "",
     `<span class="chip chip-mono">${esc(r.nome_arquivo)}</span>`,
   ].join("");
-  $("#pronto-lembrete").textContent = r.numero ? `Escreva o Nº ${r.numero} dentro da máquina.` : "Anote o serial junto da máquina.";
+  $("#pronto-lembrete").textContent = livre ? "Só para demonstração: não instale este arquivo em máquina de cliente."
+    : r.numero ? `Escreva o Nº ${r.numero} dentro da máquina.` : "Anote o serial junto da máquina.";
   $("#pronto-avisos").innerHTML = (r.avisos || []).map((a) => `<div>⚠ ${esc(a)}</div>`).join("");
   // confete
   const cores = ["#3fd0ff", "#2f8bff", "#2ee59d", "#ffd23f", "#ff2d46", "#ffffff"];
@@ -790,9 +854,15 @@ function mostrarFalha(fim) {
   }
   desenharGerar();
 }
-$("#falha-denovo").addEventListener("click", () => {
+$("#falha-denovo").addEventListener("click", async () => {
   const maq = ultimaFalha?.maquina;
   const p = { ...(ultimoPedido || montarPedido()) };
+  if (p.sem_trava) {  // pedir de novo sem a trava é confirmar de novo
+    const jogo = (E.jogos || []).find((j) => j.slug === p.jogo);
+    const v = jogo?.variantes.find((x) => x.id === p.variante);
+    if (!(await confirmarSemTrava(jogo, v, false))) return;
+    return enviarPedido(p);
+  }
   if (maq) {
     p.nova = false;
     p.busca = String(maq.numero || maq.serial);
@@ -884,13 +954,13 @@ async function carregarHistorico() {
     <tr style="animation-delay:${Math.min(i, 14) * 18}ms" data-arquivo="${esc(l.arquivo)}">
       <td>${esc(l.data)}</td>
       <td><span class="n-maq">${esc(l.numero || "—")}</span></td>
-      <td class="mono">${esc(l.serial)}</td>
+      <td class="mono">${l.serial === "SEM TRAVA" ? `<span class="chip chip-vermelho" data-dica="Gerado sem a trava do serial: abre em qualquer aparelho">${ico("cadeado-aberto")}Sem trava</span>` : esc(l.serial)}</td>
       <td>${esc(l.jogo)}</td>
       <td><span class="chip chip-azul">${ico(l.plataforma === "APK" ? "android" : "windows")}${esc(l.plataforma)}</span>
           ${l.criptografado === "sim" ? "" : `<span class="chip chip-amarelo chip-so-ico" data-dica="Gerado sem criptografia">${ico("cadeado-aberto")}</span>`}</td>
       <td data-dica="${esc(l.estabelecimento)}" data-so-cortado>${esc(l.estabelecimento || "—")}</td>
       <td class="c-acao"><span class="acoes-linha">
-        <button class="btn-icone" data-acao="copiar" data-serial="${esc(l.serial)}" data-dica="Copiar o serial" aria-label="Copiar o serial">${ico("copiar")}</button>
+        ${l.serial === "SEM TRAVA" ? "" : `<button class="btn-icone" data-acao="copiar" data-serial="${esc(l.serial)}" data-dica="Copiar o serial" aria-label="Copiar o serial">${ico("copiar")}</button>`}
         ${l.existe ? `<button class="btn-icone" data-acao="abrir" data-dica="Mostrar o arquivo na pasta" aria-label="Mostrar o arquivo na pasta">${ico("pasta")}</button>` : ""}
       </span></td></tr>`).join("");
   const vazio = $("#hist-vazio");

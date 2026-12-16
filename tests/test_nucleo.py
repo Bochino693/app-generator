@@ -338,6 +338,65 @@ class TestGerar(CasoNucleo):
         self.assertEqual(e["prefs"]["estabelecimento"], "Bar do Zé")
         self.assertEqual(len(n.historico()["linhas"]), 1)
 
+    # ------------------------------------------------------------ SEM TRAVA: só pedindo, e nunca como preferência
+    def test_sem_trava_gera_sem_criar_maquina_e_nao_vira_preferencia(self):
+        n = self.logado()
+        fila = n.assinar()
+        self.assertTrue(n.gerar({**self.PEDIDO, "modo_chave": "unica"})["ok"])   # uma montagem normal antes
+        fim, _ = self.esperar_fim(fila)
+        self.assertTrue(fim["ok"], fim)
+        criadas, registrados = len(n.site.criadas), len(n.site.registrados)
+        prefs_antes = n.estado()["prefs"]
+
+        pedido = {"jogo": "grid-blast", "variante": "grid-blast", "sem_trava": True, "criptografar": True,
+                  "modo_chave": "unica", "estabelecimento": "", "apelido": "", "busca": ""}
+        self.assertEqual(n.gerar(pedido), {"ok": True})
+        fim, eventos = self.esperar_fim(fila)
+        self.assertTrue(fim["ok"], fim)
+        r = n.resultado
+        self.assertTrue(r["sem_trava"])
+        self.assertEqual((r["numero"], r["serial"]), ("", ""))
+        self.assertTrue(r["criptografado"])
+        self.assertTrue(r["nome_arquivo"].endswith("-SEM-TRAVA.apk"), r["nome_arquivo"])
+        self.assertTrue(any("SEM A TRAVA DO SERIAL" in a for a in r["avisos"]), r["avisos"])
+        # nada no site: nem máquina, nem registro
+        self.assertEqual((len(n.site.criadas), len(n.site.registrados)), (criadas, registrados))
+        # o passo "Serial" nem aparece
+        passos = list(dict.fromkeys(d["passo"] for tp, d in eventos if tp == "progresso" and d.get("passo")))
+        self.assertEqual(passos, ["pc", "cripto", "codigo", "montar", "conferir"])
+        # não é preferência: o que estava guardado continua igual, e nada sobre "sem trava" é guardado
+        e = n.estado()
+        self.assertEqual(e["prefs"], prefs_antes)
+        self.assertEqual(e["prefs"]["modo_chave"], "unica")
+        self.assertNotIn("sem_trava", json.dumps(e["prefs"]))
+        self.assertNotIn("sem_trava", self.pastas.config.read_text(encoding="utf-8"))
+        self.assertEqual(n.historico()["linhas"][0]["serial"], "SEM TRAVA")
+
+        # e o pedido seguinte, que não diz nada, sai COM a trava
+        self.assertTrue(n.gerar({**self.PEDIDO, "nova": False, "busca": "7"})["ok"])
+        fim, _ = self.esperar_fim(fila)
+        self.assertTrue(fim["ok"], fim)
+        self.assertFalse(n.resultado["sem_trava"])
+        self.assertEqual(n.resultado["serial"], "ABCD-EFGH-JKLM-NPQR")
+
+    def test_sem_trava_so_vale_com_um_sim_de_verdade(self):
+        # qualquer coisa que não seja o "sim" explícito (True) é um pedido normal: exige a máquina
+        n = self.logado()
+        for valor in ("true", "sim", 1, "1", [True], {"x": 1}, None, False):
+            with self.subTest(valor=valor):
+                r = n.gerar({"jogo": "grid-blast", "variante": "grid-blast", "sem_trava": valor,
+                             "estabelecimento": ""})
+                self.assertEqual((r["ok"], r.get("campo")), (False, "estabelecimento"))
+        self.assertIsNone(n.tarefa)
+        self.assertEqual(n.site.criadas, [])
+
+    def test_sem_trava_sem_criptografia_e_recusado(self):
+        n = self.logado()
+        r = n.gerar({"jogo": "grid-blast", "variante": "grid-blast", "sem_trava": True, "criptografar": False})
+        self.assertFalse(r["ok"])
+        self.assertIn("criptografia é obrigatória", r["erro"])
+        self.assertIsNone(n.tarefa)
+
     def test_falha_depois_do_serial_devolve_a_maquina_para_tentar_de_novo(self):
         n = self.logado()
         fila = n.assinar()
