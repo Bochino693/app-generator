@@ -111,9 +111,10 @@ confere na hora.
 Não precisa mexer no Gerador (nem no site) para lançar um jogo. O site olha
 os repositórios do GitHub da conta da empresa e todo repositório que for um
 **projeto Godot** (`project.godot` na raiz) aparece no Gerador sozinho, com
-o nome que está no próprio projeto. O Gerador cria o preset de exportação e
-coloca a trava de licença na hora de montar — o repositório do jogo não
-precisa trazer nada disso pronto.
+o nome que está no próprio projeto. O Gerador coloca a trava de licença na
+hora de montar e usa o preset de exportação que o jogo traz (é nele que
+estão o ícone e o nome de pacote do Android); se o jogo não traz preset, o
+Gerador cria um. O repositório do jogo não precisa trazer nada disso pronto.
 
 No painel interno, em **Licenças das máquinas → Jogos que entraram sozinhos
 pelo GitHub**, dá para procurar na hora, trocar o nome que aparece e
@@ -188,9 +189,10 @@ máquina.** O arquivo sai em `Documentos\Jogos Lazer Sport` com o nome do
 jogo e o Nº (ex.: `GRID-BLAST-N0007.apk`); a pasta pode ser trocada em
 **Opções avançadas → Salvar em**.
 
-Antes de entregar o arquivo o Gerador confere se a licença está dentro do
-jogo e se o código saiu mesmo criptografado. Se algo deu errado o arquivo
-sai como `...REPROVADO.apk` e **não deve ser instalado**.
+Antes de entregar o arquivo o Gerador confere se a licença e a **trava de
+licença** estão dentro do jogo (e se a trava está registrada para abrir
+junto com ele) e se o código saiu mesmo criptografado. Se algo deu errado o
+arquivo sai como `...REPROVADO.apk` e **não deve ser instalado**.
 
 Se a montagem de uma máquina NOVA falhar depois de o serial ter sido criado,
 a tela de erro já oferece **Tentar de novo** com o mesmo Nº — não é criado
@@ -255,6 +257,21 @@ GitHub.
 
 ## Segurança — o que protege e o que não protege
 
+- **Não existe montar sem serial.** Toda montagem cria (ou busca) a licença
+  da máquina no site e grava o hash dela no jogo; não há opção, nem
+  escondida, que pule isso. As únicas opções são “Criptografar o jogo”
+  (ligada por padrão) e “Chave única por máquina”.
+- **A trava de licença é sempre a do Gerador** (`lsgerador/modelos/`), a
+  mesma em todos os jogos. A cópia que alguns repositórios trazem em
+  `autoload/Licenca.gd` não é usada na montagem: o Gerador põe a dele no
+  lugar e devolve a do repositório no fim. Assim um atalho escrito no
+  repositório do jogo (já houve: uma marca de exportação que abria sem
+  serial) não chega à máquina. A trava padrão **não tem atalho nenhum** —
+  nem “modo editor”.
+- **O arquivo pronto só passa se a trava está dentro dele**: o Gerador abre
+  o APK/EXE montado e confere o script da trava e o registro dela (autoload
+  “Licenca”). No Godot 4 ele decifra o índice do pacote com a chave da
+  máquina — o que também prova que o pacote abre com ela.
 - O serial **não entra** no jogo: só o hash (SHA-256 com sal novo a cada montagem).
 - Com criptografia, os scripts do jogo ficam cifrados com AES-256 dentro do APK/EXE.
 - **Cada máquina tem uma chave diferente.** O site guarda só a chave-mestra;
@@ -270,13 +287,22 @@ GitHub.
   com tempo, consegue extraí-la do binário. A criptografia sobe muito a
   barreira (copiar o APK de uma máquina para outra não funciona, e ler o
   código deixa de ser trivial), mas não é impossível de quebrar.
+- **O serial é a senha.** Quem tem o APK **e** o serial daquela máquina
+  consegue ativar em outro aparelho, e o jogo (que é 100% offline) não tem
+  como avisar. O serial fica só com a empresa: digite na instalação e não
+  deixe anotado na máquina.
+- **Quem escreve o código do jogo está dentro da cerca.** A trava protege
+  contra quem recebe o arquivo pronto. Um script do próprio jogo, escrito de
+  propósito para ignorar a trava, é coisa de quem tem acesso ao repositório
+  — por isso o acesso de escrita aos repositórios dos jogos é só da empresa.
 
 ## Problemas comuns
 
 | Mensagem | O que fazer |
 |---|---|
 | “…não conseguiu usar o vídeo deste PC (precisa de OpenGL)” | O Godot 3.6 precisa de vídeo de verdade para montar. Abra o Gerador direto no PC (sem Área de Trabalho Remota nem máquina virtual) ou atualize o driver de vídeo |
-| “NÃO tem a trava de licença” | Esse jogo/commit ainda não tem o `autoload/Licenca.gd` + `licenca_local.gd` |
+| “A trava de licença deste jogo está PELA METADE” | O repositório tem um pedaço da trava e não o resto (o autoload “Licenca” sem o `autoload/Licenca.gd`, ou sem o `licenca_local.gd`). Tire os pedaços do repositório (o Gerador coloca a trava inteira) ou complete |
+| “A TRAVA DE LICENÇA NÃO está dentro do APK/EXE” (arquivo `REPROVADO`) | O preset de exportação do jogo deixou o script da trava de fora (filtro “exclude” pegando `autoload/` ou `*.gd`). Corrija o filtro no `export_presets.cfg` do jogo e gere de novo |
 | Aviso de que o site está sem o token do GitHub | Configure `GERADOR_GITHUB_TOKEN` no site (veja acima) |
 | “A compilação do Godot falhou” / “O Gradle falhou…” | A mensagem já traz o motivo; o registro completo fica em `C:\LazerSport\gerador\logs\` (o nome do arquivo aparece no erro). Falta de espaço em disco é a causa mais comum |
 | “O Gerador não conseguiu abrir” | Os detalhes ficam em `C:\LazerSport\gerador\logs\erro-ao-abrir.log`. O programa usa o Microsoft Edge/WebView2, que já vem no Windows 10 e 11 |
@@ -337,8 +363,14 @@ subir a `VERSAO` em `lsgerador/__init__.py` e publicar na `main`.
 
 **Validação real.** O workflow `validar-real.yml` (rodado à mão, em
 *Actions*) compila o motor do Godot de verdade num Windows do GitHub, monta
-um mini-jogo criptografado e confere o resultado — para os quatro alvos
-(Godot 3.6 e 4.6.1 × APK e EXE). Use depois de mexer em `compilar.py`.
+mini-jogos criptografados e confere o resultado — para os quatro alvos
+(Godot 3.6 e 4.6.1 × APK e EXE). Um dos mini-jogos traz no “repositório” uma
+trava com atalho e um preset que se diz “editor”: tem que sair travado. Nos
+alvos de Windows ele **abre o jogo montado** e prova a trava: sem ativar
+fica congelado; com o comprovante deste aparelho abre; com o comprovante de
+outro aparelho (ou de outro serial) fica congelado. Nos alvos do Godot 3.6
+monta também os quatro jogos da linha Kids direto do GitHub. Use depois de
+mexer em `compilar.py`, `montar.py`, `verificar.py` ou nos modelos da trava.
 
 Mudou algo que quebra a conversa com o site? Suba também o
 `VERSAO_MINIMA_APP` em `core/api/gerador_views.py`: o Gerador antigo deixa

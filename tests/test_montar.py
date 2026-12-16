@@ -8,6 +8,7 @@ from unittest import mock
 
 from ajuda import (chave_pool, CHAVE, GODOT_FALSO, OUTRA_CHAVE, SHA, CasoComPasta, SiteFalso, arquivos_de_jogo,
                    chave_do_build, fixture, instalar_pool_falso, instalar_template_falso, zip_github)
+from lsgerador import trava
 from lsgerador.chaves import chave_do_serial, digital_da_chave
 from lsgerador.ferramentas import Ferramentas
 from lsgerador.licenca import hash_serial
@@ -258,6 +259,86 @@ class TestMontar(CasoComPasta):
                 # depois: o código volta a ser o do GitHub (sem trava, sem serial)
                 self.conferir_projeto_limpo()
                 self.assertEqual(len(self.site.registrados), 1)
+
+    def test_trava_que_veio_no_jogo_e_trocada_pela_padrao_do_gerador(self):
+        # a cópia do repositório com um atalho (aconteceu: uma marca de exportação abria o jogo sem serial)
+        atalho = ('extends Node\n\nfunc _ready():\n\tif OS.has_feature("editor") or '
+                  'OS.has_feature("sem_ativador"):\n\t\treturn\n\tget_tree().paused = true\n')
+
+        def mexer(arquivos):
+            arquivos["autoload/Licenca.gd"] = atalho
+        for variante in ("3.6-android", "3.6-windows", "4.6.1-android", "4.6.1-windows"):
+            with self.subTest(variante=variante):
+                self.setUp()
+                self.preparar(variante, mexer=mexer)
+                res = self.montador.montar(self.pedido(titulo="Grid Blast"))
+                self.assertTrue(res.criptografado)
+                visto = self._exportou()
+                # o que o Godot exportou é o modelo do Gerador, inteiro -- não a cópia do jogo
+                self.assertEqual(visto["trava"], trava.texto_da_trava(self.v["motor"], "Grid Blast"))
+                self.assertNotIn("sem_ativador", visto["trava"])
+                self.assertNotIn("has_feature", visto["trava"])
+                self.assertEqual(visto["projeto"].count('Licenca="*res://autoload/Licenca.gd"'), 1)
+                self.assertTrue(any("entra no lugar da que veio no código do jogo" in l for l in self.logs))
+                self.assertIn("Trava de licença dentro do", res.relatorio)
+                # depois: o repositório baixado volta a ser o do GitHub, byte a byte (a cópia dele de volta)
+                self.conferir_projeto_limpo()
+                self.assertEqual((self.projeto() / "autoload" / "Licenca.gd").read_text(encoding="utf-8"), atalho)
+
+    def test_falha_do_godot_devolve_a_trava_que_veio_no_jogo(self):
+        self.preparar("4.6.1-windows", modo="falha")
+        with self.assertRaises(ErroGerador):
+            self.montador.montar(self.pedido())
+        self.assertEqual(self._exportou()["trava"], trava.texto_da_trava("4.6.1", "HIT MUSIC (Windows)"))
+        self.conferir_projeto_limpo()
+
+    # ------------------------------------------------------------ o arquivo pronto tem que ter a trava dentro
+    def _reprovado(self, variante, pedaco, **preparo):
+        self.preparar(variante, **preparo)
+        with self.assertRaisesRegex(ErroGerador, "NÃO passou na conferência") as ctx:
+            self.montador.montar(self.pedido())
+        self.assertIn(pedaco, str(ctx.exception))
+        saida = self.tmp / "saida"
+        self.assertEqual(len(list(saida.glob("*.REPROVADO.*"))), 1)
+        self.assertEqual([p for p in saida.iterdir() if "REPROVADO" not in p.name], [])
+        self.assertEqual(self.site.registrados, [])     # nada vai para o histórico do site
+        self.assertEqual(ler_historico(self.pastas), [])
+        self.conferir_projeto_limpo()
+
+    def test_arquivo_que_saiu_sem_a_trava_e_reprovado(self):
+        for variante in VARIANTES:
+            with self.subTest(variante=variante):
+                self.setUp()
+                self._reprovado(variante, "TRAVA DE LICENÇA (autoload/Licenca) NÃO está dentro", modo="sem_trava")
+
+    def test_arquivo_com_a_trava_sem_registro_e_reprovado(self):
+        for variante in VARIANTES:
+            with self.subTest(variante=variante):
+                self.setUp()
+                self._reprovado(variante, "NÃO está registrada", modo="sem_registro")
+
+    def test_preset_que_deixa_a_trava_de_fora_do_pacote_e_reprovado(self):
+        # o filtro de exportação do preset do jogo tira a pasta da trava: o Godot monta, a conferência barra
+        def mexer(arquivos):
+            arquivos["export_presets.cfg"] = arquivos["export_presets.cfg"].replace(
+                'exclude_filter="ferramentas/*"', 'exclude_filter="ferramentas/*, autoload/*"')
+            self.assertIn("autoload/*", arquivos["export_presets.cfg"])
+        self._reprovado("3.6-android", "TRAVA DE LICENÇA (autoload/Licenca) NÃO está dentro", mexer=mexer)
+
+    def test_godot4_pacote_cifrado_com_outra_chave_e_reprovado(self):
+        self._reprovado("4.6.1-windows", "NÃO abre com a chave desta máquina", modo="outra_chave")
+
+    def test_preset_vazio_no_catalogo_usa_o_preset_que_o_jogo_traz(self):
+        # o jogo traz o preset dele (ícone, nome de pacote do Android): o Gerador não cria outro
+        self.preparar("3.6-android", com_trava=False, preset="")
+        self.montador.montar(self.pedido())
+        visto = self._exportou()
+        self.assertEqual(visto["preset"], "Android (TV Box)")
+        self.assertNotIn("Gerador - Android", visto["presets"])
+        self.assertIn('package/unique_name="br.com.lazersport.gridblast"', visto["presets"])  # o do jogo
+        self.assertNotIn('package/unique_name="com.lazersport.gridblast"', visto["presets"])
+        self.assertTrue(any("Usando o preset “Android (TV Box)”, que o jogo traz." in l for l in self.logs))
+        self.conferir_projeto_limpo()
 
     def test_sem_titulo_a_trava_usa_o_nome_da_variante(self):
         self.preparar("3.6-android", com_trava=False)

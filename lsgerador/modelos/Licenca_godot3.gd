@@ -21,10 +21,13 @@ extends Node
 ## Lazer & Sport escreve na hora de montar o jogo de cada máquina.
 ##
 ## ESTA É A TRAVA PADRÃO DO GERADOR: ele a coloca sozinho, na hora de montar,
-## em todo jogo que não traz a própria (autoload "Licenca"). O jogo não
-## precisa de nada: nem de fonte, nem de cena, nem de ajuste no projeto.
+## em TODO jogo -- no lugar da cópia que o repositório do jogo tiver. O jogo
+## não precisa de nada: nem de fonte, nem de cena, nem de ajuste no projeto.
 ##
-## No EDITOR (desenvolvimento) o ativador não trava, pra você poder testar.
+## ELA NÃO TEM ATALHO NENHUM. Este arquivo só existe dentro do APK/EXE montado
+## pelo Gerador (ele sai do projeto no fim da montagem), então não há "modo
+## editor" para respeitar: quem testa o jogo no Godot usa o código do
+## repositório, onde esta trava não está.
 
 const JOGO := "__JOGO__"
 const ARQUIVO := "user://licenca.cfg"
@@ -58,10 +61,9 @@ var _trancado := false
 func _ready() -> void:
 	pause_mode = Node.PAUSE_MODE_PROCESS
 
-	# Rodando dentro do editor (desenvolvimento): não trava nada.
-	if OS.has_feature("editor"):
-		return
-
+	# SEM ATALHO: aqui não existe "se for o editor, não trava". Uma marca de
+	# exportação escrita no preset ("editor", por exemplo) se passaria pelo
+	# editor dentro do jogo pronto e abriria tudo sem serial.
 	_carregar_fonte_base()
 	_trancado = true
 	get_tree().paused = true

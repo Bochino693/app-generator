@@ -1,4 +1,4 @@
-"""A trava padrão que o Gerador coloca em jogo novo, e o preset que ele cria."""
+"""A trava padrão que o Gerador coloca em todo jogo, e o preset que ele cria quando o jogo não traz."""
 import re
 import unittest
 
@@ -51,6 +51,20 @@ class TestModelos(unittest.TestCase):
                 self.assertIn("HASH_SHA256", texto)
                 self.assertNotRegex(texto, r"https?://")           # 100% offline: nenhuma chamada de rede
                 self.assertNotIn("HTTPRequest", texto)
+
+    def test_a_trava_padrao_nao_tem_atalho_nenhum(self):
+        for motor in ("3.6", "4.6.1"):
+            with self.subTest(motor=motor):
+                texto = trava.texto_da_trava(motor, "Jogo")
+                codigo = "\n".join(l for l in texto.splitlines() if not l.strip().startswith("#"))
+                # nem "se for o editor", nem marca de exportação, nem argumento de linha de comando:
+                # uma marca escrita no preset ("editor") se passaria pelo editor dentro do jogo pronto
+                for proibido in ("has_feature", "is_debug_build", "get_cmdline", "sem_ativador"):
+                    self.assertFalse(proibido in codigo, f"o modelo da trava usa {proibido}")
+                # só dois caminhos soltam o jogo: o comprovante DESTE aparelho e o serial certo
+                self.assertEqual(len(re.findall(r"(?m)^\s+_liberar\(\)$", codigo)), 2)
+                self.assertEqual(codigo.count("paused = false"), 1)       # e só o _liberar despausa
+                self.assertIn("get_tree().paused = true", codigo)
 
     def test_nome_esquisito_nao_quebra_o_script(self):
         texto = trava.texto_da_trava("3.6", 'Jogo "Top"\\\n\tdo Zé' + "x" * 200)
