@@ -158,7 +158,7 @@ class Montador:
         # O motor guardado carrega mesmo a chave desta máquina? Com outra chave o jogo montado não abre.
         if motor_tem_a_chave(template, chave) is False:
             self._etapa("O motor guardado neste PC para esta máquina está com outra chave: compilando de novo "
-                        "(alguns minutos)", "cripto")
+                        "(alguns minutos; até 1 h se este PC não tiver mais a compilação anterior)", "cripto")
             self._compilar_fn(self.fer, motor, plataforma, chave)
             if motor_tem_a_chave(template, chave) is not True:
                 raise ErroGerador("O motor criptografado deste PC não ficou com a chave desta máquina nem depois "
