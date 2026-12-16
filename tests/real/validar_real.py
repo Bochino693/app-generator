@@ -276,14 +276,78 @@ def defeitos_do_relatorio(relatorio: str, avisos: list, motor: str, plataforma: 
     return faltam
 
 
-def abrir_o_jogo(exe: Path, motor: str, espera_rodando: float = 12.0, espera_pronto: float = 120.0) -> dict:
-    """Abre o EXE montado e diz o que ele fez: {"pronto", "rodando", "saiu", "aparelho", "pasta_do_usuario"}."""
+def janelas_do_processo(pid: int) -> list:
+    """Os textos das janelas que um processo abriu (no Windows). Serve para ler um aviso que travou o jogo."""
+    if os.name != "nt":
+        return []
+    import ctypes
+    from ctypes import wintypes
+    user32 = ctypes.windll.user32
+    textos = []
+    tipo = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+    def texto_de(janela):
+        n = user32.GetWindowTextLengthW(janela)
+        buf = ctypes.create_unicode_buffer(n + 2)
+        user32.GetWindowTextW(janela, buf, n + 1)
+        return buf.value.strip()
+
+    def filha(janela, _):
+        s = texto_de(janela)
+        if s:
+            textos.append("   · " + s)
+        return True
+
+    def topo(janela, _):
+        dono = wintypes.DWORD(0)
+        user32.GetWindowThreadProcessId(janela, ctypes.byref(dono))
+        if dono.value == pid:
+            textos.append("janela: " + (texto_de(janela) or "(sem título)"))
+            user32.EnumChildWindows(janela, tipo(filha), 0)
+        return True
+
+    try:
+        user32.EnumWindows(tipo(topo), 0)
+    except Exception as e:  # diagnóstico nunca derruba a validação
+        textos.append(f"(não deu para listar as janelas: {e})")
+    return textos
+
+
+def registros_do_godot(desde: float) -> list:
+    """O fim dos registros (user://logs) que o Godot gravou depois de `desde` (time.time())."""
+    base = Path(os.environ.get("APPDATA", "")) / "Godot" / "app_userdata"
+    linhas = []
+    if not os.environ.get("APPDATA") or not base.is_dir():
+        return linhas
+    for arquivo in sorted(base.glob("*/logs/*.log")):
+        try:
+            if arquivo.stat().st_mtime < desde - 2:
+                continue
+            fim = arquivo.read_text(encoding="utf-8", errors="replace").strip().splitlines()[-25:]
+        except OSError:
+            continue
+        linhas.append(f"{arquivo.parent.parent.name}/{arquivo.name}:")
+        linhas += ["   " + l for l in fim] or ["   (vazio)"]
+    return linhas
+
+
+def abrir_o_jogo(exe: Path, motor: str, espera_rodando: float = 12.0, espera_pronto: float = 120.0,
+                 extra: tuple = ()) -> dict:
+    """Abre o EXE montado e diz o que ele fez: {"pronto", "rodando", "saiu", "aparelho", "pasta_do_usuario"}.
+
+    Em "diagnostico" vai o que ajuda a entender um jogo que não abriu: o que ele escreveu, as
+    janelas que deixou abertas (um aviso do Godot trava o jogo esperando o OK) e o registro dele.
+    """
     with tempfile.TemporaryDirectory(prefix="lsvalida-") as pasta:
         ambiente = dict(os.environ, LS_VALIDACAO_PASTA=pasta.replace("\\", "/"))
         argumento = "--no-window" if motor.startswith("3.") else "--headless"
-        processo = subprocess.Popen([str(exe), argumento], env=ambiente, cwd=str(exe.parent),
-                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        escrito = Path(pasta) / "saida-do-jogo.txt"
+        inicio = time.time()
+        with open(escrito, "wb") as registro:
+            processo = subprocess.Popen([str(exe), argumento, *extra], env=ambiente, cwd=str(exe.parent),
+                                        stdin=subprocess.DEVNULL, stdout=registro, stderr=subprocess.STDOUT)
         pronto, rodando = Path(pasta) / "pronto.txt", Path(pasta) / "rodando.txt"
+        diagnostico = []
         try:
             limite = time.monotonic() + espera_pronto
             while time.monotonic() < limite and not pronto.exists() and processo.poll() is None:
@@ -291,9 +355,12 @@ def abrir_o_jogo(exe: Path, motor: str, espera_rodando: float = 12.0, espera_pro
             limite = time.monotonic() + espera_rodando
             while time.monotonic() < limite and not rodando.exists() and processo.poll() is None:
                 time.sleep(0.25)
+            if not pronto.exists() and processo.poll() is None:
+                diagnostico += janelas_do_processo(processo.pid) or ["(o processo não tem janela aberta)"]
             linhas = pronto.read_text(encoding="utf-8", errors="replace").split("\n") if pronto.exists() else []
             return {"pronto": pronto.exists(), "rodando": rodando.exists(), "saiu": processo.poll(),
-                    "aparelho": linhas[0] if linhas else "", "pasta_do_usuario": linhas[1] if len(linhas) > 1 else ""}
+                    "aparelho": linhas[0] if linhas else "", "pasta_do_usuario": linhas[1] if len(linhas) > 1 else "",
+                    "diagnostico": diagnostico}
         finally:
             if processo.poll() is None:
                 processo.kill()
@@ -302,6 +369,13 @@ def abrir_o_jogo(exe: Path, motor: str, espera_rodando: float = 12.0, espera_pro
             except Exception:
                 pass
             time.sleep(1.0)  # o Windows solta os arquivos um instante depois
+            if not pronto.exists():
+                try:
+                    fim = escrito.read_text(encoding="utf-8", errors="replace").strip().splitlines()[-25:]
+                except OSError:
+                    fim = []
+                diagnostico += ["o que o jogo escreveu:"] + (["   " + l for l in fim] or ["   (nada)"])
+                diagnostico += registros_do_godot(inicio)
 
 
 def comprovante(pasta_do_usuario: str, aparelho: str, serial: str, sal: str) -> None:
@@ -319,6 +393,14 @@ def provar_a_trava(log, exe: Path, motor: str, serial: str, sal: str, com_compro
     a = abrir_o_jogo(exe, motor)
     log(f"   sem ativar: abriu={a['pronto']} destravou={a['rodando']} (código de saída: {a['saiu']})")
     if not a["pronto"]:
+        for linha in a["diagnostico"]:
+            log("      " + linha)
+        # mais uma tentativa, falando tudo, só para o registro dizer por que não abriu
+        de_novo = abrir_o_jogo(exe, motor, espera_rodando=5.0, espera_pronto=60.0, extra=("--verbose",))
+        log(f"   segunda tentativa (--verbose): abriu={de_novo['pronto']} destravou={de_novo['rodando']} "
+            f"(código de saída: {de_novo['saiu']})")
+        for linha in de_novo["diagnostico"]:
+            log("      " + linha)
         return [f"{exe.name}: o jogo montado nem abriu (não dá para provar a trava)"]
     if a["rodando"]:
         defeitos.append(f"{exe.name}: ABRIU SEM SERIAL")
