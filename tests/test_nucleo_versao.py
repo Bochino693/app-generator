@@ -277,7 +277,9 @@ class TestAtualizarSozinho(CasoVersao):
         fila = n.assinar()
         self.entrar(n)
         self.fase(n, "baixando")
-        self.assertEqual(n.estado()["atualizacao"]["total"], len(self.conteudo))  # o tamanho que o site anunciou
+        # a fase muda um instante antes de chegar o primeiro pedaço: espera o tamanho que o site anunciou
+        self.esperar(lambda: n.estado()["atualizacao"]["total"] == len(self.conteudo), 10.0,
+                     "o tamanho do download chegar à tela")
         self.liberar.set()
         self.fase(n, "reabrindo")
         avisos = []

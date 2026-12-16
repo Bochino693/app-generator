@@ -1,9 +1,12 @@
-"""A trava de licença PADRÃO: o Gerador a coloca no jogo que não traz a própria.
+"""A trava de licença PADRÃO: é ela que vai em TODO jogo montado pelo Gerador.
 
-Os jogos antigos carregam a trava dentro do repositório (autoload "Licenca" +
-licenca_local.gd), posta à mão em cada um. Jogo novo chega só com o código --
-e a trava é o MESMO arquivo em todos, mudando só o nome do jogo. Então, na
-hora de montar, o Gerador:
+Os jogos antigos carregam uma cópia da trava dentro do repositório (autoload
+"Licenca" + licenca_local.gd), posta à mão em cada um; jogo novo chega só com
+o código. Nos dois casos a trava que vai para a máquina é a daqui -- o MESMO
+arquivo em todos, mudando só o nome do jogo. A cópia do repositório não é
+usada: se ela fosse, bastaria alguém escrever um atalho nela (já aconteceu:
+uma marca de exportação que abria o jogo sem serial) para sair um arquivo sem
+proteção. Então, na hora de montar, o Gerador:
 
   1. grava autoload/Licenca.gd (modelo de lsgerador/modelos/, Godot 3 ou 4);
   2. registra o autoload "Licenca" no project.godot, em PRIMEIRO lugar (ele
@@ -139,7 +142,9 @@ class TravaPosta:
 
 
 def por(projeto: Path, motor: str, titulo: str) -> TravaPosta:
-    """Coloca a trava padrão no projeto. Devolve o que desfaz (chame .desfazer() no fim)."""
+    """Coloca a trava padrão no projeto (por cima da que o jogo trouxer).
+
+    Devolve o que desfaz (chame .desfazer() no fim): o código volta a ser o do GitHub."""
     projeto = Path(projeto)
     arq_projeto = projeto / "project.godot"
     posta = TravaPosta(projeto)

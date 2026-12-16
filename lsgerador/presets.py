@@ -240,6 +240,23 @@ def _preset_automatico(indice: int, nome: str, motor: str, plataforma: str, paco
     return s + o
 
 
+def preset_do_jogo(texto: str | None, plataforma: str) -> str:
+    """O nome do primeiro preset que o JOGO traz para esta plataforma ("" se não traz).
+
+    Quando o catálogo não diz qual preset usar, o do próprio jogo vale mais do
+    que um criado pelo Gerador: é nele que estão o ícone, o nome e o "nome de
+    pacote" do Android que o jogo escolheu (e que não pode mudar de uma
+    montagem para a outra, senão a TV Box trata como outro aplicativo).
+    """
+    if not (texto or "").strip() or plataforma not in PLATAFORMA_NO_GODOT:
+        return ""
+    esperado = PLATAFORMA_NO_GODOT[plataforma]
+    for _, nome, plat in Presets(texto).presets():
+        if plat == esperado and nome:
+            return nome
+    return ""
+
+
 def garantir_preset(texto: str | None, *, nome: str, motor: str, plataforma: str, pacote: str = "") -> str:
     """O export_presets.cfg com o preset `nome` dentro (cria o arquivo ou acrescenta o preset).
 

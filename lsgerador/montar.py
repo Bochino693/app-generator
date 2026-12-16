@@ -6,9 +6,11 @@ A ordem:
      foi compilado com ela (a digital tem que bater) -- senão, para;
   3. gera o serial da máquina nova no site (ou acha a que já existe);
   4. baixa o código do jogo (commit atual) pelo link do site;
-  5. grava licenca_local.gd (só hash + sal) e ajusta o export_presets.cfg;
-     se o jogo não traz a trava de licença nem o preset (jogo novo, que chegou
-     só com o código), coloca a trava padrão e cria o preset (trava.py, presets.py);
+  5. coloca a TRAVA DE LICENÇA PADRÃO do Gerador (trava.py) -- sempre, mesmo que
+     o jogo traga uma: a trava que vai para a máquina é a daqui, igual em todos
+     os jogos, e nenhum atalho escrito no repositório do jogo a desliga --,
+     grava licenca_local.gd (só hash + sal) e ajusta o export_presets.cfg
+     (o preset do jogo; se ele não traz, o Gerador cria -- presets.py);
   6. roda o Godot para exportar;
   7. DESFAZ os passos do item 5 (sempre, mesmo se der erro);
   8. confere o arquivo pronto (verificar.py) e registra no site + histórico.
@@ -31,7 +33,7 @@ from .compilar import compilar_template
 from .fonte import preparar_fonte
 from .ferramentas import ALIAS_ASSINATURA
 from .licenca import conteudo_licenca_local, hash_serial, novo_sal, validar
-from .presets import PRESET_AUTOMATICO, aplicar_montagem, garantir_preset, pacote_android
+from .presets import PRESET_AUTOMATICO, aplicar_montagem, garantir_preset, pacote_android, preset_do_jogo
 from .util import Cancelado, ErroGerador, rodar, sha256_arquivo, tamanho_legivel
 from .verificar import verificar
 
@@ -277,11 +279,21 @@ class Montador:
         arq_presets = projeto / "export_presets.cfg"
         arq_licenca = projeto / "licenca_local.gd"
         credenciais = projeto / ".godot" / "export_credentials.cfg"
-        # preset vazio no catálogo = "o Gerador cria" (jogo novo, sem export_presets.cfg)
+        # preset vazio no catálogo = "o Gerador resolve": usa o que o jogo traz para esta
+        # plataforma; se não traz (jogo novo, sem export_presets.cfg), cria um
         preset = (v.get("preset") or "").strip()
         preset_automatico = not preset
         if preset_automatico:
-            preset = PRESET_AUTOMATICO[plataforma]
+            try:
+                preset = preset_do_jogo(arq_presets.read_text(encoding="utf-8"), plataforma) \
+                    if arq_presets.exists() else ""
+            except (OSError, UnicodeDecodeError):
+                preset = ""
+            if preset:
+                preset_automatico = False
+                self.log(f"Usando o preset “{preset}”, que o jogo traz.")
+            else:
+                preset = PRESET_AUTOMATICO[plataforma]
         elif not arq_presets.exists():
             raise ErroGerador("O jogo não tem export_presets.cfg.")
         estado_trava = trava.situacao(projeto)
@@ -305,9 +317,14 @@ class Montador:
         trava_posta = None
         try:
             self._etapa("Gravando o serial (hash) e ligando a criptografia", "montar")
+            # A trava que vai para a máquina é SEMPRE a do Gerador. A que vem no código
+            # do jogo não é conferida linha a linha -- é trocada: assim todos os jogos
+            # saem com a mesma trava, e um atalho no repositório não a desliga.
             if estado_trava == "nenhuma":
                 self.log("Este jogo não traz a trava de licença: colocando a trava padrão do Gerador.")
-                trava_posta = trava.por(projeto, motor, pedido.titulo or v.get("nome") or pedido.jogo)
+            else:
+                self.log("Trava de licença: a padrão do Gerador entra no lugar da que veio no código do jogo.")
+            trava_posta = trava.por(projeto, motor, pedido.titulo or v.get("nome") or pedido.jogo)
             arq_licenca.write_text(conteudo_licenca_local(motor, hash_hex, sal), encoding="utf-8", newline="\n")
             texto = original_presets.decode("utf-8") if original_presets is not None else ""
             if preset_automatico:
@@ -377,7 +394,7 @@ class Montador:
 
         # 8. confere e registra
         self._etapa("Conferindo o arquivo pronto", "conferir")
-        rel = verificar(temporario, plataforma, motor, bool(chave), hash_hex, sal)
+        rel = verificar(temporario, plataforma, motor, bool(chave), hash_hex, sal, chave)
         self.log(rel.texto())
         if not rel.ok:
             ruim = destino.with_name(destino.stem + ".REPROVADO" + destino.suffix)

@@ -1,22 +1,33 @@
 """Um "Godot" de mentira para os testes da montagem.
 
 Recebe os mesmos argumentos que o Gerador passa ao Godot de verdade e
-escreve um APK/EXE de mentira com a mesma "cara" do real (zip com assets/
-ou executável com o pacote GDPC no fim). Guarda no arquivo do espião
-(GODOT_FALSO_ESPIAO) o que ele viu no projeto NA HORA da exportação.
+escreve um APK/EXE com o MESMO formato do real (pacotes.py): os scripts do
+projeto viram .gde/.gdc, as configurações viram project.binary (com os
+autoloads que estão no project.godot NA HORA da exportação) e, no Godot 4,
+o que é protegido sai criptografado de verdade com a chave recebida. Como o
+de verdade, deixa de fora o que o "exclude_filter" do preset manda.
+
+Guarda no arquivo do espião (GODOT_FALSO_ESPIAO) o que viu no projeto.
 
 GODOT_FALSO_MODO:
-  ok    -> exporta normal (criptografado se a montagem pediu);
-  falha -> sai com erro sem gerar nada;
-  vaza  -> "esquece" de criptografar (o hash fica aberto no arquivo).
+  ok           -> exporta normal (criptografado se a montagem pediu);
+  falha        -> sai com erro sem gerar nada;
+  vaza         -> "esquece" de criptografar a licença (o hash fica aberto);
+  sem_trava    -> o script da trava não entra no pacote;
+  sem_registro -> o script entra, mas o autoload "Licenca" não fica registrado;
+  outra_chave  -> (Godot 4) criptografa com uma chave que não é a da máquina.
 """
+import fnmatch
 import json
 import os
-import secrets
-import struct
+import re
 import sys
-import zipfile
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import pacotes  # noqa: E402
+from lsgerador.presets import Presets, _texto_de  # noqa: E402
 
 args = sys.argv[1:]
 modo = os.environ.get("GODOT_FALSO_MODO", "ok")
@@ -47,12 +58,13 @@ i = args.index(flag)
 preset, saida = args[i + 1], Path(args[i + 2])
 presets = (proj / "export_presets.cfg").read_text(encoding="utf-8")
 licenca = (proj / "licenca_local.gd").read_text(encoding="utf-8")
+projeto_godot = (proj / "project.godot").read_text(encoding="utf-8")
 chave_env = os.environ.get("GODOT_SCRIPT_ENCRYPTION_KEY", "")
 arq_trava = proj / "autoload" / "Licenca.gd"
 anotar({"tipo": "exportar", "args": args, "preset": preset, "presets": presets, "licenca": licenca,
         "chave_env": chave_env, "headless": "--headless" in args, "no_window": "--no-window" in args,
         "keystore_env": os.environ.get("GODOT_ANDROID_KEYSTORE_RELEASE_PATH", ""),
-        "projeto": (proj / "project.godot").read_text(encoding="utf-8"),
+        "projeto": projeto_godot,
         "trava": arq_trava.read_text(encoding="utf-8") if arq_trava.exists() else ""})
 print(f"Exportando {preset} -> {saida}")
 if f'name="{preset}"' not in presets:  # como o Godot de verdade
@@ -72,32 +84,53 @@ else:
         (proj / ".godot" / "export_credentials.cfg").write_text(
             f'[preset.0]\n\nscript_encryption_key="{chave_env}"\n', encoding="utf-8")
 
-aberto = modo == "vaza" or not cripto
-dados_licenca = licenca.encode("utf-8") if aberto else b"GDEC" + secrets.token_bytes(256)
-if motor == "3":
-    nome_licenca = "licenca_local.gde" if cripto else "licenca_local.gdc"
-else:
-    nome_licenca = "licenca_local.gd"
+# --- o que entra no pacote: os scripts do projeto, menos o que o preset deixa de fora
+lidos = Presets(presets)
+indice, _ = lidos.achar_preset(preset)
+filtros = [f.strip().lower() for f in _texto_de(lidos.valor(f"preset.{indice}", "exclude_filter") or "").split(",")
+           if f.strip()]
+
+
+def de_fora(caminho: str) -> bool:
+    nome = caminho.rsplit("/", 1)[-1]
+    return any(fnmatch.fnmatchcase(caminho.lower(), f) or fnmatch.fnmatchcase(nome.lower(), f) for f in filtros)
+
+
+scripts = {}
+for arquivo in sorted(proj.rglob("*.gd")):
+    caminho = arquivo.relative_to(proj).as_posix()
+    if caminho.startswith(".") or "/." in caminho or de_fora(caminho):
+        continue
+    scripts[caminho] = arquivo.read_text(encoding="utf-8")
+if modo == "sem_trava":
+    scripts.pop("autoload/Licenca.gd", None)
+
+autoloads, secao = {}, ""
+for linha in projeto_godot.replace("\r\n", "\n").split("\n"):
+    m = re.match(r"^\[(.+)\]\s*$", linha)
+    if m:
+        secao = m.group(1)
+        continue
+    m = re.match(r'^([A-Za-z0-9_]+)\s*=\s*"(.*)"\s*$', linha)
+    if m and secao == "autoload":
+        autoloads[m.group(1)] = m.group(2)
+if modo == "sem_registro":
+    autoloads.pop("Licenca", None)
+
+chave = chave_env
+if modo == "outra_chave" and chave_env:
+    chave = "f" * 64
+abertos = ("licenca_local.gd",) if modo == "vaza" else ()
+arquivos, cifrados = pacotes.scripts_exportados(scripts, motor, cripto, chave, abertos)
+arquivos["project.binary"] = pacotes.project_binary(autoloads)
 
 saida.parent.mkdir(parents=True, exist_ok=True)
 if saida.suffix == ".apk":
-    with zipfile.ZipFile(saida, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr("AndroidManifest.xml", b"\x03\x00\x08\x00" + secrets.token_bytes(500))
-        z.writestr("lib/arm64-v8a/libgodot_android.so", secrets.token_bytes(4096))
-        z.writestr("META-INF/CERT.SF", "Signature-Version: 1.0\n")
-        z.writestr(f"assets/{nome_licenca}", dados_licenca)
-        if motor == "3":
-            z.writestr("assets/autoload/Licenca.gde" if cripto else "assets/autoload/Licenca.gdc",
-                       secrets.token_bytes(300))
-        else:
-            z.writestr("assets/licenca_local.gd.remap", '[remap]\n\npath="res://licenca_local.gdc"\n')
+    if motor == "4":
+        arquivos = {n: (pacotes.cifrado_godot4(d, chave) if n in cifrados else d) for n, d in arquivos.items()}
+    pacotes.apk(saida, arquivos)
+elif motor == "3":
+    pacotes.exe(saida, pacotes.pacote(arquivos, 1))
 else:
-    flags = 1 if (motor == "4" and cripto) else 0
-    pck = b"GDPC" + struct.pack("<IIIII", 3 if motor == "4" else 1, int(motor), 6, 1, flags) + b"\0" * 16
-    nome = b"" if flags else f"res://{nome_licenca}".encode()
-    pck += nome + struct.pack("<I", len(dados_licenca)) + dados_licenca
-    with open(saida, "wb") as f:
-        f.write(b"MZ" + b"\0" * 4000)
-        f.write(pck)
-        f.write(struct.pack("<Q", len(pck)) + b"GDPC")
+    pacotes.exe(saida, pacotes.pacote(arquivos, 3, chave, cifrados, indice_cifrado=cripto))
 print("Exportado.")

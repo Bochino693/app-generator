@@ -2,21 +2,42 @@
 
 O que se confere:
   * o arquivo da licença (licenca_local) está dentro do jogo;
+  * a TRAVA DE LICENÇA (o script autoload/Licenca) está dentro do jogo e
+    registrada para abrir junto com ele -- sem ela o jogo abriria sem pedir
+    o serial, e é o arquivo pronto que vai para a máquina, não o projeto;
   * o HASH e o SAL do serial não aparecem em texto aberto em lugar nenhum
     do arquivo (com criptografia ligada, isso é obrigatório);
-  * com criptografia: o script da licença está mesmo criptografado
-    (Godot 3: vira .gde; Godot 4: o pacote está com a criptografia ligada e
-    o script não começa com o cabeçalho de script aberto "GDSC").
+  * com criptografia: os scripts da licença e da trava estão mesmo
+    criptografados (Godot 3: viram .gde; Godot 4: o pacote abre com a chave
+    DESTA máquina -- o Gerador decifra o índice para ler o que tem dentro).
 """
 from __future__ import annotations
 
+import hashlib
+import io
 import struct
 import zipfile
 from pathlib import Path
 
+from . import aes
+
 CABECALHO_SCRIPT_ABERTO = (b"GDSC", b"extends", b"\xef\xbb\xbfextends")
-MARCA_CIFRADO_GODOT4 = b"GDEC"  # FileAccessEncrypted do Godot 4
+MARCA_CIFRADO_GODOT4 = b"GDEC"  # FileAccessEncrypted do Godot 4, quando gravado com a marca
 _BLOCO = 1024 * 1024
+
+#: Como um script sai no pacote: .gd (texto), .gdc (compilado) ou .gde (criptografado, Godot 3).
+EXTENSOES_DE_SCRIPT = (".gd", ".gdc", ".gde")
+LICENCA = "licenca_local"
+TRAVA = "autoload/Licenca"
+#: O registro do autoload, como fica gravado nas configurações do jogo exportado (project.binary).
+REGISTRO_DA_TRAVA = b"*res://autoload/Licenca.gd"
+#: O maior índice/arquivo que o Gerador abre para conferir (o que passa disso vira aviso, não erro).
+_LIMITE = 16 * 1024 * 1024
+
+SEM_TRAVA = ("A TRAVA DE LICENÇA (autoload/Licenca) NÃO está dentro do {tipo}: o jogo abriria sem pedir o "
+             "serial. Veja se o preset do jogo deixa scripts de fora (filtros de exportação).")
+SEM_REGISTRO = ("A trava de licença está dentro do {tipo}, mas NÃO está registrada para abrir junto com o jogo "
+                "(autoload “Licenca”): o jogo abriria sem pedir o serial.")
 
 
 class Relatorio:
@@ -60,7 +81,67 @@ def _padroes(hash_hex: str, sal: str):
     return padroes
 
 
-def verificar_apk(caminho: Path, motor: str, cripto: bool, hash_hex: str, sal: str) -> Relatorio:
+def _chave_em_bytes(chave: str) -> bytes | None:
+    try:
+        bruta = bytes.fromhex(chave or "")
+    except ValueError:
+        return None
+    return bruta if len(bruta) == 32 else None
+
+
+def abrir_cifrado_godot4(dados: bytes, chave: str) -> bytes | None:
+    """O conteúdo de um arquivo que o Godot 4 criptografou, aberto com a chave (None se não abre).
+
+    O formato (sem a marca "GDEC"): MD5 do conteúdo (16 bytes), tamanho
+    (8 bytes), vetor inicial (16 bytes) e o conteúdo em AES-256-CFB, completado
+    até um múltiplo de 16. O MD5 é a prova: só bate com a chave certa.
+    """
+    bruta = _chave_em_bytes(chave)
+    if bruta is None or len(dados) < 40:
+        return None
+    if dados.startswith(MARCA_CIFRADO_GODOT4):
+        dados = dados[4:]
+    md5 = dados[:16]
+    tamanho = struct.unpack("<Q", dados[16:24])[0]
+    iv = dados[24:40]
+    cheio = tamanho + (-tamanho % 16)
+    if not 0 < tamanho <= _LIMITE or len(dados) < 40 + cheio:
+        return None  # vazio não prova nada: o MD5 do nada bate com qualquer chave
+    claro = aes.cfb_decifrar(bruta, iv, dados[40:40 + cheio])[:tamanho]
+    return claro if hashlib.md5(claro).digest() == md5 else None
+
+
+def _scripts(nomes, base: str) -> list:
+    """Os arquivos de `nomes` que são o script `base` (em qualquer das formas em que ele sai)."""
+    alvos = {base + ext for ext in EXTENSOES_DE_SCRIPT}
+    return [n for n in nomes if n in alvos]
+
+
+def _estado_godot4(dados: bytes, chave: str) -> str:
+    """Um script exportado pelo Godot 4: "aberto", "cifrado" (abre com a chave) ou "estranho"."""
+    if dados.startswith(CABECALHO_SCRIPT_ABERTO):
+        return "aberto"
+    if abrir_cifrado_godot4(dados, chave) is not None:
+        return "cifrado"
+    if dados.startswith(MARCA_CIFRADO_GODOT4):
+        return "cifrado" if not chave else "estranho"
+    return "estranho"
+
+
+def _conferir_registro(rel, configuracoes: bytes | None, chave: str, tipo: str):
+    """A trava está no pacote; aqui: ela está registrada no project.binary?"""
+    if configuracoes is not None and not configuracoes.startswith(b"ECFG"):
+        configuracoes = abrir_cifrado_godot4(configuracoes, chave)  # o jogo pode criptografar as configurações
+    if configuracoes is None:
+        rel.avisos.append("Não consegui ler as configurações do jogo (project.binary) para confirmar que a "
+                          "trava de licença abre junto com ele.")
+    elif REGISTRO_DA_TRAVA in configuracoes:
+        rel.ok_itens.append(f"Trava de licença dentro do {tipo} e registrada para abrir junto com o jogo.")
+    else:
+        rel.erros.append(SEM_REGISTRO.format(tipo=tipo))
+
+
+def verificar_apk(caminho: Path, motor: str, cripto: bool, hash_hex: str, sal: str, chave: str = "") -> Relatorio:
     rel = Relatorio()
     try:
         zf = zipfile.ZipFile(caminho)
@@ -69,11 +150,22 @@ def verificar_apk(caminho: Path, motor: str, cripto: bool, hash_hex: str, sal: s
         return rel
     with zf:
         nomes = zf.namelist()
-        licencas = [n for n in nomes if n.startswith("assets/") and Path(n).name.startswith("licenca_local.")]
+        tamanhos = {i.filename: i.file_size for i in zf.infolist()}
+
+        def ler(nome):
+            return zf.read(nome) if tamanhos.get(nome, _LIMITE + 1) <= _LIMITE else None
+
+        licencas = [n for n in nomes if n.startswith("assets/") and Path(n).name.startswith(LICENCA + ".")]
         if not licencas:
             rel.erros.append("O arquivo da licença (licenca_local) NÃO está dentro do APK.")
         else:
             rel.ok_itens.append(f"Licença embutida: {', '.join(licencas)}")
+        travas = _scripts(nomes, "assets/" + TRAVA)
+        if not travas:
+            rel.erros.append(SEM_TRAVA.format(tipo="APK"))
+        else:
+            _conferir_registro(rel, ler("assets/project.binary") if "assets/project.binary" in nomes else None,
+                               chave, "APK")
         if not any(n.startswith("lib/") and n.endswith(".so") for n in nomes):
             rel.erros.append("O APK não tem o motor do jogo (lib/*.so).")
         if "AndroidManifest.xml" not in nomes:
@@ -97,28 +189,24 @@ def verificar_apk(caminho: Path, motor: str, cripto: bool, hash_hex: str, sal: s
                     rel.ok_itens.append("Script da licença criptografado (.gde).")
                 else:
                     rel.erros.append("A licença NÃO saiu criptografada (esperava licenca_local.gde).")
+                if travas and travas != ["assets/" + TRAVA + ".gde"]:
+                    rel.erros.append("A trava de licença NÃO saiu criptografada (esperava autoload/Licenca.gde).")
                 if not any(n.startswith("assets/") and n.endswith(".gde") for n in nomes if "licenca_local" not in n):
                     rel.avisos.append("Não achei outros scripts .gde (confira se o jogo tem scripts).")
             else:
-                # Godot 4 no Android cifra arquivo por arquivo; cifrado começa com "GDEC"
-                abertos, cifrados, outros = [], [], []
-                for n in licencas:
-                    if n.endswith((".remap", ".import", ".uid")):
-                        continue  # o "apontador" do script, não o script
-                    with zf.open(n) as f:
-                        inicio = f.read(16)
-                    if inicio.startswith(MARCA_CIFRADO_GODOT4):
-                        cifrados.append(n)
-                    elif inicio.startswith(CABECALHO_SCRIPT_ABERTO):
-                        abertos.append(n)
-                    else:
-                        outros.append(n)
-                if abertos:
-                    rel.erros.append(f"Script da licença NÃO criptografado: {', '.join(abertos)}.")
-                elif cifrados:
-                    rel.ok_itens.append("Script da licença criptografado (pacote Godot 4).")
-                elif outros:
-                    rel.avisos.append(f"Não reconheci o formato de {', '.join(outros)} (o hash não está aberto, então ok).")
+                # Godot 4 no Android cifra arquivo por arquivo, com a chave da máquina
+                estados = {}
+                for n in _scripts(licencas, "assets/" + LICENCA) + travas:
+                    dados = ler(n)
+                    estados.setdefault("estranho" if dados is None else _estado_godot4(dados, chave), []).append(n)
+                if estados.get("aberto"):
+                    rel.erros.append(f"Script NÃO criptografado: {', '.join(estados['aberto'])}.")
+                elif estados.get("estranho"):
+                    rel.avisos.append(f"Não reconheci o formato de {', '.join(estados['estranho'])} "
+                                      "(o hash não está aberto, então ok).")
+                elif estados.get("cifrado"):
+                    rel.ok_itens.append("Scripts da licença e da trava criptografados com a chave desta máquina."
+                                        if chave else "Script da licença criptografado (pacote Godot 4).")
                 else:
                     rel.erros.append("Não achei o script da licença dentro do APK.")
     return rel
@@ -135,66 +223,170 @@ def _avaliar_vazamento(rel, vazou, cripto):
         rel.ok_itens.append("Hash e sal do serial não aparecem em texto aberto.")
 
 
-def _flags_pck_godot4(dados_fim: bytes, arquivo) -> int | None:
-    """Lê as flags do pacote (.pck) embutido no fim do EXE do Godot 4 (None se não achar)."""
-    if len(dados_fim) < 12 or dados_fim[-4:] != b"GDPC":
-        return None
-    tamanho = struct.unpack("<Q", dados_fim[-12:-4])[0]
+class _PacoteIlegivel(Exception):
+    """O índice do pacote não deu para ler (vira aviso: não é prova de defeito)."""
+
+    def __init__(self, motivo: str, marcas: int | None = None):
+        super().__init__(motivo)
+        self.marcas = marcas  # as marcas do cabeçalho, quando deu para ler até ali
+
+
+class _ChaveErrada(Exception):
+    """O índice está criptografado e NÃO abre com a chave desta máquina (vira erro)."""
+
+
+def _entradas(fonte, quantas: int, com_marcas: bool) -> list:
+    if quantas > 500_000:
+        raise _PacoteIlegivel("o índice diz ter arquivos demais")
+    resto = 8 + 8 + 16 + (4 if com_marcas else 0)  # posição, tamanho, MD5 (e as marcas, no Godot 4)
+    caminhos = []
+    for _ in range(quantas):
+        bruto = fonte.read(4)
+        tamanho = struct.unpack("<I", bruto)[0] if len(bruto) == 4 else -1
+        if not 0 < tamanho <= 4096:
+            raise _PacoteIlegivel("o índice está cortado")
+        nome = fonte.read(tamanho)
+        if len(nome) != tamanho or len(fonte.read(resto)) != resto:
+            raise _PacoteIlegivel("o índice está cortado")
+        caminho = nome.rstrip(b"\0").decode("utf-8", "replace")
+        caminhos.append(caminho[6:] if caminho.startswith("res://") else caminho)
+    return caminhos
+
+
+def indice_do_pacote(arquivo, chave: str = "") -> tuple:
+    """(marcas do pacote, [caminhos dos arquivos]) do jogo embutido no fim de um EXE do Godot.
+
+    Godot 3 (formato 1): o índice vem aberto, logo depois do cabeçalho.
+    Godot 4 (formatos 2 e 3): pode vir criptografado -- aí abre com a `chave`.
+    Levanta _PacoteIlegivel (não deu para ler) ou _ChaveErrada.
+    """
     arquivo.seek(0, 2)
     fim = arquivo.tell()
-    inicio = fim - 12 - tamanho
+    if fim < 12:
+        raise _PacoteIlegivel("o arquivo é pequeno demais")
+    arquivo.seek(fim - 12)
+    cauda = arquivo.read(12)
+    if cauda[-4:] != b"GDPC":
+        raise _PacoteIlegivel("o jogo não está embutido no EXE")
+    inicio = fim - 12 - struct.unpack("<Q", cauda[:8])[0]
     if inicio < 0:
-        return None
+        raise _PacoteIlegivel("o tamanho do pacote não confere")
     arquivo.seek(inicio)
-    cab = arquivo.read(24)
-    if len(cab) < 24 or cab[:4] != b"GDPC":
-        return None
-    _magic, versao, _maj, _min, _pat, flags = struct.unpack("<4sIIIII", cab)
-    if versao < 2:
-        return None
-    return flags
+    cab = arquivo.read(20)
+    if len(cab) < 20 or cab[:4] != b"GDPC":
+        raise _PacoteIlegivel("não achei o começo do pacote")
+    formato = struct.unpack("<I", cab[4:8])[0]
+    if formato == 1:                       # Godot 3
+        arquivo.seek(16 * 4, 1)
+        return 0, _entradas(arquivo, struct.unpack("<I", arquivo.read(4))[0], False)
+    if formato not in (2, 3):
+        raise _PacoteIlegivel(f"formato de pacote desconhecido ({formato})")
+    marcas, _base = struct.unpack("<IQ", arquivo.read(12))
+    if formato == 3:                       # Godot 4.5+: o índice fica no fim, o cabeçalho diz onde
+        arquivo.seek(inicio + struct.unpack("<Q", arquivo.read(8))[0])
+    else:
+        arquivo.seek(16 * 4, 1)
+    bruto = arquivo.read(4)
+    if len(bruto) != 4:
+        raise _PacoteIlegivel("o índice está cortado", marcas)
+    quantas = struct.unpack("<I", bruto)[0]
+    if not marcas & 1:
+        try:
+            return marcas, _entradas(arquivo, quantas, True)
+        except _PacoteIlegivel as exc:
+            raise _PacoteIlegivel(str(exc), marcas) from None
+    if _chave_em_bytes(chave) is None:
+        raise _PacoteIlegivel("o índice está criptografado e a conferência não recebeu a chave", marcas)
+    cab = arquivo.read(40)
+    if len(cab) < 40:
+        raise _PacoteIlegivel("o índice está cortado", marcas)
+    tamanho = struct.unpack("<Q", cab[16:24])[0]
+    if tamanho > _LIMITE:
+        raise _PacoteIlegivel("o índice é grande demais para conferir", marcas)
+    claro = abrir_cifrado_godot4(cab + arquivo.read(tamanho + (-tamanho % 16)), chave)
+    if claro is None:
+        raise _ChaveErrada()
+    try:
+        return marcas, _entradas(io.BytesIO(claro), quantas, True)
+    except _PacoteIlegivel as exc:
+        raise _PacoteIlegivel(str(exc), marcas) from None
 
 
-def verificar_exe(caminho: Path, motor: str, cripto: bool, hash_hex: str, sal: str) -> Relatorio:
+def verificar_exe(caminho: Path, motor: str, cripto: bool, hash_hex: str, sal: str, chave: str = "") -> Relatorio:
     rel = Relatorio()
     caminho = Path(caminho)
+    godot3 = motor.startswith("3.")
+    marcas, caminhos, ilegivel, chave_errada = None, None, "", False
     with open(caminho, "rb") as f:
         if f.read(2) != b"MZ":
             rel.erros.append("O EXE não é um executável do Windows válido.")
             return rel
         f.seek(0)
-        padroes = _padroes(hash_hex, sal) | {b"licenca_local.gde", b"licenca_local.gdc", b"licenca_local.gd"}
-        achados = _procurar_em_fluxo(f, padroes)
+        # os nomes da licença só servem se o índice do pacote não der para ler (conferência antiga)
+        nomes_no_fluxo = {b"licenca_local.gde", b"licenca_local.gdc", b"licenca_local.gd"}
+        achados = _procurar_em_fluxo(f, _padroes(hash_hex, sal) | {REGISTRO_DA_TRAVA} | nomes_no_fluxo)
         f.seek(-12, 2)
-        fim = f.read(12)
-        flags = _flags_pck_godot4(fim, f) if not motor.startswith("3.") else None
-    if fim[-4:] != b"GDPC":
+        embutido = f.read(12)[-4:] == b"GDPC"
+        if embutido:
+            try:
+                marcas, caminhos = indice_do_pacote(f, chave if cripto else "")
+            except _ChaveErrada:
+                chave_errada = True
+            except _PacoteIlegivel as exc:
+                ilegivel, marcas = str(exc), exc.marcas
+            except (struct.error, OSError) as exc:
+                ilegivel = exc.__class__.__name__
+    if not embutido:
         rel.avisos.append("O jogo não está embutido no EXE (procure um .pck ao lado dele).")
     else:
         rel.ok_itens.append("Jogo embutido no EXE (um arquivo só).")
 
-    vazou = [p.decode("latin-1") for p in achados if p not in (b"licenca_local.gde", b"licenca_local.gdc", b"licenca_local.gd")]
+    vazou = achados - {REGISTRO_DA_TRAVA} - nomes_no_fluxo
     _avaliar_vazamento(rel, ["o EXE"] if vazou else [], cripto)
 
-    if cripto:
-        if motor.startswith("3."):
+    if chave_errada:
+        rel.erros.append("O pacote do jogo NÃO abre com a chave desta máquina: a criptografia saiu errada.")
+    elif caminhos is None:
+        if embutido:
+            rel.avisos.append(f"Não consegui ler a lista de arquivos do jogo ({ilegivel}) para confirmar que a "
+                              "licença e a trava estão dentro.")
+        if cripto and godot3:
             if b"licenca_local.gde" in achados and b"licenca_local.gdc" not in achados:
                 rel.ok_itens.append("Script da licença criptografado (.gde).")
             else:
                 rel.erros.append("A licença NÃO saiu criptografada (esperava licenca_local.gde no pacote).")
+    else:
+        licencas, travas = _scripts(caminhos, LICENCA), _scripts(caminhos, TRAVA)
+        if not licencas:
+            rel.erros.append("O arquivo da licença (licenca_local) NÃO está dentro do EXE.")
+        if not travas:
+            rel.erros.append(SEM_TRAVA.format(tipo="EXE"))
+        elif REGISTRO_DA_TRAVA not in achados:
+            rel.erros.append(SEM_REGISTRO.format(tipo="EXE"))
         else:
-            if flags is None:
-                rel.avisos.append("Não consegui ler o cabeçalho do pacote do Godot 4 para confirmar a criptografia.")
-            elif flags & 1:
-                rel.ok_itens.append("Pacote do Godot 4 com o índice criptografado.")
-            else:
-                rel.erros.append("O pacote do Godot 4 NÃO está criptografado.")
-    elif not any(p in achados for p in (b"licenca_local.gde", b"licenca_local.gdc", b"licenca_local.gd")) and motor.startswith("3."):
-        rel.avisos.append("Não achei o arquivo da licença no pacote.")
+            rel.ok_itens.append("Trava de licença dentro do EXE e registrada para abrir junto com o jogo.")
+        if cripto and godot3:
+            if licencas == [LICENCA + ".gde"]:
+                rel.ok_itens.append("Script da licença criptografado (.gde).")
+            elif licencas:
+                rel.erros.append("A licença NÃO saiu criptografada (esperava licenca_local.gde no pacote).")
+            if travas and travas != [TRAVA + ".gde"]:
+                rel.erros.append("A trava de licença NÃO saiu criptografada (esperava autoload/Licenca.gde).")
+
+    if cripto and not godot3 and not chave_errada:
+        if marcas is None:
+            rel.avisos.append("Não consegui ler o cabeçalho do pacote do Godot 4 para confirmar a criptografia.")
+        elif marcas & 1:
+            rel.ok_itens.append("Pacote do Godot 4 com o índice criptografado (abre com a chave desta máquina)."
+                                if caminhos is not None else "Pacote do Godot 4 com o índice criptografado.")
+        else:
+            rel.erros.append("O pacote do Godot 4 NÃO está criptografado.")
     return rel
 
 
-def verificar(caminho: Path, plataforma: str, motor: str, cripto: bool, hash_hex: str, sal: str) -> Relatorio:
+def verificar(caminho: Path, plataforma: str, motor: str, cripto: bool, hash_hex: str, sal: str,
+              chave: str = "") -> Relatorio:
+    """`chave` (64 hexadecimais) é a da máquina: com ela a conferência abre o que o Godot 4 criptografou."""
     if plataforma == "android":
-        return verificar_apk(caminho, motor, cripto, hash_hex, sal)
-    return verificar_exe(caminho, motor, cripto, hash_hex, sal)
+        return verificar_apk(caminho, motor, cripto, hash_hex, sal, chave)
+    return verificar_exe(caminho, motor, cripto, hash_hex, sal, chave)
