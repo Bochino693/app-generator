@@ -191,8 +191,9 @@ jogo e o Nº (ex.: `GRID-BLAST-N0007.apk`); a pasta pode ser trocada em
 
 Antes de entregar o arquivo o Gerador confere se a licença e a **trava de
 licença** estão dentro do jogo (e se a trava está registrada para abrir
-junto com ele) e se o código saiu mesmo criptografado. Se algo deu errado o
-arquivo sai como `...REPROVADO.apk` e **não deve ser instalado**.
+junto com ele), se o código saiu mesmo criptografado e se o **motor do jogo
+carrega a chave desta máquina** (sem ela o jogo nem abre). Se algo deu
+errado o arquivo sai como `...REPROVADO.apk` e **não deve ser instalado**.
 
 Se a montagem de uma máquina NOVA falhar depois de o serial ter sido criado,
 a tela de erro já oferece **Tentar de novo** com o mesmo Nº — não é criado
@@ -272,6 +273,14 @@ GitHub.
   o APK/EXE montado e confere o script da trava e o registro dela (autoload
   “Licenca”). No Godot 4 ele decifra o índice do pacote com a chave da
   máquina — o que também prova que o pacote abre com ela.
+- **O motor tem que carregar a chave da máquina.** O jogo só abre o que foi
+  criptografado se o motor dentro do APK/EXE foi compilado com a mesma
+  chave. O Gerador prova isso três vezes: ao compilar (motor que não saiu com
+  a chave pedida não é instalado), antes de montar (motor guardado com outra
+  chave é recompilado sozinho) e no arquivo pronto (reprovado se o motor não
+  carregar a chave). Na 2.1.0 isso não era conferido, e o Godot 4.6.1 para
+  Windows deixava o motor da 2ª chave do pool em diante com a chave da 1ª —
+  o EXE saía “aprovado” e não abria.
 - O serial **não entra** no jogo: só o hash (SHA-256 com sal novo a cada montagem).
 - Com criptografia, os scripts do jogo ficam cifrados com AES-256 dentro do APK/EXE.
 - **Cada máquina tem uma chave diferente.** O site guarda só a chave-mestra;
@@ -303,6 +312,8 @@ GitHub.
 | “…não conseguiu usar o vídeo deste PC (precisa de OpenGL)” | O Godot 3.6 precisa de vídeo de verdade para montar. Abra o Gerador direto no PC (sem Área de Trabalho Remota nem máquina virtual) ou atualize o driver de vídeo |
 | “A trava de licença deste jogo está PELA METADE” | O repositório tem um pedaço da trava e não o resto (o autoload “Licenca” sem o `autoload/Licenca.gd`, ou sem o `licenca_local.gd`). Tire os pedaços do repositório (o Gerador coloca a trava inteira) ou complete |
 | “A TRAVA DE LICENÇA NÃO está dentro do APK/EXE” (arquivo `REPROVADO`) | O preset de exportação do jogo deixou o script da trava de fora (filtro “exclude” pegando `autoload/` ou `*.gd`). Corrija o filtro no `export_presets.cfg` do jogo e gere de novo |
+| O jogo montado (EXE do Godot 4) abre com “Couldn't load project data… Is the .pck file missing?” | Foi montado pela 2.1.0 com um motor que carregava a chave de outra máquina. Gere de novo com a 2.1.1 ou mais nova: ela confere o motor, recompila sozinha (alguns minutos) e só entrega arquivo que abre |
+| “O motor deste EXE/APK NÃO carrega a chave desta máquina” (arquivo `REPROVADO`) | O arquivo saiu com um motor compilado com outra chave. Gere de novo (o Gerador recompila o motor sozinho); se repetir, mande o log da pasta `logs` |
 | Aviso de que o site está sem o token do GitHub | Configure `GERADOR_GITHUB_TOKEN` no site (veja acima) |
 | “A compilação do Godot falhou” / “O Gradle falhou…” | A mensagem já traz o motivo; o registro completo fica em `C:\LazerSport\gerador\logs\` (o nome do arquivo aparece no erro). Falta de espaço em disco é a causa mais comum |
 | “O Gerador não conseguiu abrir” | Os detalhes ficam em `C:\LazerSport\gerador\logs\erro-ao-abrir.log`. O programa usa o Microsoft Edge/WebView2, que já vem no Windows 10 e 11 |
@@ -368,9 +379,14 @@ mini-jogos criptografados e confere o resultado — para os quatro alvos
 trava com atalho e um preset que se diz “editor”: tem que sair travado. Nos
 alvos de Windows ele **abre o jogo montado** e prova a trava: sem ativar
 fica congelado; com o comprovante deste aparelho abre; com o comprovante de
-outro aparelho (ou de outro serial) fica congelado. Nos alvos do Godot 3.6
-monta também os quatro jogos da linha Kids direto do GitHub. Use depois de
-mexer em `compilar.py`, `montar.py`, `verificar.py` ou nos modelos da trava.
+outro aparelho (ou de outro serial) fica congelado. Compila **duas** chaves
+do pool e confere que o motor de cada uma carrega a chave dela (e só ela);
+os dois mini-jogos usam chaves diferentes, então um motor trocado aparece
+como jogo que não abre. Nos alvos do Godot 3.6 monta também os quatro jogos
+da linha Kids direto do GitHub. A entrada `cache: nao` compila do zero, sem
+o cache de compilação, como no PC de quem usa o Gerador (demora bem mais).
+Use depois de mexer em `compilar.py`, `montar.py`, `verificar.py` ou nos
+modelos da trava.
 
 Mudou algo que quebra a conversa com o site? Suba também o
 `VERSAO_MINIMA_APP` em `core/api/gerador_views.py`: o Gerador antigo deixa
