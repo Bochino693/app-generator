@@ -17,7 +17,10 @@ Os outros testes usam um Godot de mentira. Este faz o que o PC do dono faz:
      ativar fica congelado; com o comprovante deste aparelho abre; com o
      comprovante copiado de outro aparelho fica congelado;
   7. (Godot 3.6) monta os quatro jogos da linha Kids direto do GitHub, com o
-     preset que cada um traz, e confere os arquivos;
+     preset que cada um traz, e confere os arquivos. No APK, os que pedem o
+     MODO QUIOSQUE têm que sair com ele -- e continuar um APK que o Android
+     aceita (alinhado, assinado com a chave do Gerador, visível como app de TV,
+     com o motor que o complemento do quiosque espera);
   8. monta os dois mini-jogos SEM TRAVA (a opção avançada, pedida de propósito):
      nada é criado no "site", o arquivo sai sem nenhum pedaço da trava e com o
      código criptografado, e (Windows) abre direto, sem serial. Depois monta de
@@ -49,7 +52,8 @@ sys.path.insert(0, str(RAIZ / "tests"))
 from ajuda import CHAVE, FIXTURES, SiteFalso, zip_github  # noqa: E402
 from lsgerador.chaves import pool_de  # noqa: E402
 from lsgerador.compilar import compilar_pool  # noqa: E402
-from lsgerador.verificar import motor_blindado, motor_tem_a_chave  # noqa: E402
+from lsgerador.verificar import QUIOSQUE_OK, motor_blindado, motor_tem_a_chave  # noqa: E402
+from lsgerador import quiosque as modulo_quiosque  # noqa: E402
 from lsgerador.config import Config, Pastas, pasta_raiz  # noqa: E402
 from lsgerador import montar as modulo_montar  # noqa: E402
 from lsgerador.ferramentas import Ferramentas  # noqa: E402
@@ -579,6 +583,73 @@ def provar_a_blindagem(log, exe: Path, motor: str) -> list:
     return defeitos
 
 
+def codigo_pede_quiosque(fonte: Path) -> bool:
+    """O código baixado (um .zip) chama o complemento do quiosque?"""
+    with zipfile.ZipFile(fonte) as z:
+        return any(nome.endswith(".gd") and re.search(rb"[\"']LazerQuiosque[\"']", z.read(nome))
+                   for nome in z.namelist())
+
+
+#: O que o complemento do quiosque usa do motor do Godot 3.6 (classe GodotPlugin): se o motor
+#: compilado pelo Gerador não tiver isto, o jogo abriria sem o quiosque (ou nem abriria).
+DO_MOTOR = [("<init>", "(Lorg/godotengine/godot/Godot;)V"), ("getActivity", "()Landroid/app/Activity;"),
+            ("getPluginName", "()Ljava/lang/String;"), ("getPluginMethods", "()Ljava/util/List;")]
+
+
+def ferramenta_do_android(fer, nome: str, *args, tempo: int = 600):
+    """Roda uma ferramenta do build-tools do Android SDK (ou um .jar dele). Devolve (código, saída)."""
+    onde = modulo_quiosque.ferramentas(fer)
+    pasta = onde["zipalign"].parent
+    if nome.endswith(".jar"):
+        comando = [onde["java"], "-jar", pasta / "lib" / nome]
+    else:
+        comando = [pasta / (nome + (".exe" if os.name == "nt" else ""))]
+    feito = subprocess.run([str(c) for c in (*comando, *args)], capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", env=fer.env(), timeout=tempo)
+    return feito.returncode, (feito.stdout or "") + (feito.stderr or "")
+
+
+def defeitos_do_quiosque(log, fer, apk: Path, relatorio: str, pede: bool, plataforma: str) -> list:
+    """O modo quiosque de um jogo montado: quem pede (e é APK) tem que sair com ele, e o APK tem que
+    continuar um que o Android aceita; quem não pede (ou é EXE) não pode nem falar de quiosque."""
+    if plataforma != "android" or not pede:
+        return ["o relatório fala de quiosque num arquivo que não leva quiosque"] \
+            if "quiosque" in relatorio.lower() else []
+    if QUIOSQUE_OK not in relatorio:
+        return ["o jogo pede o modo quiosque e a conferência não o confirmou no APK"]
+    defeitos = []
+    with zipfile.ZipFile(apk) as zf:
+        faltas = modulo_quiosque.faltas_no_apk(zf)
+    if faltas:
+        defeitos.append(f"quiosque incompleto no APK: {faltas}")
+    codigo, saida = ferramenta_do_android(fer, "zipalign", "-c", "-p", "4", apk)
+    if codigo != 0:
+        defeitos.append("o APK com o quiosque saiu desalinhado (zipalign): " + saida[-200:])
+    codigo, saida = ferramenta_do_android(fer, "apksigner.jar", "verify", "--verbose", "--print-certs", apk)
+    for esquema in ("v1 scheme (JAR signing): true", "v2 scheme (APK Signature Scheme v2): true"):
+        if codigo != 0 or esquema not in saida:
+            defeitos.append(f"a assinatura do APK com o quiosque não confere ({esquema.split(' (')[0]})")
+    if "CN=Lazer Sport" not in saida:
+        defeitos.append("o APK com o quiosque não saiu assinado com a chave do Gerador")
+    codigo, saida = ferramenta_do_android(fer, "aapt2", "dump", "badging", apk)
+    if codigo != 0 or "leanback-launchable-activity" not in saida or "launchable-activity: name=" not in saida:
+        defeitos.append("o Android não vê o jogo como app (ou como app de TV): " + saida[-200:])
+    codigo, saida = ferramenta_do_android(fer, "dexdump", apk)
+    achado = re.search(r"Class descriptor\s*: 'Lorg/godotengine/godot/plugin/GodotPlugin;'(.*?)(?:\nClass #|\Z)",
+                       saida, re.S)
+    membros = set(re.findall(r"name\s*: '([^']+)'\s*\n\s*type\s*: '([^']+)'", achado.group(1))) if achado else set()
+    faltando = [nome for nome, tipo in DO_MOTOR if (nome, tipo) not in membros]
+    if faltando:
+        defeitos.append(f"o motor deste APK não tem o que o complemento do quiosque usa: {faltando}")
+    classes = sorted(set(re.findall(r"Class descriptor\s*: 'L(br/com/lazersport/kids/[^;]+);'", saida)))
+    if len(re.findall(r"^Opened '", saida, re.M)) > 1 or len(classes) < 3:
+        defeitos.append(f"o código Java do APK não ficou num arquivo só com o complemento ({classes})")
+    log("   quiosque: dentro do APK; alinhado; assinatura v1 e v2 da chave do Gerador; app de TV; "
+        f"motor com o que o complemento usa; {len(classes)} classes do complemento"
+        + ("" if not defeitos else "  -- COM DEFEITO"))
+    return defeitos
+
+
 def baixar_do_github(repo: str, destino: Path) -> str:
     """O código atual (branch main) de um repositório público. Devolve o commit baixado."""
     pedido = urllib.request.Request(f"https://codeload.github.com/{repo}/zip/refs/heads/main",
@@ -741,6 +812,8 @@ def main() -> int:
                 log(f"aviso: {aviso}")
             log(f"ARQUIVO ({titulo}): {kids.arquivo.name} ({kids.arquivo.stat().st_size / 1e6:.1f} MB)")
             defeitos += [f"{titulo}: {d}" for d in defeitos_do_relatorio(kids.relatorio, kids.avisos, motor, plataforma)]
+            defeitos += [f"{titulo}: {d}" for d in defeitos_do_quiosque(
+                log, fer, kids.arquivo, kids.relatorio, codigo_pede_quiosque(fonte), plataforma)]
             if plataforma == "windows":
                 # o jogo de verdade não deixa os sinais do mini-jogo; aqui vale ele abrir sem cair
                 a = abrir_o_jogo(kids.arquivo, motor, espera_rodando=5.0, espera_pronto=15.0)

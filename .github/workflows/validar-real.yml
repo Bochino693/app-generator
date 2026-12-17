@@ -4,11 +4,16 @@ name: Validar compilação real (Godot)
 # compila o template criptografado do Godot (com uma chave de TESTE), monta um
 # mini-jogo com serial e confere o arquivo. Demora (compila o Godot inteiro),
 # por isso só roda quando alguém pede (Actions → este workflow → Run workflow).
+#
+# O alvo "quiosque" é à parte e roda em Linux: monta o Speed Kids com o modo
+# quiosque, instala num Android de verdade (emulador) e faz o que o operador
+# faz na TV Box -- abre o jogo, escolhe como tela inicial, aperta Home e
+# Voltar, RELIGA o aparelho -- e prova a saída de emergência.
 on:
   workflow_dispatch:
     inputs:
       alvos:
-        description: "Quais combinações (ex.: 3.6-android,3.6-windows) — vazio = todas"
+        description: "Quais combinações (ex.: 3.6-android,3.6-windows,quiosque) — vazio = todas"
         required: false
         default: ""
       cache:
@@ -89,5 +94,118 @@ jobs:
           path: |
             C:\lsg\logs
             C:\lsg\saida
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # ------------------------------------------------------------------ o modo quiosque num Android
+  quiosque-apk:
+    name: Quiosque · montar o APK (Linux)
+    if: github.event.inputs.alvos == '' || contains(format(',{0},', github.event.inputs.alvos), ',quiosque,')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Godot 3.6 (de Linux, sem tela) e o modelo oficial de Android
+        run: |
+          mkdir -p "$RUNNER_TEMP/godot" && cd "$RUNNER_TEMP/godot"
+          base=https://github.com/godotengine/godot-builds/releases/download/3.6-stable
+          curl -fsSL --retry 3 -o godot.zip "$base/Godot_v3.6-stable_linux_headless.64.zip"
+          curl -fsSL --retry 3 -o modelos.tpz "$base/Godot_v3.6-stable_export_templates.tpz"
+          unzip -q godot.zip
+          unzip -q -j modelos.tpz templates/android_release.apk
+          rm modelos.tpz
+          ls -l
+
+      - name: Montar o Speed Kids com o Gerador (com o quiosque) e conferir o APK
+        run: |
+          python -m pip install "zstandard>=0.22,<1"
+          python tests/real/quiosque_no_emulador.py montar --raiz "$RUNNER_TEMP/lsg" \
+            --godot "$RUNNER_TEMP/godot/Godot_v3.6-stable_linux_headless.64" \
+            --modelo "$RUNNER_TEMP/godot/android_release.apk" --saida "$RUNNER_TEMP/apks"
+
+      - name: Os APKs para os emuladores
+        uses: actions/upload-artifact@v4
+        with:
+          name: quiosque-apk
+          path: ${{ runner.temp }}/apks
+          retention-days: 7
+
+      - name: Logs da montagem
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: quiosque-montagem-logs
+          path: ${{ runner.temp }}/lsg/logs
+          if-no-files-found: ignore
+          retention-days: 7
+
+  quiosque-emulador:
+    name: Quiosque · Android ${{ matrix.android }} (emulador)
+    needs: quiosque-apk
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # 7.1 é o Android das TV Box mais antigas; a imagem "de TV" é a mais parecida com elas
+          - { android: "7.1", api: 25, target: google_apis, arch: x86, perfil: "" }
+          - { android: "7.1 de TV", api: 25, target: android-tv, arch: x86, perfil: tv_1080p }
+          - { android: "11", api: 30, target: google_apis, arch: x86_64, perfil: "" }
+          - { android: "14", api: 34, target: google_apis, arch: x86_64, perfil: "" }
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Pillow (para o log dizer o que está na tela)
+        run: python -m pip install "pillow>=10,<12"
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: quiosque-apk
+          path: apks
+
+      - name: Aceleração do emulador (KVM)
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Instalar, abrir, escolher como tela inicial, religar o aparelho
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: ${{ matrix.target }}
+          arch: ${{ matrix.arch }}
+          profile: ${{ matrix.perfil }}
+          ram-size: 3072M
+          disk-size: 4096M
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none
+          script: python tests/real/quiosque_no_emulador.py provar --pasta apks --saida provas
+
+      - name: Fotos da tela e registro do Android
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: quiosque-provas-android-${{ matrix.api }}-${{ matrix.target }}
+          path: provas
           if-no-files-found: ignore
           retention-days: 7

@@ -93,6 +93,29 @@ class Ferramentas:
         nome = "apksigner.bat" if os.name == "nt" else "apksigner"
         return any((v / nome).exists() for v in pasta.iterdir())
 
+    def java(self) -> Path | None:
+        """O java do Gerador (para rodar as ferramentas do Android que são feitas em Java)."""
+        jdk = self.jdk()
+        for exe in ("java.exe", "java"):
+            if jdk and (jdk / "bin" / exe).exists():
+                return jdk / "bin" / exe
+        return None
+
+    def build_tools(self, *precisa: str) -> Path | None:
+        """A pasta do build-tools mais novo do Android SDK que tem todos os arquivos de `precisa`
+        (caminhos a partir dela, ex.: "lib/d8.jar"). None se nenhuma versão tem."""
+        pasta = self.sdk / "build-tools"
+        if not pasta.exists():
+            return None
+
+        def ordem(versao: Path):
+            return [int(n) for n in re.findall(r"\d+", versao.name)]
+
+        for versao in sorted((v for v in pasta.iterdir() if v.is_dir()), key=ordem, reverse=True):
+            if all((versao / arquivo).exists() for arquivo in precisa):
+                return versao
+        return None
+
     def pasta_godot(self, motor: str) -> Path:
         return self.base / f"godot-{motor}"
 

@@ -146,6 +146,16 @@ def _modelos_no_pacote() -> int:
         return 0
 
 
+def _quiosque_no_pacote() -> bool:
+    """O complemento do modo quiosque veio com o programa (o .exe tem de trazer)?"""
+    try:
+        from .quiosque import DEX, CLASSE, INICIO, _classe_no_dex
+        dados = DEX.read_bytes()
+        return dados[:4] == b"dex\n" and _classe_no_dex(CLASSE) in dados and _classe_no_dex(INICIO) in dados
+    except Exception:
+        return False
+
+
 class _Autoteste:
     """Abre, confere que a tela carregou de verdade, grava o resultado e fecha."""
 
@@ -162,7 +172,8 @@ class _Autoteste:
     def _gravar(self, dados):
         dados = {"app": NOME, "versao": VERSAO, "janela": getattr(self.nucleo, "janela", ""),
                  "atualizado_de": getattr(self.nucleo, "atualizado_de", ""),
-                 "modelos": _modelos_no_pacote(), "zstd": _abre_zstandard(), **dados}
+                 "modelos": _modelos_no_pacote(), "quiosque": _quiosque_no_pacote(),
+                 "zstd": _abre_zstandard(), **dados}
         try:
             self.arquivo.parent.mkdir(parents=True, exist_ok=True)
             self.arquivo.write_text(json.dumps(dados, ensure_ascii=False, indent=2), encoding="utf-8")

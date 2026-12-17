@@ -109,6 +109,7 @@ jobs:
               elseif ($r.tela.fase -ne $caso.fase) { $falhas += "${jeito}: a tela abriu em '$($r.tela.fase)' e nao em '$($caso.fase)'" }
               elseif (-not $r.tela.fonte) { $falhas += "${jeito}: a fonte do app nao carregou" }
               elseif ($r.modelos -lt 2) { $falhas += "${jeito}: o .exe veio sem os modelos da trava de licenca" }
+              elseif (-not $r.quiosque) { $falhas += "${jeito}: o .exe veio sem o complemento do modo quiosque" }
               elseif (-not $r.zstd) { $falhas += "${jeito}: o .exe nao abre recurso compactado em Zstandard (faltou o zstandard no pacote)" }
               elseif ($r.tela.sobra_largura -gt 0) { $falhas += "${jeito}: a tela passou $($r.tela.sobra_largura) px da largura da janela" }
               else { "OK: $jeito abriu, tela de $($r.tela.largura) x $($r.tela.altura), codigo de saida $($p.ExitCode)" }
@@ -209,7 +210,7 @@ jobs:
           elseif (-not $r.ok) { $falhas += "troca: a tela da versao nova nao carregou ($($r.erro))" }
           elseif ($r.versao -ne $versao) { $falhas += "troca: quem abriu foi a versao '$($r.versao)' e nao a $versao" }
           elseif ($r.atualizado_de -ne "0.0.1") { $falhas += "troca: a versao nova nao sabe de qual veio ('$($r.atualizado_de)')" }
-          elseif ($r.modelos -lt 2) { $falhas += "troca: a versao nova abriu sem os arquivos dela" }
+          elseif ($r.modelos -lt 2 -or -not $r.quiosque) { $falhas += "troca: a versao nova abriu sem os arquivos dela" }
           if ((Get-FileHash $exe -Algorithm SHA256).Hash.ToLower() -ne $sha) { $falhas += "troca: o programa no lugar nao e o novo" }
           if (Restos) { $falhas += "troca: sobrou ao lado do programa: $((Restos) -join ', ')" }
           $sobras = @(Get-ChildItem $baixados -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })

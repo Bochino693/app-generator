@@ -17,6 +17,9 @@ A ordem:
      (o preset do jogo; se ele não traz, o Gerador cria -- presets.py);
   6. roda o Godot para exportar;
   7. DESFAZ os passos do item 5 (sempre, mesmo se der erro);
+  7b. APK de jogo que pede o MODO QUIOSQUE (a TV Box abre direto no jogo): coloca
+      o complemento e assina de novo, com a mesma chave (quiosque.py). Se este PC
+      não tiver como fazer isso, a montagem para no passo 3 -- antes do serial;
   8. confere o arquivo pronto (verificar.py) e registra no site + histórico.
 A chave nunca fica no disco no Godot 4 (vai por variável de ambiente); no
 Godot 3 ela fica no export_presets.cfg só enquanto o Godot roda.
@@ -38,7 +41,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import VERSAO, trava
+from . import VERSAO, quiosque, trava
 from .chaves import (TAMANHO_POOL_PADRAO, chave_do_serial, chave_pool, digital_da_chave, indice_pool, pool_de)
 from .compilar import compilar_template
 from .fonte import descartar_obra, preparar_fonte
@@ -136,7 +139,7 @@ def ler_historico(pastas, limite=500):
 
 class Montador:
     def __init__(self, site, ferramentas, pastas, config, log=print, progresso=None, cancelar=None,
-                 godot_cmd=None, compilar_fn=None, trava_fonte=None, passo=None):
+                 godot_cmd=None, compilar_fn=None, trava_fonte=None, passo=None, quiosque_fn=None):
         self.site = site
         self.fer = ferramentas
         self.p = pastas
@@ -146,6 +149,7 @@ class Montador:
         self.cancelar = cancelar
         self._godot_cmd = godot_cmd  # testes: um "Godot" de mentira
         self._compilar_fn = compilar_fn or compilar_template  # testes: compilação de mentira
+        self._quiosque_fn = quiosque_fn or quiosque.aplicar   # testes: ferramentas do Android de mentira
         self._trava_fonte = trava_fonte  # evita baixar o mesmo código ao mesmo tempo que a sincronização
         self._passo = passo  # a tela acompanha: "pc", "cripto", "serial", "codigo", "montar", "conferir"
         self.ultima_licenca = None  # a máquina desta montagem (para a tela oferecer "tentar de novo")
@@ -290,6 +294,7 @@ class Montador:
         else:
             projeto, commit = preparar_fonte(self.site, v, self.p, self.log, self.progresso, self.cancelar)
         self._conferir_o_codigo(projeto, pedido, avisos)
+        com_quiosque = self._quiosque_do_jogo(projeto, pedido, avisos)
         fonte = (projeto, commit)
 
         # 4. a máquina (serial) -- sem trava não tem: nada é criado no site
@@ -297,7 +302,7 @@ class Montador:
             self.log("SEM A TRAVA DO SERIAL: nenhuma máquina e nenhum serial são criados no site.")
             chave, digital, template = self._resolver_cripto(mestra, "", pedido, motor, plataforma)
             return self._montar_maquina(pedido, None, chave, digital, template, plataforma == "android",
-                                        godot_cmd, avisos, fonte)
+                                        godot_cmd, avisos, fonte, com_quiosque)
         if pedido.nova:
             if not pedido.estabelecimento.strip():
                 raise ErroGerador("Digite o nome do estabelecimento.")
@@ -321,7 +326,7 @@ class Montador:
             else:
                 chave, digital, template, template_so_arm = "", "", template_oficial, False
             return self._montar_maquina(pedido, lic, chave, digital, template, template_so_arm, godot_cmd, avisos,
-                                        fonte)
+                                        fonte, com_quiosque)
         except ErroGerador as exc:
             if pedido.nova:
                 ref = f"Nº {int(numero):04d}" if numero else f"serial {serial}"
@@ -358,8 +363,30 @@ class Montador:
                           f"({_alguns(nao_lidos, 3)}) para ver se têm código escrito dentro deles. O Godot "
                           f"{motor} só criptografa os arquivos .gd.")
 
+    def _quiosque_do_jogo(self, projeto: Path, pedido, avisos: list) -> bool:
+        """Este APK leva o MODO QUIOSQUE? Leva se o código do jogo pede (chama o "LazerQuiosque").
+
+        Roda ANTES do serial: se o jogo pede e este PC não tem como colocar, a montagem para aqui --
+        um APK sem o quiosque que o jogo espera ligaria a TV Box na tela de fábrica, e ninguém veria
+        o motivo."""
+        motor = pedido.variante["motor"]
+        if pedido.variante["plataforma"] != "android" or not quiosque.jogo_pede(projeto):
+            return False
+        if not motor.startswith("3."):
+            avisos.append(f"Este jogo pede o modo quiosque (a TV Box abrir direto no jogo), mas o Gerador só "
+                          f"sabe colocá-lo em jogo do Godot 3: este APK (Godot {motor}) sai SEM ele.")
+            return False
+        self.log("Este jogo pede o modo quiosque (a TV Box abre direto no jogo): ele entra no APK.")
+        if self._quiosque_fn is quiosque.aplicar:
+            falta = quiosque.o_que_falta(self.fer)
+            if falta:
+                raise ErroGerador("Este jogo pede o modo quiosque (a TV Box abrir direto no jogo) e falta neste PC "
+                                  "para colocá-lo no APK: " + ", ".join(falta) + ". Abra “Este PC”, deixe o "
+                                  "Gerador baixar o que falta e gere de novo. Nada foi gerado.")
+        return True
+
     def _montar_maquina(self, pedido, lic, chave, digital, template, template_so_arm, godot_cmd, avisos,
-                        fonte) -> Resultado:
+                        fonte, com_quiosque: bool = False) -> Resultado:
         v = pedido.variante
         motor, plataforma = v["motor"], v["plataforma"]
         sem_trava = lic is None
@@ -494,9 +521,24 @@ class Montador:
                          ". O código deste jogo será baixado de novo na próxima montagem.")
                 descartar_obra(projeto)
 
+        # o assinador do Android deixa um ".idsig" ao lado do APK (só serve para instalar pelo cabo, em
+        # pedaços): não vai para a pasta de quem usa o Gerador
+        temporario.with_name(temporario.name + ".idsig").unlink(missing_ok=True)
+
+        # 7b. o modo quiosque (só no APK de jogo que pede): complemento + assinatura de novo
+        if com_quiosque:
+            self._etapa("Colocando o modo quiosque (a TV Box abre direto no jogo)")
+            try:
+                self._quiosque_fn(temporario, self.fer, self.config.senha_da_assinatura(), log=self.log,
+                                  cancelar=self.cancelar)
+            except (ErroGerador, Cancelado):
+                temporario.unlink(missing_ok=True)   # não entregar um APK pela metade
+                raise
+
         # 8. confere e registra
         self._etapa("Conferindo o arquivo pronto", "conferir")
-        rel = verificar(temporario, plataforma, motor, bool(chave), hash_hex, sal, chave, sem_trava=sem_trava)
+        rel = verificar(temporario, plataforma, motor, bool(chave), hash_hex, sal, chave, sem_trava=sem_trava,
+                        quiosque=com_quiosque)
         self.log(rel.texto())
         if not rel.ok:
             ruim = destino.with_name(destino.stem + ".REPROVADO" + destino.suffix)

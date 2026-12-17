@@ -34,6 +34,7 @@ import zlib
 from pathlib import Path
 
 from . import aes
+from .quiosque import faltas_no_apk as faltas_do_quiosque
 
 CABECALHO_SCRIPT_ABERTO = (b"GDSC", b"extends", b"\xef\xbb\xbfextends")
 MARCA_CIFRADO_GODOT4 = b"GDEC"  # FileAccessEncrypted do Godot 4, quando gravado com a marca
@@ -82,6 +83,9 @@ MOTOR_SEM_BLINDAGEM = ("O motor deste {tipo} é de ANTES da blindagem: um arquiv
                        "mande o log da pasta “logs”.")
 
 MOTOR_OK = "Motor do jogo com a chave desta máquina (ele abre o que foi criptografado)."
+QUIOSQUE_OK = "Modo quiosque dentro do APK: o jogo pode ser a tela inicial da TV Box (abrir sozinho ao ligar)."
+QUIOSQUE_FALTANDO = ("O jogo pede o MODO QUIOSQUE, mas ele NÃO está inteiro dentro do APK ({faltas}). A TV Box "
+                     "não abriria direto no jogo.")
 MOTOR_ERRADO = ("O motor deste {tipo} NÃO carrega a chave desta máquina: o jogo NÃO ABRIRIA (o Godot avisa "
                 "“Couldn't load project data”). O motor criptografado deste PC foi compilado com outra chave -- "
                 "gere de novo (o Gerador recompila o motor sozinho); se repetir, mande o log da pasta “logs”.")
@@ -472,7 +476,7 @@ def _conferir_sem_trava(rel, tipo: str, sobras, registrada: bool):
 
 
 def verificar_apk(caminho: Path, motor: str, cripto: bool, hash_hex: str, sal: str, chave: str = "",
-                  sem_trava: bool = False) -> Relatorio:
+                  sem_trava: bool = False, quiosque: bool = False) -> Relatorio:
     rel = Relatorio()
     try:
         zf = zipfile.ZipFile(caminho)
@@ -510,6 +514,12 @@ def verificar_apk(caminho: Path, motor: str, cripto: bool, hash_hex: str, sal: s
             rel.erros.append("O APK não tem AndroidManifest.xml.")
         if not any(n.startswith("META-INF/") for n in nomes):
             rel.avisos.append("O APK parece não estar assinado (sem META-INF/).")
+        if quiosque:  # o jogo pede o modo quiosque: ele tem que estar inteiro no APK
+            faltas = faltas_do_quiosque(zf)
+            if faltas:
+                rel.erros.append(QUIOSQUE_FALTANDO.format(faltas="; ".join(faltas)))
+            else:
+                rel.ok_itens.append(QUIOSQUE_OK)
 
         padroes = set() if sem_trava else _padroes(hash_hex, sal)  # sem trava não há serial para vazar
         agulha = _chave_em_bytes(chave) if cripto else None
@@ -844,10 +854,11 @@ def verificar_exe(caminho: Path, motor: str, cripto: bool, hash_hex: str, sal: s
 
 
 def verificar(caminho: Path, plataforma: str, motor: str, cripto: bool, hash_hex: str, sal: str,
-              chave: str = "", sem_trava: bool = False) -> Relatorio:
+              chave: str = "", sem_trava: bool = False, quiosque: bool = False) -> Relatorio:
     """`chave` (64 hexadecimais) é a da máquina: com ela a conferência abre o que o Godot 4 criptografou.
 
-    `sem_trava`: a montagem foi pedida SEM a trava do serial (aí `hash_hex` e `sal` não valem nada)."""
+    `sem_trava`: a montagem foi pedida SEM a trava do serial (aí `hash_hex` e `sal` não valem nada).
+    `quiosque`: o jogo pede o modo quiosque (só APK): o complemento tem que estar inteiro lá dentro."""
     if plataforma == "android":
-        return verificar_apk(caminho, motor, cripto, hash_hex, sal, chave, sem_trava)
+        return verificar_apk(caminho, motor, cripto, hash_hex, sal, chave, sem_trava, quiosque)
     return verificar_exe(caminho, motor, cripto, hash_hex, sal, chave, sem_trava)
