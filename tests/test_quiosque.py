@@ -184,14 +184,25 @@ class TestManifestoDoQuiosque(unittest.TestCase):
                 (2, "meta-data", {"android:name": "org.godotengine.plugin.v1.LazerQuiosque",
                                   "android:value": "br.com.lazersport.kids.Quiosque"}),
                 # a tela da tecla Home entra DESLIGADA: o jogo liga quando abre e pede o quiosque
+                # ...e com a afinidade de tarefa VAZIA, para o Android não a confundir com o jogo
                 (2, "activity", {"android:theme": Referencia(0x01030055), "android:name": "br.com.lazersport.kids.Inicio",
-                                 "android:enabled": False, "android:exported": True,
+                                 "android:enabled": False, "android:exported": True, "android:taskAffinity": "",
                                  "android:excludeFromRecents": True}),
                 (3, "intent-filter", {}),
                 (4, "action", {"android:name": "android.intent.action.MAIN"}),
                 (4, "category", {"android:name": "android.intent.category.HOME"}),
                 (4, "category", {"android:name": "android.intent.category.DEFAULT"}),
             ])
+
+    def test_a_tela_de_entrada_nao_divide_a_tarefa_com_o_jogo(self):
+        """Com a mesma afinidade do jogo, o Android 8 a 11 descarta a abertura do jogo ao ligar o aparelho
+        (visto no emulador do Android 11): a tela de entrada sai com a afinidade vazia e a do jogo não muda."""
+        for original in (EXPORTADO, MODELO):
+            x = Axml(quiosque.mudar_manifesto(original))
+            app = x.filhos(x.raiz(), "application")[0]
+            telas = {x.atributo(t, "name"): x.atributo(t, "taskAffinity") for t in x.filhos(app, "activity")}
+            self.assertEqual(telas["br.com.lazersport.kids.Inicio"], "")
+            self.assertIsNone(telas["com.godot.game.GodotApp"])   # a do jogo fica a de fábrica (o pacote)
 
     def test_a_marca_da_tv_entra_no_filtro_da_tela_do_jogo(self):
         x = Axml(quiosque.mudar_manifesto(EXPORTADO))
@@ -302,6 +313,25 @@ class TestComplementoPronto(unittest.TestCase):
     def test_a_tela_da_tecla_home_e_uma_tela_do_android(self):
         self.assertIn(("onCreate", "(Landroid/os/Bundle;)V"), self.definidas["Lbr/com/lazersport/kids/Inicio;"])
         self.assertIn(("<init>", "()V"), self.definidas["Lbr/com/lazersport/kids/Inicio;"])   # o Android cria
+
+    def test_a_tecla_home_nunca_abre_uma_segunda_copia_do_jogo(self):
+        """Até o Android 11 a tela do Godot é uma tela comum: um pedido diferente do que abriu o jogo faz o
+        Android abrir OUTRA por cima, e o Godot cai (visto no emulador do Android 7.1). A abertura é a de
+        uma lista de apps comum, com SINGLE_TOP, e sem o RESET_TASK_IF_NEEDED que fazia o Android 11
+        descartar o pedido."""
+        raiz = Path(quiosque.__file__).resolve().parents[1] / "ferramentas_dev"
+        if not raiz.is_dir():
+            self.skipTest("o Gerador empacotado não leva os fontes")
+        fonte = next((raiz / "quiosque" / "src").rglob("Inicio.java")).read_text(encoding="utf-8")
+        abrir = fonte[fonte.index("private void abrirOJogo()"):fonte.index("private boolean jogoNaoAbre()")]
+        self.assertIn("Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP", abrir)
+        self.assertNotIn("RESET_TASK_IF_NEEDED", abrir)
+        self.assertIn("new Intent(Intent.ACTION_MAIN)", abrir)
+        self.assertIn("addCategory(Intent.CATEGORY_LAUNCHER)", abrir)
+        self.assertNotIn("startActivity(achado)", abrir)   # o pedido pronto do Android leva o pacote junto
+        # ...e o complemento pronto foi compilado DESTE fonte: usa só o que ele usa do Intent
+        usados = {m for m, _ in self.mencionadas.get("Landroid/content/Intent;", set())}
+        self.assertLessEqual({"addCategory", "setComponent", "getComponent", "addFlags", "setClassName"}, usados)
 
     def test_os_fontes_estao_no_repositorio(self):
         raiz = Path(quiosque.__file__).resolve().parents[1] / "ferramentas_dev"
@@ -523,6 +553,16 @@ class TestAplicar(CasoComFerramentas):
         with zipfile.ZipFile(apk_exportado(self.tmp / "sem.apk")) as z:
             faltas = quiosque.faltas_no_apk(z)
         self.assertEqual(len(faltas), 4)   # complemento no manifesto, tela da Home, marca da TV, código Java
+        # a tela de entrada com a afinidade do jogo (como era antes da correção) também é falta
+        x = Axml(quiosque.mudar_manifesto(EXPORTADO))
+        app = x.filhos(x.raiz(), "application")[0]
+        tela = [t for t in x.filhos(app, "activity") if x.atributo(t, "name") == quiosque.INICIO][0]
+        x.nos[tela].atributos = [at for at in x.nos[tela].atributos if x.palavras[at.nome] != "taskAffinity"]
+        with zipfile.ZipFile(apk_exportado(self.tmp / "afim.apk", manifesto=x.bytes())) as z:
+            faltas = quiosque.faltas_no_apk(z)
+        self.assertEqual([f for f in faltas if "divide a tarefa" in f],
+                         ["a tela de entrada divide a tarefa com o jogo (no Android 8 a 11 o jogo "
+                          "não abriria sozinho ao ligar)"])
         apk = apk_exportado(self.tmp / "com.apk")
         self.aplicar(apk)
         with zipfile.ZipFile(apk) as z:

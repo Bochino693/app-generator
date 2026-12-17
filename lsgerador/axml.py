@@ -32,6 +32,7 @@ ATRIBUTOS = {
     "name": 0x01010003,
     "enabled": 0x0101000E,
     "exported": 0x01010010,
+    "taskAffinity": 0x01010012,
     "excludeFromRecents": 0x01010017,
     "launchMode": 0x0101001D,
     "value": 0x01010024,

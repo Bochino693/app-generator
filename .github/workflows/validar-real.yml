@@ -163,6 +163,7 @@ jobs:
           # 7.1 é o Android das TV Box mais antigas; a imagem "de TV" é a mais parecida com elas
           - { android: "7.1", api: 25, target: google_apis, arch: x86, perfil: "" }
           - { android: "7.1 de TV", api: 25, target: android-tv, arch: x86, perfil: tv_1080p }
+          - { android: "9", api: 28, target: google_apis, arch: x86_64, perfil: "" }
           - { android: "11", api: 30, target: google_apis, arch: x86_64, perfil: "" }
           - { android: "14", api: 34, target: google_apis, arch: x86_64, perfil: "" }
     env:

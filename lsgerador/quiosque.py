@@ -131,8 +131,12 @@ def mudar_manifesto(dados: bytes) -> bytes:
         if _entrada_do_complemento(x, app) is None:
             x.por_elemento(app, "meta-data", {"name": META, "value": CLASSE})
         if _tela_de_inicio(x, app) is None:
+            # taskAffinity vazia: a tela de entrada NÃO divide a tarefa com o jogo. Com a mesma afinidade,
+            # o Android 8 a 11 confunde as duas ao ligar o aparelho e descarta a abertura do jogo (visto
+            # no emulador do Android 11: a TV Box ficava na tela de fábrica).
             tela = x.por_elemento(app, "activity", {"name": INICIO, "enabled": False, "exported": True,
-                                                    "excludeFromRecents": True, "theme": _TEMA_SEM_TELA})
+                                                    "excludeFromRecents": True, "theme": _TEMA_SEM_TELA,
+                                                    "taskAffinity": ""})
             filtro = x.por_elemento(tela, "intent-filter")
             x.por_elemento(filtro, "action", {"name": _PRINCIPAL})
             x.por_elemento(filtro, "category", {"name": _TECLA_HOME})
@@ -176,6 +180,9 @@ def faltas_no_apk(zf: zipfile.ZipFile) -> list:
                 completo = completo or (_PRINCIPAL in acoes and {_TECLA_HOME, _PADRAO} <= categorias)
             if not completo or x.atributo(tela, "exported") is not True:
                 faltas.append("a tela de entrada não atende a tecla Home")
+            if x.atributo(tela, "taskAffinity") != "":
+                faltas.append("a tela de entrada divide a tarefa com o jogo (no Android 8 a 11 o jogo "
+                              "não abriria sozinho ao ligar)")
         if _LISTA_DA_TV not in _tela_principal(x, app)[1]:
             faltas.append("o jogo não aparece no início das caixas com Android TV")
     except (KeyError, ErroAxml) as exc:
