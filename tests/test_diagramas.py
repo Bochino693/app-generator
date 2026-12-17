@@ -12,6 +12,7 @@ from pathlib import Path
 from ajuda import CasoComPasta
 
 from lsgerador import desenho
+from lsgerador.config import Pastas
 from lsgerador.diagramas import (CREDITO, LIVRE, Diagramas, eh_programa_python, ler_controles, ler_programa_python,
                                  ler_sketch, tem_cancela, titulo_legivel, varrer)
 from lsgerador.fonte import MARCA_OK
@@ -894,6 +895,22 @@ class TestTexto(CasoDiagramas):
         r = self.d.texto(j["outros"][0]["id"])
         self.assertEqual((r["arquivo"], r["markdown"], r["imagens"]), ("LIGACAO.txt", False, {}))
         self.assertEqual(r["texto"], "Ligação do botão: ![x](MONTAGEM.png)")
+
+    def test_pasta_do_gerador_alcancada_por_outro_caminho_usa_os_mesmos_ids(self):
+        """No Windows a pasta chega com nome curto (RUNNER~1) ou por atalho: a figura é a mesma da página."""
+        de_verdade = self.tmp / "gerador-de-verdade"
+        de_verdade.mkdir()
+        atalho = self.tmp / "gerador-atalho"
+        try:
+            atalho.symlink_to(de_verdade, target_is_directory=True)
+        except (OSError, NotImplementedError):
+            self.skipTest("este sistema não deixa criar atalho")
+        self.pastas = Pastas(atalho).criar()
+        self.d = Diagramas(self.pastas)
+        j = self.kids()
+        r = self.d.texto(j["outros"][0]["id"])
+        self.assertEqual(r["imagens"], {"montagem/MONTAGEM.png": j["desenhos"][0]["id"],
+                                        "montagem/MONTAGEM_ZERO_DELAY.png": j["desenhos"][1]["id"]})
 
     def test_quebra_de_linha_do_windows_chega_como_uma_so(self):
         j = self.kids()

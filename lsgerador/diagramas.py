@@ -736,6 +736,26 @@ class Diagramas:
         self._arquivos[ident] = caminho
         return ident
 
+    def _id_conhecido(self, real: Path):
+        """O id que a página já usa para este arquivo (None se a varredura não o listou).
+
+        A varredura guarda o caminho como andou por ele; `real` vem resolvido.
+        No Windows os dois escritos diferem (nome curto "RUNNER~1", atalho de
+        pasta), por isso a comparação é pelo caminho resolvido.
+        """
+        for ident, caminho in self._arquivos.items():
+            if caminho == real:
+                return ident
+        for ident, caminho in self._arquivos.items():
+            if caminho.name.lower() != real.name.lower():
+                continue
+            try:
+                if caminho.resolve() == real:
+                    return ident
+            except OSError:
+                continue
+        return None
+
     def caminho(self, ident: str):
         """O arquivo de um id (None se a varredura não o conhece ou ele saiu das pastas do Gerador)."""
         with self._trava:
@@ -799,8 +819,7 @@ class Diagramas:
                     continue
                 if cabe and real.suffix.lower() in IMAGENS:
                     with self._trava:
-                        conhecido = next((i for i, c in self._arquivos.items() if c == real), None)
-                        imagens[alvo] = conhecido or self._registrar(real)
+                        imagens[alvo] = self._id_conhecido(real) or self._registrar(real)
         return {"arquivo": caminho.name, "markdown": markdown, "texto": texto, "imagens": imagens}
 
     # ---------------------------------------------------------------- varredura (com memória)
