@@ -152,7 +152,9 @@ def arquivos_do_projeto(projeto: Path) -> list:
         pastas[:] = [p for p in pastas if not p.startswith(".") and not os.path.exists(os.path.join(raiz, p, ".gdignore"))]
         for nome in arquivos:
             achados.append((Path(raiz) / nome).relative_to(projeto))
-    return sorted(achados)
+    # pela escrita do caminho, e não pelo jeito de cada sistema (o Windows ignora maiúsculas): a mesma
+    # ordem em qualquer PC
+    return sorted(achados, key=lambda r: r.as_posix())
 
 
 def scripts_embutidos(projeto: Path, limite: int = 20, nao_lidos: list | None = None) -> list:
