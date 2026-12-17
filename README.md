@@ -196,6 +196,53 @@ montagem** do jogo (`MONTAGEM.md`, ou um `.txt`/`.md` de ligação) abrem
 **dentro do Gerador**, com as tabelas e os desenhos, sem depender de
 programa nenhum do Windows.
 
+### Modo quiosque: a TV Box abre direto no jogo
+
+Os jogos da linha Kids têm, nas configurações do operador, a opção
+**QUIOSQUE (TV BOX)**: com ela ligada o jogo vira a **tela inicial** da
+caixa — abre sozinho quando ela liga, a tecla Home volta para o jogo e o
+Voltar não fecha. Para isso o APK precisa de uma peça Android que a
+exportação do Godot não coloca. **O Gerador coloca sozinho**: quando o código
+do jogo pede o quiosque, o APK já sai com ele. Não há nada para marcar na
+tela; a conferência no fim da montagem diz *“Modo quiosque dentro do APK”*.
+
+Na TV Box, depois de instalar:
+
+1. Abra o jogo uma vez pela lista de apps (e ative o serial, como sempre).
+   O quiosque vem ligado de fábrica nas configurações do jogo.
+2. Escolha o jogo como tela inicial:
+   - **Android até o 9** (as TV Box mais comuns): aperte a tecla **Home** —
+     a caixa pergunta qual tela inicial usar → escolha o jogo → **Sempre**.
+   - **Android 10 ou mais novo**: a tecla Home não pergunta. Entre nas
+     configurações do jogo e saia com QUIOSQUE em **SIM** (o jogo abre a
+     pergunta do Android), ou escolha nas configurações do aparelho, em
+     *Apps → Apps padrão → App de início*.
+3. Pronto: ao ligar a caixa, o jogo abre sozinho; a tecla Home volta para o
+   jogo que já está aberto (não reinicia a partida) e o Voltar não fecha.
+
+Para a caixa voltar ao normal: configurações do jogo → **QUIOSQUE → NÃO**.
+
+O que mais vale saber:
+
+- **Antes de o jogo ser aberto pela primeira vez, nada muda na caixa.** Ele
+  só se oferece como tela inicial depois de aberto com o quiosque ligado.
+- **Saída de emergência.** Se o jogo cair logo ao abrir cinco vezes
+  seguidas, o quiosque se desliga sozinho e a caixa volta para a tela de
+  fábrica — ela não fica presa. Abrindo o jogo de novo, ele volta a se
+  oferecer.
+- **Android TV “de fábrica”** (as caixas com a tela inicial da Google) não
+  deixa nenhum app trocar a tela inicial. Nelas o jogo aparece na lista de
+  apps de TV e abre normalmente, mas **não sozinho ao ligar**. Nas TV Box
+  comuns (com o Android “de tablet”) a escolha funciona.
+- O passo é feito depois da exportação, e o Gerador **assina o APK de novo
+  com a mesma chave** dele: a regra para atualizar um jogo já instalado
+  continua a de sempre (veja “APK: atualizar um jogo já instalado”).
+- Só em jogo do **Godot 3**. Jogo do Godot 4 que pedir o quiosque sai sem
+  ele, com aviso.
+- Se faltar no PC alguma ferramenta do Android para esse passo, o Gerador
+  avisa **antes de criar o serial** e não gera nada (abra **Este PC** para
+  ele baixar o que falta). Se o passo falhar no meio, nenhum APK é entregue.
+
 ### O Gerador se atualiza sozinho
 
 A versão aparece ao lado do nome, no canto de cima, e na página **Este PC**.
@@ -470,6 +517,10 @@ as cenas binárias compactadas do Godot 3 para procurar código embutido — o
 - `diagramas.py` e `desenho.py` — os diagramas de montagem, lidos do código
   dos jogos, e as pranchas desenhadas no padrão da casa.
 - `capas.py` — a foto de cada jogo na tela, tirada do código já baixado.
+- `quiosque.py` e `axml.py` — o modo quiosque no APK: as entradas no
+  `AndroidManifest.xml` binário (lido e regravado em Python puro), o
+  complemento `modelos/quiosque.dex` junto do código Java do motor (`d8`), o
+  alinhamento e a assinatura de novo.
 - `web/` — a tela (HTML/CSS/JS, com as fontes e imagens junto).
 - `janela.py` — mostra a tela numa janela própria (WebView2; se não houver,
   o Edge em modo aplicativo).
@@ -515,10 +566,48 @@ como jogo que não abre. Nos alvos do Godot 3.6 monta também os quatro jogos
 da linha Kids direto do GitHub. No fim monta os dois mini-jogos **sem trava**
 (nada é criado no “site”, nenhum pedaço da trava dentro, código
 criptografado; no Windows o jogo abre direto) e depois monta de novo do
-jeito normal, provando que a trava voltou. A entrada `cache: nao` compila do zero, sem
+jeito normal, provando que a trava voltou. Nos Kids confere também o modo
+quiosque dentro do APK (manifesto, código Java, alinhamento, assinatura e a
+marca de app de TV). A entrada `cache: nao` compila do zero, sem
 o cache de compilação, como no PC de quem usa o Gerador (demora bem mais).
 Use depois de mexer em `compilar.py`, `montar.py`, `verificar.py` ou nos
 modelos da trava.
+
+**O complemento do quiosque.** A peça Android do modo quiosque é Java, e
+mora em `ferramentas_dev/quiosque/src` (`Quiosque.java`, o que o jogo chama;
+`Inicio.java`, a tela que atende a tecla Home e abre o jogo; `Papel.java`, a
+pergunta “usar como tela inicial?” do Android 10 em diante). O Gerador não
+compila Java: leva pronto o `lsgerador/modelos/quiosque.dex`. Mexeu no Java,
+compile e grave o `.dex` junto:
+
+```bash
+python ferramentas_dev/compilar_quiosque.py --android-jar <SDK>/platforms/android-35/android.jar --d8-jar <SDK>/build-tools/<versão>/lib/d8.jar
+```
+
+O jogo “pede” o quiosque quando algum `.gd` que o Godot enxerga traz
+`"LazerQuiosque"` — é o `Engine.get_singleton("LazerQuiosque")`, com
+`definir(ligado)`, `e_inicio()` e `escolher_inicio()`. Dois cuidados do
+complemento vieram de defeitos vistos no emulador, e os testes guardam os
+dois: a tela de entrada sai com a **afinidade de tarefa vazia** e abre o
+jogo com o pedido de uma lista de apps comum, com **`SINGLE_TOP`** e sem
+`RESET_TASK_IF_NEEDED`. Com a afinidade igual à do jogo e o pedido antigo, o
+Android 11 descartava a abertura do jogo ao ligar o aparelho; e no Android
+7.1 e 9 a tecla Home abria uma segunda tela do jogo por cima da primeira, e
+o Godot caía.
+
+**Quiosque num Android de verdade.** O alvo `quiosque` do `validar-real.yml`
+monta o Speed Kids com o Gerador (num Linux, com o Godot oficial), confere o
+APK com as ferramentas do Android e o instala em **emuladores do Android
+7.1, 7.1 de TV, 9, 11 e 14**. Em cada um faz o que o operador faz
+(`tests/real/quiosque_no_emulador.py`): abre o jogo, escolhe a tela inicial
+— pela pergunta do próprio Android quando ela aparece —, aperta Home e
+Voltar, fecha o jogo à força, **religa o aparelho** e confere que ele abre
+direto no jogo, com uma única tela do jogo aberta e sem queda; depois
+derruba o jogo várias vezes seguidas para ver a saída de emergência soltar
+o aparelho. No Android 11 e 14 o emulador traduz ARM e roda o APK
+**exatamente como o Gerador entrega**; nos outros roda o mesmo APK com o
+motor x86 do modelo oficial ao lado. Use depois de mexer em `quiosque.py`,
+`axml.py` ou no Java do complemento.
 
 Mudou algo que quebra a conversa com o site? Suba também o
 `VERSAO_MINIMA_APP` em `core/api/gerador_views.py`: o Gerador antigo deixa

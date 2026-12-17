@@ -131,9 +131,10 @@ def mudar_manifesto(dados: bytes) -> bytes:
         if _entrada_do_complemento(x, app) is None:
             x.por_elemento(app, "meta-data", {"name": META, "value": CLASSE})
         if _tela_de_inicio(x, app) is None:
-            # taskAffinity vazia: a tela de entrada NÃO divide a tarefa com o jogo. Com a mesma afinidade,
-            # o Android 8 a 11 confunde as duas ao ligar o aparelho e descarta a abertura do jogo (visto
-            # no emulador do Android 11: a TV Box ficava na tela de fábrica).
+            # taskAffinity vazia: a tela de entrada NÃO divide a tarefa com o jogo. No emulador do Android 11,
+            # com a afinidade igual à do jogo (e o pedido antigo da tela de entrada), a abertura do jogo era
+            # descartada ao ligar o aparelho, e ele ficava na tela de fábrica. Pelo código do Android, do 8
+            # ao 11 ele toma a tarefa da tela de entrada pela do jogo quando as duas têm a mesma afinidade.
             tela = x.por_elemento(app, "activity", {"name": INICIO, "enabled": False, "exported": True,
                                                     "excludeFromRecents": True, "theme": _TEMA_SEM_TELA,
                                                     "taskAffinity": ""})

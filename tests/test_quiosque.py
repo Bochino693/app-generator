@@ -195,8 +195,8 @@ class TestManifestoDoQuiosque(unittest.TestCase):
             ])
 
     def test_a_tela_de_entrada_nao_divide_a_tarefa_com_o_jogo(self):
-        """Com a mesma afinidade do jogo, o Android 8 a 11 descarta a abertura do jogo ao ligar o aparelho
-        (visto no emulador do Android 11): a tela de entrada sai com a afinidade vazia e a do jogo não muda."""
+        """No emulador do Android 11, com a afinidade igual à do jogo (e o pedido antigo), a abertura do jogo
+        era descartada ao ligar o aparelho: a tela de entrada sai com a afinidade vazia e a do jogo não muda."""
         for original in (EXPORTADO, MODELO):
             x = Axml(quiosque.mudar_manifesto(original))
             app = x.filhos(x.raiz(), "application")[0]
@@ -316,9 +316,9 @@ class TestComplementoPronto(unittest.TestCase):
 
     def test_a_tecla_home_nunca_abre_uma_segunda_copia_do_jogo(self):
         """Até o Android 11 a tela do Godot é uma tela comum: um pedido diferente do que abriu o jogo faz o
-        Android abrir OUTRA por cima, e o Godot cai (visto no emulador do Android 7.1). A abertura é a de
-        uma lista de apps comum, com SINGLE_TOP, e sem o RESET_TASK_IF_NEEDED que fazia o Android 11
-        descartar o pedido."""
+        Android abrir OUTRA por cima, e o Godot cai (visto nos emuladores do Android 7.1 e 9). A abertura é
+        a de uma lista de apps comum, com SINGLE_TOP, e sem o RESET_TASK_IF_NEEDED do pedido antigo (que,
+        com a afinidade igual à do jogo, o Android 11 descartava)."""
         raiz = Path(quiosque.__file__).resolve().parents[1] / "ferramentas_dev"
         if not raiz.is_dir():
             self.skipTest("o Gerador empacotado não leva os fontes")

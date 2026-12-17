@@ -342,11 +342,25 @@ class Aparelho:
                    or ("GodotPluginRegistry" in linha or "LazerQuiosque" in linha)]
         return achadas[-maximo:]
 
-    def copias_do_jogo(self) -> int:
-        """Quantas telas do jogo o Android tem abertas (tem que ser UMA: o Godot não aguenta duas)."""
+    def copias_do_jogo(self) -> tuple:
+        """(quantas telas do jogo estão ABERTAS, as linhas do Android que falam delas).
+
+        Conta só o histórico das tarefas vivas ("Hist #n"): fora dele o Android 14 ainda cita telas que já
+        fecharam. -1 = este Android escreve a lista de outro jeito e não deu para contar."""
         texto = sh("dumpsys", "activity", "activities")
-        return len(set(re.findall(r"ActivityRecord\{(\w+) \S+ " + re.escape(self.pacote) + r"/com\.godot\.game\.GodotApp",
-                                  texto)))
+        do_jogo = re.escape(self.pacote) + r"/com\.godot\.game\.GodotApp"
+        linhas = [linha.strip()[:200] for linha in texto.splitlines() if re.search(do_jogo, linha)]
+        vivas = set(re.findall(r"Hist\s+#\d+: ActivityRecord\{(\w+) \S+ " + do_jogo, texto))
+        if not vivas and not re.search(r"Hist\s+#\d+: ActivityRecord\{", texto):
+            return -1, linhas
+        return len(vivas), linhas
+
+    def telas_criadas(self, passo: str) -> tuple:
+        """Desde a marca `passo`: (telas do jogo que o Android CRIOU, pedidos que ele ENTREGOU ao jogo aberto)."""
+        rastro = self.rastro(passo, 400)
+        criadas = sum(1 for linha in rastro if "m_create_activity" in linha and "com.godot.game.GodotApp" in linha)
+        entregues = sum(1 for linha in rastro if "m_new_intent" in linha and "com.godot.game.GodotApp" in linha)
+        return criadas, entregues
 
     def janela(self) -> list:
         """O que está escrito na tela agora: [(texto, id, (x, y) do meio, ligado)] (vazio se não deu para ler)."""
@@ -412,9 +426,16 @@ def provar_um(apk: Path, pacote: str, provas: Path, rotulo: str, titulo: str = "
             log("      · " + linha)
 
     def uma_copia(quando: str) -> bool:
-        copias = a.copias_do_jogo()
-        return conferir(copias == 1, f"o Android tem UMA tela do jogo aberta, não duas ({quando})",
-                        f"{copias} telas do jogo")
+        copias, linhas = a.copias_do_jogo()
+        if copias < 0:
+            log(f"   (não deu para contar as telas do jogo neste Android: {quando})")
+            return True
+        certo = conferir(copias == 1, f"o Android tem UMA tela do jogo aberta, não duas ({quando})",
+                         f"{copias} telas do jogo")
+        if not certo:
+            for linha in linhas[:14]:
+                log("      > " + linha)
+        return certo
 
     def conferir(certo, frase, detalhe=""):
         log(f"   {'✔' if certo else '✘'} {frase}" + (f"  [{detalhe}]" if detalhe and not certo else ""))
@@ -530,6 +551,10 @@ def provar_um(apk: Path, pacote: str, provas: Path, rotulo: str, titulo: str = "
     conferir(a.pid() == pid and a.jogo_na_frente(), "apertar Home de novo não muda nada",
              f"na frente: {a.na_frente()}; processo {pid} → {a.pid() or 'nenhum'}")
     uma_copia("depois de duas teclas Home")
+    criadas, entregues = a.telas_criadas("passo5")
+    conferir(criadas == 0 and entregues >= 1,
+             "o Android ENTREGOU a tecla Home ao jogo aberto, sem criar outra tela do jogo",
+             f"{criadas} tela(s) criada(s), {entregues} pedido(s) entregue(s)")
     sem_queda("depois da tecla Home")
     mostrar_rastro("passo5", 16)
 
@@ -566,7 +591,10 @@ def provar_um(apk: Path, pacote: str, provas: Path, rotulo: str, titulo: str = "
              "30 segundos depois o jogo continua aberto e o quiosque ligado", f"na frente: {a.na_frente()}")
     uma_copia("depois de religar")
     sem_queda("depois de religar")
-    mostrar_rastro("(o aparelho acabou de ligar: o registro começa do zero)", 16)
+    criadas = a.telas_criadas("(o aparelho acabou de ligar: o registro começa do zero)")[0]
+    log(f"   desde que o aparelho ligou, o Android abriu o jogo {criadas} vez(es)"
+        + (" (o jogo fechou no meio da partida do aparelho e a tela de entrada o abriu de novo)" if criadas > 1 else ""))
+    mostrar_rastro("(o aparelho acabou de ligar: o registro começa do zero)", 44)
     log("   foto depois de religar: " + a.foto(f"{rotulo}-2-religado"))
 
     log("9. Saída de emergência: o jogo caindo logo depois de abrir, várias vezes seguidas")
@@ -602,16 +630,19 @@ def provar_um(apk: Path, pacote: str, provas: Path, rotulo: str, titulo: str = "
         # o que a tela de entrada usava antes da correção) faz o Android abrir OUTRA tela do jogo por cima.
         log("11. Contraprova: o pedido que a tela de entrada NÃO usa mais")
         a.marcar("passo11")
-        antes = a.copias_do_jogo()
+        antes = a.copias_do_jogo()[0]
         sh("am", "start", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER",
            "-n", f"{pacote}/com.godot.game.GodotApp", "-p", pacote, "-f", "0x10200000")
         time.sleep(12)
-        depois = a.copias_do_jogo()
+        depois = a.copias_do_jogo()[0]
         caiu = a.mostrar_quedas("na contraprova: é o defeito que a correção evita")
-        log(f"   telas do jogo abertas: {antes} antes, {depois} depois do pedido antigo"
-            + ("; e o jogo CAIU" if caiu else "; o jogo não caiu desta vez")
-            + (" -- o pedido antigo abre mesmo uma segunda tela do jogo neste Android" if depois > antes or caiu
-               else " -- neste Android o pedido antigo não abriu uma segunda tela"))
+        criou = a.telas_criadas("passo11")[0] > 0
+        if criou or depois > antes:
+            log("   com o pedido antigo o Android CRIOU outra tela do jogo por cima da que estava aberta"
+                + ("; e o jogo CAIU (é a queda que a correção evita)" if caiu else "; o jogo não caiu desta vez"))
+        else:
+            log(f"   neste Android o pedido antigo não criou outra tela do jogo ({antes} antes, {depois} depois)"
+                + ("; mesmo assim o jogo caiu" if caiu else ""))
         mostrar_rastro("passo11", 10)
     return fim()
 
