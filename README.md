@@ -186,6 +186,16 @@ sai do código que o Gerador já baixou: funciona sem internet e é sempre o
 diagrama do código que vai ser montado. Onde o jogo ainda não tem desenho, o
 Gerador desenha a prancha no mesmo padrão, só com o que está no código.
 
+Jogo que aceita **duas placas** (os jogos Kids: **Raspberry Pi Pico** ou
+**Zero Delay**) mostra cada montagem num bloco com o nome da placa. Da Pico
+o Gerador lê o programa (`code.py` do CircuitPython ou `main.py` do
+MicroPython) e mostra cada fio: o pino **GP**, o número do pino na placa e
+como liga (por exemplo *GP15 · pino 20 · fecha no GND*), a biblioteca que
+vai na pasta `lib` e o que copiar junto (`boot.py`). As **instruções de
+montagem** do jogo (`MONTAGEM.md`, ou um `.txt`/`.md` de ligação) abrem
+**dentro do Gerador**, com as tabelas e os desenhos, sem depender de
+programa nenhum do Windows.
+
 ### O Gerador se atualiza sozinho
 
 A versão aparece ao lado do nome, no canto de cima, e na página **Este PC**.

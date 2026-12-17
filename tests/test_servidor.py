@@ -106,6 +106,10 @@ class NucleoFalso:
         self.chamadas.append(("abrir_diagrama", ident, pasta))
         return {"ok": True}
 
+    def texto_do_diagrama(self, ident):
+        self.chamadas.append(("texto_do_diagrama", ident))
+        return {"ok": True, "arquivo": "MONTAGEM.md", "markdown": True, "texto": "# Montagem", "imagens": {}}
+
     def capa_do_jogo(self, slug):
         self.chamadas.append(("capa", slug))
         if slug == "quebra":
@@ -574,6 +578,17 @@ class TestDiagramas(CasoServidor):
         self.json("POST", "/api/diagrama-abrir", {"id": "a" * 24})
         self.json("POST", "/api/diagrama-abrir", {"id": "a" * 24, "pasta": 1})
         self.assertEqual(self.nucleo.chamadas, [("abrir_diagrama", "a" * 24, False), ("abrir_diagrama", "a" * 24, True)])
+
+    def test_instrucoes_para_ler_na_tela_passam_so_o_id(self):
+        codigo, dados = self.json("POST", "/api/diagrama-texto", {"id": "a" * 24, "caminho": "C:/segredo.txt"})
+        self.assertEqual((codigo, dados["ok"], dados["texto"]), (200, True, "# Montagem"))
+        self.json("POST", "/api/diagrama-texto", {})
+        self.assertEqual(self.nucleo.chamadas, [("texto_do_diagrama", "a" * 24), ("texto_do_diagrama", None)])
+
+    def test_instrucoes_so_para_a_propria_janela(self):
+        resposta, _ = self.pedir("POST", "/api/diagrama-texto", corpo={"id": "a" * 24}, cookie=False)
+        self.assertEqual(resposta.status, 403)
+        self.assertEqual(self.nucleo.chamadas, [])
 
 
 class TestCapas(CasoServidor):

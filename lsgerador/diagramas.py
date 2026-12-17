@@ -5,7 +5,8 @@ Cada jogo guarda no próprio repositório os desenhos de ligação (png/svg/pdf)
 os programas da placa (.ino) e as instruções. Este módulo acha esses arquivos
 e tira do código o que mais se consulta na bancada:
 
-  * de cada programa de placa, o MAPA DE PINOS (qual fio vai em qual pino);
+  * de cada programa de placa, o MAPA DE PINOS (qual fio vai em qual pino):
+    o .ino do Arduino/ESP32 e o code.py/main.py da Raspberry Pi Pico;
   * da configuração dos botões do jogo, a função de cada BORNE da placa
     Zero Delay.
 
@@ -50,6 +51,11 @@ PASTAS_FORA = {".git", ".import", ".godot", ".gradle", "node_modules", "__pycach
 _PASTA_DE_ELETRONICA = re.compile(r"(?i)arduino|esp32|esp8266|eletr[oô]nica|hardware|firmware|diagrama|ligac|ligaç")
 _NOME_DE_DESENHO = re.compile(r"(?i)ligac|ligaç|diagrama|montagem|esquema|pinagem|zero[ _-]?delay|wiring|fiac|fiaç")
 
+#: O texto que o Gerador mostra dentro dele mesmo (as instruções de montagem).
+TEXTOS = {".md", ".txt"}
+#: O programa que uma placa com Python roda sozinha ao ligar (CircuitPython: code.py; MicroPython: main.py).
+PROGRAMAS_PYTHON = {"code.py", "main.py"}
+
 LIMITE_ARQUIVOS = 80_000          # repositório maior que isto: para de procurar (não trava a tela)
 LIMITE_IMAGEM = 40 * 1024 * 1024
 LIMITE_SKETCH = 2 * 1024 * 1024
@@ -64,6 +70,8 @@ _ACENTOS = {
     "nano": "Nano", "uno": "Uno", "mega": "Mega", "lm393": "LM393", "video": "vídeo", "codigo": "código",
     "saida": "saída", "saidas": "saídas", "credito": "crédito", "configuracao": "configuração",
     "fim": "fim", "esq": "esquerda", "dir": "direita",
+    "zero": "Zero", "delay": "Delay", "pico": "Pico", "pot": "potenciômetro",
+    "potenciometro": "potenciômetro", "btn": "botão",
 }
 
 
@@ -255,6 +263,125 @@ def ler_sketch(texto: str, caminho: str = "") -> dict:
             "bibliotecas": bibliotecas, "pinos": pinos}
 
 
+# ====================================================================== o programa de uma placa com Python (Pico)
+PLACA_PICO = "Raspberry Pi Pico"
+_PY_DE_PLACA = re.compile(r"^\s*(?:import\s+(?:board|machine)\b|from\s+(?:board|machine)\s+import\b)", re.M)
+_PY_IMPORT = re.compile(r"^\s*(?:import\s+([A-Za-z_][\w.]*(?:\s*,\s*[A-Za-z_][\w.]*)*)|from\s+([A-Za-z_][\w.]*)\s+import\b)")
+# CircuitPython:  pot = analogio.AnalogIn(board.GP26)      botao = digitalio.DigitalInOut(board.GP15)
+_PY_CIRCUIT = re.compile(r"^\s*([A-Za-z_]\w*)\s*=\s*([A-Za-z_][\w.]*)\s*\(\s*board\.([A-Z][A-Z0-9_]*)\b(.*)$")
+# MicroPython:    botao = Pin(15, Pin.IN, Pin.PULL_UP)     pot = ADC(26)     pot = ADC(Pin(26))
+_PY_MICRO = re.compile(r"^\s*([A-Za-z_]\w*)\s*=\s*(?:machine\.)?(Pin|ADC|PWM)\s*\(\s*(?:(?:machine\.)?Pin\s*\(\s*)?"
+                       r"(\d{1,2})\b(.*)$")
+_PY_MAIS_PINOS = re.compile(r"\bboard\.([A-Z][A-Z0-9_]*)\b")
+_PY_USO = re.compile(r"^\s*([A-Za-z_]\w*)\.(switch_to_input|switch_to_output|direction|pull)\b(.*)$")
+#: O que já vem na placa (não precisa copiar para a pasta lib).
+_PY_DE_CASA = {
+    "board", "machine", "digitalio", "analogio", "pwmio", "busio", "bitbangio", "usb_hid", "usb_cdc", "usb_midi",
+    "microcontroller", "supervisor", "storage", "rotaryio", "keypad", "countio", "pulseio", "rtc", "alarm", "rp2",
+    "time", "utime", "struct", "ustruct", "math", "random", "os", "uos", "sys", "gc", "json", "ujson", "array",
+    "binascii", "collections", "errno", "io", "re", "select", "micropython", "_thread", "neopixel_write",
+}
+#: O pino físico (a perna numerada da placa) de cada GP da Raspberry Pi Pico.
+_PERNA_DA_PICO = {0: 1, 1: 2, 2: 4, 3: 5, 4: 6, 5: 7, 6: 9, 7: 10, 8: 11, 9: 12, 10: 14, 11: 15, 12: 16, 13: 17,
+                  14: 19, 15: 20, 16: 21, 17: 22, 18: 24, 19: 25, 20: 26, 21: 27, 22: 29, 26: 31, 27: 32, 28: 34}
+
+
+def eh_programa_python(nome: str, texto: str) -> bool:
+    """code.py/main.py que fala com os pinos da placa (ferramenta em Python do jogo não é programa de placa)."""
+    return nome.lower() in PROGRAMAS_PYTHON and bool(_PY_DE_PLACA.search(texto or ""))
+
+
+def _nome_de_variavel(nome: str) -> str:
+    """botao -> "Botão"; pot -> "Potenciômetro"; sensor_fim_esq -> "Sensor fim esquerda"."""
+    pecas = [p for p in nome.split("_") if p and p.lower() not in ("pin", "pino", "gpio")]
+    if not pecas:
+        return nome
+    texto = " ".join(_ACENTOS.get(p.lower(), p.lower()) for p in pecas)
+    return texto[:1].upper() + texto[1:]
+
+
+def ler_programa_python(texto: str, caminho: str = "") -> dict:
+    """O mesmo que ler_sketch, para o programa em Python de uma placa (Raspberry Pi Pico).
+
+    Entende o CircuitPython (board.GP15) e o MicroPython (Pin(15)). O LED da
+    própria placa fica de fora: não é fio para ligar.
+    """
+    texto = texto or ""
+    circuit = bool(re.search(r"^\s*(?:import\s+board\b|from\s+board\s+import\b)", texto, re.M))
+    pinos, bibliotecas, por_variavel = [], [], {}
+
+    def anotar(variavel, pino, tipo, obs, ordem=0):
+        if any(p["pino"] == pino and p["codigo"] == variavel for p in pinos):
+            return
+        nome = _nome_de_variavel(variavel) + (" %d" % ordem if ordem else "")
+        item = {"pino": pino, "nome": nome, "codigo": variavel, "obs": "", "placa": "",
+                "_tipo": tipo, "_obs": (obs or "").strip(" \t-—:")}
+        pinos.append(item)
+        por_variavel.setdefault(variavel, []).append(item)
+
+    for linha in texto.splitlines():
+        codigo, _, comentario = linha.partition("#")
+        if not codigo.strip():
+            continue
+        m = _PY_IMPORT.match(codigo)
+        if m:
+            for nome in (m.group(1) or m.group(2) or "").split(","):
+                raiz = nome.strip().split(".")[0]
+                if raiz and raiz not in _PY_DE_CASA and raiz not in bibliotecas:
+                    bibliotecas.append(raiz)
+            continue
+        m = _PY_CIRCUIT.match(codigo)
+        if m:
+            variavel, classe, pino, resto = m.groups()
+            # o encoder do volante usa dois pinos na mesma linha: IncrementalEncoder(board.GP2, board.GP3)
+            todos = [x for x in [pino] + _PY_MAIS_PINOS.findall(resto) if not x.startswith(("LED", "NEOPIXEL"))]
+            classe = classe.split(".")[-1]
+            tipo = ("analogica" if classe == "AnalogIn" else "pwm" if classe == "PWMOut" else
+                    "saida" if "OUTPUT" in resto else "")
+            for n, um in enumerate(todos, 1):
+                anotar(variavel, um, tipo, comentario if n == 1 else "", n if len(todos) > 1 else 0)
+            continue
+        m = _PY_MICRO.match(codigo)
+        if m:
+            variavel, classe, numero, resto = m.groups()
+            if int(numero) > 28 or int(numero) == 25:      # 25 é o LED da própria Pico
+                continue
+            tipo = ("analogica" if classe == "ADC" else "pwm" if classe == "PWM" else
+                    "saida" if "Pin.OUT" in resto else
+                    "sobe" if "PULL_UP" in resto else "desce" if "PULL_DOWN" in resto else
+                    "entrada" if "Pin.IN" in resto else "")
+            anotar(variavel, "GP%d" % int(numero), tipo, comentario)
+            continue
+        m = _PY_USO.match(codigo)
+        for item in por_variavel.get(m.group(1), []) if m else []:
+            como, resto = m.group(2), m.group(3)
+            if item["_tipo"] in ("analogica", "pwm"):
+                continue
+            if como == "switch_to_output" or "OUTPUT" in resto:
+                item["_tipo"] = "saida"
+            elif "Pull.UP" in resto:
+                item["_tipo"] = "sobe"
+            elif "Pull.DOWN" in resto:
+                item["_tipo"] = "desce"
+            elif como == "switch_to_input" or "INPUT" in resto:
+                item["_tipo"] = item["_tipo"] or "entrada"
+
+    pico = bool(re.search(r"(?i)\bpico\b|rp2040", texto + " " + caminho)) or any(
+        re.fullmatch(r"GP\d{1,2}", p["pino"]) for p in pinos)
+    como_liga = {"analogica": "entrada analógica", "pwm": "saída PWM", "saida": "saída",
+                 "sobe": "fecha no GND", "desce": "fecha no 3V3", "entrada": "entrada"}
+    for p in pinos:
+        # o que mais se procura na bancada vem primeiro (a tela corta o fim da linha)
+        partes = []
+        m = re.fullmatch(r"GP(\d{1,2})", p["pino"])
+        if pico and m and int(m.group(1)) in _PERNA_DA_PICO:
+            partes.append("pino %d" % _PERNA_DA_PICO[int(m.group(1))])
+        partes += [como_liga.get(p.pop("_tipo"), ""), p.pop("_obs")]
+        p["obs"] = " · ".join(x for x in partes if x)
+    return {"placa": PLACA_PICO if pico else "Placa com Python", "serial": "", "firmware": "",
+            "linguagem": "CircuitPython" if circuit else "MicroPython", "bibliotecas": bibliotecas, "pinos": pinos}
+
+
 # ====================================================================== os bornes da placa de botões
 _SEQUENCIA = re.compile(r"^const\s+SEQUENCIA\b[^=\n]*=\s*\[(.*?)^\]", re.S | re.M)
 _PASSO = re.compile(r'\[\s*"([A-Za-z_]\w*)"\s*,\s*"((?:[^"\\]|\\.)*)"\s*(?:,\s*(true|false)\s*)?,?\s*\]')
@@ -327,7 +454,8 @@ def _raizes_dos_programas(pastas: list) -> dict:
 def _titulo_do_modulo(raiz: tuple, sketch: dict) -> str:
     """"arduino/1_RELE_principal" -> "Arduino · Relé principal"; pasta única -> o nome do programa."""
     placa = sketch.get("placa") or "Arduino"
-    nome = sketch.get("nome") or ""
+    # o programa em Python chama-se sempre code.py/main.py: o nome do arquivo não diz nada
+    nome = "" if sketch.get("linguagem") else sketch.get("nome") or ""
     if len(raiz) > 1:
         nome = titulo_legivel(re.sub(r"^\d+[\s_\-]*", "", raiz[-1])) or nome
     return "%s · %s" % (placa, nome) if nome else placa
@@ -340,12 +468,38 @@ def _pular_pasta(nome: str, pai: str) -> bool:
             or (baixo == "build" and pai.lower() == "android"))
 
 
+def _ler_texto(caminho: Path) -> str:
+    """O texto de um arquivo de instruções ("" se não deu). Bloco de notas antigo grava em ANSI."""
+    try:
+        if caminho.stat().st_size > LIMITE_TEXTO:
+            return ""
+        bruto = caminho.read_bytes()
+    except OSError:
+        return ""
+    try:
+        return bruto.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return bruto.decode("cp1252", errors="replace")
+
+
+def _titulo_do_texto(caminho: Path) -> str:
+    """O primeiro título de um .md ("# Speed Kids — montagem do controle"); "" se não tem."""
+    for linha in _ler_texto(caminho).splitlines()[:40]:
+        m = re.match(r"^#{1,3}\s+(.+?)\s*#*\s*$", linha)
+        if m:
+            titulo = re.sub(r"[*_`]", "", m.group(1)).strip()
+            return titulo[:90]
+    return ""
+
+
 def varrer(raiz: Path) -> dict:
     """O que há de eletrônica dentro de UMA pasta de código.
 
     Devolve caminhos (ainda sem id):
       desenhos: [{"titulo", "local", "imagem": Path, "extras": [(rotulo, Path)], "modulo", "de_teste"}]
       sketches: [{"nome", "local", "arquivo": Path, "teste": bool, "modulo", + o que ler_sketch devolve}]
+                (o programa em Python de uma Pico entra aqui também, com "linguagem" e "junto":
+                 os outros .py da pasta, que vão para a placa com ele)
       outros:   [{"titulo", "local", "tipo", "arquivo": Path, "modulo"}]
       portas:   [{"arquivo": Path, "local", "itens": [o que ler_controles devolve]}]  (nenhuma ou uma)
       modulos:  [{"chave", "titulo", "tipo": "placa", "raiz"}]  (um por programa principal)
@@ -370,6 +524,10 @@ def varrer(raiz: Path) -> dict:
             if ext == ".ino":
                 sketches.append(caminho)
                 continue
+            if ext == ".py":
+                if nome.lower() in PROGRAMAS_PYTHON:
+                    sketches.append(caminho)
+                continue
             if ext == ".gd":
                 if "addons" not in rel_pasta.parts:
                     scripts.append(caminho)
@@ -377,10 +535,8 @@ def varrer(raiz: Path) -> dict:
             if ext not in IMAGENS and ext not in ABRIR_FORA:
                 continue
             tem_nome = bool(_NOME_DE_DESENHO.search(base))
-            if ext in (".txt", ".md"):
-                if not na_eletronica:      # README do jogo não é instrução de montagem
-                    continue
-            elif not (na_eletronica or tem_nome):
+            # README do jogo não é instrução de montagem; MONTAGEM.md (pelo nome) é, onde estiver
+            if not (na_eletronica or tem_nome):
                 continue
             grupos.setdefault((rel_pasta.as_posix(), base.lower()), {})[ext] = caminho
         if vistos > LIMITE_ARQUIVOS:
@@ -403,10 +559,10 @@ def varrer(raiz: Path) -> dict:
                              "extras": extras})
             continue
         for ext, caminho in sorted(formatos.items()):
-            if ext in ABRIR_FORA and 0 < tamanho(caminho) and (ext not in (".txt", ".md")
+            if ext in ABRIR_FORA and 0 < tamanho(caminho) and (ext not in TEXTOS
                                                               or tamanho(caminho) <= LIMITE_TEXTO):
-                outros.append({"titulo": titulo_legivel(caminho.stem), "local": local, "tipo": ABRIR_FORA[ext],
-                               "arquivo": caminho})
+                titulo = (_titulo_do_texto(caminho) if ext == ".md" else "") or titulo_legivel(caminho.stem)
+                outros.append({"titulo": titulo, "local": local, "tipo": ABRIR_FORA[ext], "arquivo": caminho})
 
     por_nome = {}
     for d in desenhos:
@@ -429,10 +585,24 @@ def varrer(raiz: Path) -> dict:
         except OSError:
             continue
         rel = caminho.relative_to(raiz)
-        dados = ler_sketch(texto, rel.as_posix())
         local = rel.parent.as_posix()
-        dados.update({"nome": titulo_legivel(caminho.stem), "local": "" if local == "." else local,
-                      "arquivo": caminho, "teste": bool(re.search(r"(?i)teste|test_|_test|exemplo|demo", caminho.stem))})
+        if caminho.suffix.lower() == ".py":
+            if not eh_programa_python(caminho.name, texto):
+                continue        # ferramenta em Python do jogo: não é programa de placa
+            dados = ler_programa_python(texto, rel.as_posix())
+            try:                # o que vai para a placa junto com ele (o boot.py)
+                junto = sorted(x.name for x in caminho.parent.iterdir()
+                               if x.is_file() and x.suffix.lower() == ".py" and x.name != caminho.name)[:8]
+            except OSError:
+                junto = []
+            em_teste = rel.parent.as_posix() + "/"
+            dados.update({"nome": "Programa da Pico" if dados["placa"] == PLACA_PICO else "Programa da placa",
+                          "junto": junto, "teste": bool(re.search(r"(?i)teste|test_|_test|exemplo|demo", em_teste))})
+        else:
+            dados = ler_sketch(texto, rel.as_posix())
+            dados.update({"nome": titulo_legivel(caminho.stem),
+                          "teste": bool(re.search(r"(?i)teste|test_|_test|exemplo|demo", caminho.stem))})
+        dados.update({"local": "" if local == "." else local, "arquivo": caminho})
         lidos.append(dados)
     lidos.sort(key=lambda s: (s["teste"], _ordem_natural(s["local"] + "/" + s["nome"])))
 
@@ -465,7 +635,12 @@ def varrer(raiz: Path) -> dict:
         r = raizes[partes(s["local"])]
         if r in chave_da_raiz:
             continue
-        chave_da_raiz[r] = "placa:" + s["arquivo"].stem.lower()
+        # o .ino tem o nome do programa; o code.py não: quem dá o nome é a pasta ("pico")
+        base = (partes(s["local"]) or ("pico",))[-1] if s.get("linguagem") else s["arquivo"].stem
+        chave, n = "placa:" + base.lower(), 2
+        while chave in chave_da_raiz.values():
+            chave, n = "placa:%s-%d" % (base.lower(), n), n + 1
+        chave_da_raiz[r] = chave
         modulos.append({"chave": chave_da_raiz[r], "titulo": _titulo_do_modulo(r, s), "tipo": "placa",
                         "raiz": "/".join(r)})
 
@@ -508,6 +683,8 @@ def _programas(sketches: list) -> int:
     return sum(1 for s in sketches if not s.get("teste")) or len(sketches)
 
 
+#: ![legenda](caminho "título")  ->  o caminho
+_FIGURA = re.compile(r"!\[[^\]\n]*\]\(\s*(<[^>\n]+>|[^)\s]+)")
 LIVRE = "Máquina sempre livre"
 CREDITO = "Máquina de crédito"
 _NOME_DE_ARQUIVO = re.compile(r"[^a-z0-9]+")
@@ -587,6 +764,43 @@ class Diagramas:
         except OSError:
             return None
         return caminho, IMAGENS[caminho.suffix.lower()]
+
+    def texto(self, ident: str):
+        """As instruções de montagem (.md/.txt) para ler DENTRO do Gerador; None para o resto.
+
+        Devolve {"arquivo", "markdown", "texto", "imagens"}. "imagens" liga cada
+        figura que o texto cita (![Montagem](montagem/MONTAGEM.png)) ao id dela,
+        e só vale para imagem que está dentro do código baixado daquele jogo.
+        """
+        caminho = self.caminho(ident)
+        if caminho is None or caminho.suffix.lower() not in TEXTOS:
+            return None
+        texto = _ler_texto(caminho)
+        if not texto.strip():
+            return None
+        markdown = caminho.suffix.lower() == ".md"
+        imagens = {}
+        if markdown:
+            try:
+                obras = self.pastas.obras.resolve()
+                obra = obras / caminho.relative_to(obras).parts[0]
+            except (OSError, ValueError, IndexError):
+                obra = None
+            for citada in _FIGURA.findall(texto)[:40] if obra is not None else []:
+                alvo = citada.strip().strip("<>").split("#")[0].split("?")[0]
+                if not alvo or alvo in imagens or re.match(r"(?i)^[a-z][a-z0-9+.-]*:|^//", alvo):
+                    continue     # endereço da internet: o Gerador não busca nada fora do PC
+                try:
+                    real = (caminho.parent / alvo).resolve()
+                    real.relative_to(obra)
+                    cabe = real.is_file() and 0 < real.stat().st_size <= LIMITE_IMAGEM
+                except (OSError, ValueError):
+                    continue
+                if cabe and real.suffix.lower() in IMAGENS:
+                    with self._trava:
+                        conhecido = next((i for i, c in self._arquivos.items() if c == real), None)
+                        imagens[alvo] = conhecido or self._registrar(real)
+        return {"arquivo": caminho.name, "markdown": markdown, "texto": texto, "imagens": imagens}
 
     # ---------------------------------------------------------------- varredura (com memória)
     def _da_obra(self, obra: Path, escopo: str) -> dict:
@@ -759,6 +973,8 @@ class Diagramas:
             for s in principais:
                 if not s.get("pinos") or s["modulo"] == MODULO_ZERO_DELAY:
                     continue
+                if s.get("linguagem"):
+                    continue    # a prancha no padrão é a do Arduino/ESP32: da Pico vale o desenho do jogo
                 if any(d["modulo"] == s["modulo"] for d in a_mao):
                     continue
                 onde = (s["local"] + "/" if s["local"] else "") + s["arquivo"]

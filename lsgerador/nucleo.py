@@ -1227,6 +1227,19 @@ class Nucleo:
             return None
         return self._capas.de(self.jogos or [], slug)
 
+    def texto_do_diagrama(self, ident) -> dict:
+        """As instruções de montagem de um jogo, para ler dentro do Gerador (sem depender do Windows)."""
+        if self.fase != "app":
+            return {"ok": False, "erro": "Entre na sua conta."}
+        try:
+            dados = self._diagramas.texto(ident)
+        except Exception as exc:
+            self.log(f"Não consegui ler as instruções: {exc!r}")
+            dados = None
+        if dados is None:
+            return {"ok": False, "erro": "Não achei mais este arquivo. Atualize os jogos e tente de novo."}
+        return {"ok": True, **dados}
+
     def abrir_diagrama(self, ident, pasta=False) -> dict:
         """Abre um arquivo de diagrama no programa padrão do Windows, ou mostra onde ele está."""
         if self.fase != "app":

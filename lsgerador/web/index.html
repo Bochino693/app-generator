@@ -434,6 +434,16 @@
   <p class="visor-dica" id="visor-dica">Clique no desenho para ampliar</p>
 </div>
 
+<!-- instruções de montagem (o texto que o jogo traz), lidas aqui dentro -->
+<div class="visor leitor" id="leitor" hidden>
+  <div class="visor-topo">
+    <div class="visor-titulo"><b id="leitor-titulo">—</b><small id="leitor-sub"></small></div>
+    <span class="visor-acoes"><button class="btn btn-fantasma btn-pequeno" id="leitor-pasta"><svg><use href="#i-pasta"/></svg>Mostrar na pasta</button></span>
+    <button class="btn-icone" id="leitor-fechar" data-dica="Fechar" aria-label="Fechar"><svg><use href="#i-x"/></svg></button>
+  </div>
+  <div class="leitor-palco" id="leitor-palco"><article class="leitor-folha" id="leitor-folha"></article></div>
+</div>
+
 <!-- diálogo -->
 <div class="veu" id="veu" hidden>
   <div class="dialogo vidro" role="dialog" aria-modal="true">

@@ -1032,7 +1032,7 @@ function textoDoJogo(j) {
   return [j.titulo, ...j.desenhos.map((d) => d.titulo), ...j.outros.map((o) => o.titulo),
     ...(j.modulos || []).flatMap((m) => [m.titulo, m.etiqueta]),
     ...(j.portas || []).flatMap((t) => t.itens.flatMap((p) => [p.porta, p.funcao, p.obs])),
-    ...j.sketches.flatMap((k) => [k.nome, k.placa, ...k.pinos.flatMap((p) => [p.pino, p.pino.replace(" ", ""), p.nome, p.obs, p.codigo])])]
+    ...j.sketches.flatMap((k) => [k.nome, k.placa, k.linguagem || "", k.arquivo, ...(k.junto || []), ...k.pinos.flatMap((p) => [p.pino, p.pino.replace(" ", ""), p.nome, p.obs, p.codigo])])]
     .join(" ").toLowerCase();
 }
 
@@ -1075,7 +1075,7 @@ function desenharDiagramas() {
 }
 
 function pinoHtml(p) {
-  const classe = p.pino.startsWith("A") ? " analogico" : p.pino.startsWith("GPIO") ? " gpio" : "";
+  const classe = /^A\d/.test(p.pino) ? " analogico" : /^GP(IO )?\d/.test(p.pino) ? " gpio" : "";
   const dica = [p.pino, p.nome, p.obs, p.placa ? `só em ${p.placa}` : "", `no programa: ${p.codigo}`].filter(Boolean).join(" — ");
   return `<div class="pino" data-dica="${esc(dica)}">
     <span class="pino-num${classe}">${esc(p.pino)}</span>
@@ -1087,17 +1087,23 @@ function sketchHtml(k, i) {
   const chips = [`<span class="chip chip-azul">${ico("chip")}${esc(k.placa)}</span>`];
   if (k.firmware) chips.push(`<span class="chip">Firmware ${esc(k.firmware)}</span>`);
   if (k.serial) chips.push(`<span class="chip" data-dica="Velocidade da porta serial (monitor serial da IDE)">Serial ${esc(k.serial)}</span>`);
-  for (const b of k.bibliotecas || []) chips.push(`<span class="chip chip-mono" data-dica="Biblioteca que precisa estar instalada na IDE do Arduino">${esc(b)}</span>`);
+  // placa com Python (Raspberry Pi Pico): o programa não é gravado pela IDE, é copiado para a placa
+  const python = !!k.linguagem;
+  if (python) chips.push(`<span class="chip" data-dica="A linguagem do programa: a placa precisa estar com o ${esc(k.linguagem)} instalado">${esc(k.linguagem)}</span>`);
+  for (const b of k.bibliotecas || []) chips.push(`<span class="chip chip-mono" data-dica="${python ? "Biblioteca que precisa estar na pasta lib da placa" : "Biblioteca que precisa estar instalada na IDE do Arduino"}">${esc(b)}</span>`);
   if (k.de && k.de.length) chips.push(`<span class="chip chip-amarelo" data-dica="Este programa é só desta versão do jogo">${esc(k.de.join(", "))}</span>`);
+  const junto = python && (k.junto || []).length
+    ? `<p class="diag-nada diag-junto">${ico("info")}<span>Copie para a placa junto com o <b class="mono">${esc(k.arquivo)}</b>: ${k.junto.map((a) => `<b class="mono">${esc(a)}</b>`).join(", ")}. Estão na mesma pasta.</span></p>` : "";
   return `<article class="diag-sketch vidro" style="animation-delay:${Math.min(i, 8) * 40}ms">
     <div class="diag-sketch-topo">
       <span class="cartao-ico">${ico("chip")}</span>
       <div><h4 data-dica="${esc(k.nome)}" data-so-cortado>${esc(k.nome)}</h4><p data-dica="${esc((k.local ? k.local + "/" : "") + k.arquivo)}" data-so-cortado>${esc((k.local ? k.local + "/" : "") + k.arquivo)}</p></div>
-      <button class="btn btn-fantasma btn-pequeno" data-acao="pasta" data-id="${esc(k.id)}" data-dica="Mostra o arquivo para abrir na IDE do Arduino e gravar na placa">${ico("pasta")}Mostrar na pasta</button>
+      <button class="btn btn-fantasma btn-pequeno" data-acao="pasta" data-id="${esc(k.id)}" data-dica="${python ? "Mostra o arquivo para copiar para a placa (o drive que ela abre no USB)" : "Mostra o arquivo para abrir na IDE do Arduino e gravar na placa"}">${ico("pasta")}Mostrar na pasta</button>
     </div>
     <div class="diag-chips">${chips.join("")}</div>
     ${k.pinos.length ? `<div class="diag-pinos">${k.pinos.map(pinoHtml).join("")}</div>`
                      : `<p class="diag-nada">Este programa não declara os pinos com nome; veja o desenho ou abra o arquivo.</p>`}
+    ${junto}
   </article>`;
 }
 
@@ -1161,8 +1167,8 @@ function conteudoDoModulo(j, chave) {
     const icone = { "Vídeo": "olho", "Página": "abrir", "PDF": "documento", "Texto": "documento" };
     partes.push(`<section><h3 class="diag-sec">${ico("documento")}Instruções e outros arquivos</h3><div class="diag-outros">` +
       outros.map((o) => `
-        <button class="diag-outro" data-acao="abrir" data-id="${esc(o.id)}" data-dica="Abrir ${esc(o.arquivo)}">
-          ${ico(icone[o.tipo] || "documento")}<span><b>${esc(o.titulo)}</b><small>${esc(o.tipo)} · ${esc(o.local || "na raiz do jogo")}${o.de && o.de.length ? " · só " + esc(o.de.join(", ")) : ""}</small></span>${ico("abrir")}
+        <button class="diag-outro" data-acao="${o.tipo === "Texto" ? "ler" : "abrir"}" data-id="${esc(o.id)}" data-indice="${j.outros.indexOf(o)}" data-dica="${o.tipo === "Texto" ? "Ler aqui mesmo" : "Abrir"} ${esc(o.arquivo)}">
+          ${ico(icone[o.tipo] || "documento")}<span><b>${esc(o.titulo)}</b><small>${esc(o.tipo === "Texto" ? "Instruções" : o.tipo)} · ${esc((o.local ? o.local + "/" : "") + o.arquivo)}${o.de && o.de.length ? " · só " + esc(o.de.join(", ")) : ""}</small></span>${ico(o.tipo === "Texto" ? "olho" : "abrir")}
         </button>`).join("") + `</div></section>`);
   }
   return partes.join("");
@@ -1231,6 +1237,7 @@ $("#diag-conteudo").addEventListener("click", (e) => {
   const b = e.target.closest("[data-acao]");
   if (!b) return;
   if (b.dataset.acao === "ver") return void abrirVisor(Number(b.dataset.indice));
+  if (b.dataset.acao === "ler") return void abrirLeitor(Number(b.dataset.indice));
   if (b.dataset.acao === "modulo") {
     if (b.dataset.modulo) diag.modulo[diag.jogo] = b.dataset.modulo; else delete diag.modulo[diag.jogo];
     return void desenharJogoDoDiagrama();
@@ -1289,6 +1296,104 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") fecharVisor();
   if (e.key === "ArrowLeft") abrirVisor(visor.indice - 1);
   if (e.key === "ArrowRight") abrirVisor(visor.indice + 1);
+});
+
+// ---- as instruções de montagem, lidas aqui dentro (o Windows não sabe abrir .md)
+// Tudo passa por esc() ANTES de virar marcação: o texto do jogo nunca vira HTML por conta própria.
+function mdLinha(bruto) {
+  let t = esc(bruto).replace(/\u0001/g, "");
+  const codigos = [];
+  t = t.replace(/`([^`]+)`/g, (_, c) => { codigos.push(c); return `\u0001${codigos.length - 1}\u0001`; });
+  t = t.replace(/!\[([^\]]*)\]\((?:[^()]|\([^()]*\))*\)/g, "$1")   // figura no meio da frase: fica a legenda
+    .replace(/\[([^\]]+)\]\((?:[^()]|\([^()]*\))*\)/g, "$1")       // link: fica o texto (o Gerador não navega)
+    .replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>").replace(/__([^_]+)__/g, "<b>$1</b>")
+    .replace(/(^|[^*\w])\*([^*\s][^*]*)\*(?![*\w])/g, "$1<i>$2</i>").replace(/(^|[^_\w])_([^_\s][^_]*)_(?![_\w])/g, "$1<i>$2</i>");
+  return t.replace(/\u0001(\d+)\u0001/g, (_, n) => `<code>${codigos[Number(n)]}</code>`);
+}
+const mdCelulas = (linha) => linha.trim().replace(/^\|/, "").replace(/\|\s*$/, "").split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, "|"));
+const mdEhSeparador = (linha) => /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(linha) && linha.includes("-");
+
+function mdParaHtml(texto, imagens) {
+  const linhas = String(texto || "").replace(/\r\n?/g, "\n").split("\n");
+  const saida = [];
+  let paragrafo = [];
+  const fechar = () => { if (paragrafo.length) { saida.push(`<p>${paragrafo.map(mdLinha).join("<br>")}</p>`); paragrafo = []; } };
+  for (let i = 0; i < linhas.length; i++) {
+    const linha = linhas[i];
+    if (/^\s*(```|~~~)/.test(linha)) {                               // bloco de código
+      fechar();
+      const bloco = [];
+      for (i++; i < linhas.length && !/^\s*(```|~~~)/.test(linhas[i]); i++) bloco.push(linhas[i]);
+      saida.push(`<pre>${esc(bloco.join("\n"))}</pre>`);
+      continue;
+    }
+    if (!linha.trim()) { fechar(); continue; }
+    let m = linha.match(/^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/);
+    if (m) { fechar(); const n = Math.min(m[1].length, 4); saida.push(`<h${n}>${mdLinha(m[2])}</h${n}>`); continue; }
+    if (/^\s{0,3}([-*_])(\s*\1){2,}\s*$/.test(linha)) { fechar(); saida.push("<hr>"); continue; }
+    m = linha.match(/^\s*!\[([^\]]*)\]\(\s*(<[^>]+>|[^)\s]+)[^)]*\)\s*$/);
+    if (m) {                                                          // figura sozinha na linha: o desenho do jogo
+      fechar();
+      const alvo = m[2].replace(/^<|>$/g, "").split("#")[0].split("?")[0];
+      const id = imagens && Object.prototype.hasOwnProperty.call(imagens, alvo) ? imagens[alvo] : "";
+      saida.push(id ? `<figure><img src="/diagrama/${esc(id)}" alt="" draggable="false">${m[1] ? `<figcaption>${esc(m[1])}</figcaption>` : ""}</figure>`
+                    : `<p class="leitor-sem-figura">${ico("imagem")}${esc(m[1] || alvo)}</p>`);
+      continue;
+    }
+    if (linha.includes("|") && i + 1 < linhas.length && mdEhSeparador(linhas[i + 1])) {   // tabela
+      fechar();
+      const topo = mdCelulas(linha);
+      const corpo = [];
+      for (i += 2; i < linhas.length && linhas[i].includes("|") && linhas[i].trim(); i++) corpo.push(mdCelulas(linhas[i]));
+      i--;
+      saida.push(`<div class="leitor-tabela"><table><thead><tr>${topo.map((c) => `<th>${mdLinha(c)}</th>`).join("")}</tr></thead><tbody>` +
+        corpo.map((l) => `<tr>${topo.map((_, n) => `<td>${mdLinha(l[n] || "")}</td>`).join("")}</tr>`).join("") + `</tbody></table></div>`);
+      continue;
+    }
+    m = linha.match(/^\s*(?:([-*+])|(\d{1,3})[.)])\s+(.*)$/);
+    if (m) {                                                          // lista (com ou sem número)
+      fechar();
+      const ordenada = !!m[2];
+      const itens = [];
+      for (; i < linhas.length; i++) {
+        const x = linhas[i].match(/^\s*(?:([-*+])|(\d{1,3})[.)])\s+(.*)$/);
+        if (x && !!x[2] === ordenada) { itens.push([x[3]]); continue; }
+        if (itens.length && /^\s{2,}\S/.test(linhas[i]) && !x) { itens[itens.length - 1].push(linhas[i].trim()); continue; }
+        break;
+      }
+      i--;
+      saida.push(`<${ordenada ? "ol" : "ul"}>${itens.map((x) => `<li>${x.map(mdLinha).join("<br>")}</li>`).join("")}</${ordenada ? "ol" : "ul"}>`);
+      continue;
+    }
+    if (/^\s*>/.test(linha)) { fechar(); saida.push(`<blockquote>${mdLinha(linha.replace(/^\s*>\s?/, ""))}</blockquote>`); continue; }
+    paragrafo.push(linha.trim());
+  }
+  fechar();
+  return saida.join("");
+}
+
+const leitor = { id: "" };
+async function abrirLeitor(indice) {
+  const jogo = (diag.dados?.jogos || []).find((x) => x.slug === diag.jogo);
+  const o = jogo && jogo.outros[indice];
+  if (!o) return;
+  const r = await POST("/api/diagrama-texto", { id: o.id });
+  if (!r.ok) return void toast(r.erro || "Não consegui abrir as instruções.", "ruim");
+  leitor.id = o.id;
+  $("#leitor-titulo").textContent = o.titulo;
+  $("#leitor-sub").textContent = `${jogo.titulo} · ${(o.local ? o.local + "/" : "") + o.arquivo}`;
+  const folha = $("#leitor-folha");
+  folha.innerHTML = r.markdown ? mdParaHtml(r.texto, r.imagens || {}) : `<pre class="leitor-puro">${esc(r.texto)}</pre>`;
+  $("#leitor").hidden = false;
+  $("#leitor-palco").scrollTop = 0;
+}
+function fecharLeitor() { $("#leitor").hidden = true; $("#leitor-folha").innerHTML = ""; leitor.id = ""; }
+$("#leitor-fechar").addEventListener("click", fecharLeitor);
+$("#leitor-pasta").addEventListener("click", () => { if (leitor.id) abrirDiagrama(leitor.id, true); });
+$("#leitor-palco").addEventListener("click", (e) => { if (e.target.id === "leitor-palco") fecharLeitor(); });
+document.addEventListener("keydown", (e) => {
+  if ($("#leitor").hidden || !$("#veu").hidden) return;
+  if (e.key === "Escape") fecharLeitor();
 });
 
 // ------------------------------------------------------------------ Este PC

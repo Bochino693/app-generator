@@ -109,6 +109,7 @@ class Servidor:
             "/api/atualizacao-aplicar": lambda d: nucleo.aplicar_atualizacao(),
             "/api/atualizacao-depois": lambda d: nucleo.adiar_atualizacao(),
             "/api/diagrama-abrir": lambda d: nucleo.abrir_diagrama(d.get("id"), bool(d.get("pasta"))),
+            "/api/diagrama-texto": lambda d: nucleo.texto_do_diagrama(d.get("id")),
             "/api/ui-pronta": self._ui_pronta,
             "/api/fechar": self._fechar,
         }

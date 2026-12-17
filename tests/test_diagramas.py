@@ -12,8 +12,8 @@ from pathlib import Path
 from ajuda import CasoComPasta
 
 from lsgerador import desenho
-from lsgerador.diagramas import (CREDITO, LIVRE, Diagramas, ler_controles, ler_sketch, tem_cancela, titulo_legivel,
-                                 varrer)
+from lsgerador.diagramas import (CREDITO, LIVRE, Diagramas, eh_programa_python, ler_controles, ler_programa_python,
+                                 ler_sketch, tem_cancela, titulo_legivel, varrer)
 from lsgerador.fonte import MARCA_OK
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"\0" * 32
@@ -32,6 +32,60 @@ const DEPOIS = ["input_x", "NÃO É DA TABELA"]
 RELE = "#define SENSOR_1_PINO 2\n#define RELE_PINO 8  // relé da cancela\n#define FICHA_PINO A2\n"
 PONTE = "#define SENSOR_1_PINO 2\n#define PONTE_IN1 10\n#define FICHA_PINO A2\n"
 LEDS = "#include <Adafruit_NeoPixel.h>\n#define LED_PINO 6\n#define START_PINO 2\nvoid setup(){Serial.begin(9600);}\n"
+# O controle dos jogos Kids: Raspberry Pi Pico com CircuitPython (volante no potenciômetro, botão e moedeiro).
+PICO = """# code.py - controle do jogo (Raspberry Pi Pico + CircuitPython)
+#   pot = analogio.AnalogIn(board.GP27)     <- explicação antiga, dentro de comentário
+import struct
+import time
+
+import analogio
+import board
+import digitalio
+import usb_hid
+from adafruit_hid.keyboard import Keyboard
+from adafruit_hid.keycode import Keycode
+
+INVERTER = False      # True = troca esquerda e direita
+teclado = Keyboard(usb_hid.devices)
+
+pot = analogio.AnalogIn(board.GP26)
+botao = digitalio.DigitalInOut(board.GP15)
+botao.switch_to_input(pull=digitalio.Pull.UP)
+moeda = digitalio.DigitalInOut(board.GP9)   # pelo optoacoplador
+moeda.switch_to_input(pull=digitalio.Pull.UP)
+led = digitalio.DigitalInOut(board.LED)
+led.switch_to_output()
+
+while True:
+    time.sleep(0.004)
+"""
+INSTRUCOES = """# Speed Kids — montagem do **controle**
+
+Duas opções de placa.
+
+## Opção 1: Raspberry Pi Pico
+
+![Montagem](montagem/MONTAGEM.png)
+
+| De | Para o Pico |
+|---|---|
+| Botão | **GP15** (pino 20) |
+
+## Opção 2: Zero Delay
+
+![Zero Delay](montagem/MONTAGEM_ZERO_DELAY.png "a placa de botões")
+![de fora](https://exemplo.com/foto.png)
+![não existe](montagem/SUMIU.png)
+![fora do jogo](../segredo.png)
+![não é imagem](montagem/pico/code.py)
+"""
+#: Um jogo Kids como vem do GitHub: as duas montagens, o programa da Pico e as instruções na raiz.
+KIDS = {
+    "project.godot": "x", "README.md": "o jogo", "LICENCAS.txt": "licenças", "MONTAGEM.md": INSTRUCOES,
+    "montagem/MONTAGEM.png": PNG, "montagem/MONTAGEM_ZERO_DELAY.png": PNG + b"zd",
+    "montagem/pico/code.py": PICO, "montagem/pico/boot.py": "import usb_hid\n",
+    "tools/main.py": "import os\nprint(os.getcwd())\n",          # ferramenta do jogo: não é programa de placa
+}
 
 
 def criar(raiz: Path, arquivos: dict) -> Path:
@@ -56,6 +110,8 @@ class TestTitulo(unittest.TestCase):
         self.assertEqual(titulo_legivel("MONTAGEM_3_MECANICA"), "Montagem 3 mecânica")
         self.assertEqual(titulo_legivel("LEIA_ME"), "Leia-me")
         self.assertEqual(titulo_legivel("ligacao-mesa-3x3"), "Ligação mesa 3x3")
+        self.assertEqual(titulo_legivel("MONTAGEM_ZERO_DELAY"), "Montagem Zero Delay")     # é nome de placa
+        self.assertEqual(titulo_legivel("ligacao_pico"), "Ligação Pico")
 
     def test_nome_vazio_nao_quebra(self):
         self.assertEqual(titulo_legivel(""), "")
@@ -140,9 +196,132 @@ class TestLerSketch(unittest.TestCase):
             self.assertEqual(ler_sketch(texto)["pinos"], [], repr(texto))
 
 
+class TestLerProgramaPython(unittest.TestCase):
+    """O programa de uma placa com Python (a Raspberry Pi Pico dos jogos Kids)."""
+
+    def pinos(self, texto, caminho=""):
+        return [(p["pino"], p["nome"], p["obs"]) for p in ler_programa_python(texto, caminho)["pinos"]]
+
+    def test_circuitpython_da_pico(self):
+        r = ler_programa_python(PICO, "montagem/pico/code.py")
+        self.assertEqual((r["placa"], r["linguagem"], r["serial"], r["firmware"]),
+                         ("Raspberry Pi Pico", "CircuitPython", "", ""))
+        self.assertEqual(r["bibliotecas"], ["adafruit_hid"])          # só o que precisa copiar para a pasta lib
+        self.assertEqual([(p["pino"], p["nome"], p["codigo"], p["obs"], p["placa"]) for p in r["pinos"]], [
+            ("GP26", "Potenciômetro", "pot", "pino 31 · entrada analógica", ""),
+            ("GP15", "Botão", "botao", "pino 20 · fecha no GND", ""),
+            ("GP9", "Moeda", "moeda", "pino 12 · fecha no GND · pelo optoacoplador", "")])
+
+    def test_o_led_da_propria_placa_e_o_comentario_nao_sao_fio(self):
+        pinos = [p["pino"] for p in ler_programa_python(PICO)["pinos"]]
+        self.assertNotIn("LED", pinos)
+        self.assertNotIn("GP27", pinos)                               # estava só no comentário do começo
+
+    def test_micropython_da_pico(self):
+        texto = ("from machine import Pin, ADC, PWM\nimport utime\nimport ssd1306\n"
+                 "botao = Pin(15, Pin.IN, Pin.PULL_UP)  # turbo\n"
+                 "pot = ADC(26)\n"
+                 "pedal = ADC(Pin(27))\n"
+                 "led = Pin(25, Pin.OUT)\n"                           # o LED da própria Pico
+                 "led_w = Pin('LED', Pin.OUT)\n"
+                 "motor = PWM(Pin(16))\n"
+                 "rele = machine.Pin(14, machine.Pin.OUT)\n"
+                 "sensor_fim_esq = Pin(2, Pin.IN, Pin.PULL_DOWN)\n"
+                 "fantasma = Pin(40)\n")                              # a Pico não tem GP40
+        r = ler_programa_python(texto, "pico/main.py")
+        self.assertEqual((r["placa"], r["linguagem"], r["bibliotecas"]),
+                         ("Raspberry Pi Pico", "MicroPython", ["ssd1306"]))
+        self.assertEqual(self.pinos(texto), [
+            ("GP15", "Botão", "pino 20 · fecha no GND · turbo"),
+            ("GP26", "Potenciômetro", "pino 31 · entrada analógica"),
+            ("GP27", "Pedal", "pino 32 · entrada analógica"),
+            ("GP16", "Motor", "pino 21 · saída PWM"),
+            ("GP14", "Relé", "pino 19 · saída"),
+            ("GP2", "Sensor fim esquerda", "pino 4 · fecha no 3V3")])
+
+    def test_dois_pinos_na_mesma_linha(self):
+        texto = ("import board\nimport rotaryio\n"
+                 "volante = rotaryio.IncrementalEncoder(board.GP2, board.GP3)  # encoder do eixo\n")
+        self.assertEqual(self.pinos(texto), [("GP2", "Volante 1", "pino 4 · encoder do eixo"),
+                                             ("GP3", "Volante 2", "pino 5")])
+
+    def test_saida_e_resistor_dito_depois(self):
+        texto = ("import board\nimport digitalio\n"
+                 "rele = digitalio.DigitalInOut(board.GP14)\nrele.direction = digitalio.Direction.OUTPUT\n"
+                 "fim = digitalio.DigitalInOut(board.GP3)\nfim.pull = digitalio.Pull.DOWN\n"
+                 "solto = digitalio.DigitalInOut(board.GP4)\n"
+                 "outro.switch_to_output()\n")                        # variável que não é pino: não quebra
+        self.assertEqual(self.pinos(texto), [("GP14", "Relé", "pino 19 · saída"),
+                                             ("GP3", "Fim", "pino 5 · fecha no 3V3"), ("GP4", "Solto", "pino 6")])
+
+    def test_outra_placa_com_python_nao_ganha_numero_de_perna_da_pico(self):
+        texto = "import board\nimport digitalio\nbotao = digitalio.DigitalInOut(board.D5)\n"
+        r = ler_programa_python(texto, "feather/code.py")
+        self.assertEqual(r["placa"], "Placa com Python")
+        self.assertEqual(self.pinos(texto, "feather/code.py"), [("D5", "Botão", "")])
+
+    def test_o_mesmo_pino_duas_vezes_aparece_uma(self):
+        texto = "import board\nimport analogio\npot = analogio.AnalogIn(board.GP26)\npot = analogio.AnalogIn(board.GP26)\n"
+        self.assertEqual(len(ler_programa_python(texto)["pinos"]), 1)
+
+    def test_programa_vazio_ou_estranho_nao_quebra(self):
+        for texto in ("", None, "\x00\x01 lixo", "import board\n", "x = (\n", "pot = = board.GP1("):
+            r = ler_programa_python(texto)
+            self.assertEqual(r["pinos"], [], texto)
+
+    def test_so_o_programa_que_fala_com_a_placa_conta(self):
+        self.assertTrue(eh_programa_python("code.py", PICO))
+        self.assertTrue(eh_programa_python("MAIN.PY", "from machine import Pin\n"))
+        self.assertFalse(eh_programa_python("main.py", "import os\nprint(1)\n"))     # ferramenta do jogo
+        self.assertFalse(eh_programa_python("main.py", "# import board\n"))
+        self.assertFalse(eh_programa_python("boot.py", PICO))                         # vai junto, não é o programa
+        self.assertFalse(eh_programa_python("code.py", ""))
+        self.assertFalse(eh_programa_python("code.py", None))
+
+
 class TestVarrer(CasoComPasta):
     def jogo(self, arquivos):
         return criar(self.tmp / "jogo", arquivos)
+
+    def test_jogo_kids_pico_e_zero_delay(self):
+        r = varrer(self.jogo(KIDS))
+        self.assertEqual([(m["chave"], m["titulo"], m["raiz"]) for m in r["modulos"]],
+                         [("placa:pico", "Raspberry Pi Pico", "montagem")])
+        self.assertEqual([(d["titulo"], d["local"], d["modulo"]) for d in r["desenhos"]], [
+            ("Montagem", "montagem", "placa:pico"), ("Montagem Zero Delay", "montagem", "zero-delay")])
+        self.assertEqual(len(r["sketches"]), 1)                       # o tools/main.py não é programa de placa
+        s = r["sketches"][0]
+        self.assertEqual((s["nome"], s["local"], s["arquivo"].name, s["modulo"], s["teste"], s["junto"]),
+                         ("Programa da Pico", "montagem/pico", "code.py", "placa:pico", False, ["boot.py"]))
+        self.assertEqual((s["placa"], s["linguagem"], [p["pino"] for p in s["pinos"]]),
+                         ("Raspberry Pi Pico", "CircuitPython", ["GP26", "GP15", "GP9"]))
+        # as instruções ficam na raiz do jogo: entram pelo nome, com o título que está escrito nelas
+        self.assertEqual([(o["titulo"], o["tipo"], o["local"], o["arquivo"].name, o["modulo"]) for o in r["outros"]],
+                         [("Speed Kids — montagem do controle", "Texto", "", "MONTAGEM.md", "geral")])
+
+    def test_texto_entra_pelo_nome_e_o_leia_me_do_jogo_continua_de_fora(self):
+        raiz = self.jogo({"README.md": "# O jogo", "LICENCAS.txt": "x", "docs/CHANGELOG.md": "# Mudanças",
+                          "docs/esquema_de_cores.txt": "vermelho = 5 V", "LIGACAO.md": "sem título, só texto",
+                          "docs/PINAGEM.md": "\n## Pinagem do *moedeiro* `COIN` ##\n"})
+        self.assertEqual(sorted((o["titulo"], o["local"]) for o in varrer(raiz)["outros"]),
+                         [("Esquema de cores", "docs"), ("Ligação", ""), ("Pinagem do moedeiro COIN", "docs")])
+
+    def test_programa_python_de_bancada_e_dois_programas(self):
+        raiz = self.jogo({"pico/controle/code.py": PICO, "pico/teste_botao/code.py": PICO,
+                          "pico/painel/main.py": "from machine import Pin\nluz = Pin(3, Pin.OUT)\n"})
+        r = varrer(raiz)
+        self.assertEqual([(s["local"], s["teste"], s["nome"]) for s in r["sketches"]], [
+            ("pico/controle", False, "Programa da Pico"), ("pico/painel", False, "Programa da Pico"),
+            ("pico/teste_botao", True, "Programa da Pico")])
+        self.assertEqual([(m["chave"], m["titulo"]) for m in r["modulos"]], [
+            ("placa:controle", "Raspberry Pi Pico · Controle"), ("placa:painel", "Raspberry Pi Pico · Painel")])
+
+    def test_programa_python_na_raiz_ou_em_pastas_de_mesmo_nome(self):
+        r = varrer(self.jogo({"code.py": PICO}))
+        self.assertEqual([(m["chave"], m["titulo"], m["raiz"]) for m in r["modulos"]],
+                         [("placa:pico", "Raspberry Pi Pico", "")])
+        r = varrer(criar(self.tmp / "outro", {"a/pico/code.py": PICO, "b/pico/code.py": PICO}))
+        self.assertEqual([m["chave"] for m in r["modulos"]], ["placa:pico", "placa:pico-2"])
 
     def test_acha_desenhos_programas_e_instrucoes(self):
         raiz = self.jogo({
@@ -225,7 +404,7 @@ class TestVarrer(CasoComPasta):
             ("placa:strike_kids_rele", "Arduino · Relé principal", "arduino/1_RELE_principal"),
             ("placa:strike_kids_ponte_h", "Arduino · Ponte H", "arduino/2_PONTE_H")])
         self.assertEqual({d["titulo"]: d["modulo"] for d in r["desenhos"]}, {
-            "Ligação Arduino relé": "placa:strike_kids_rele", "Zero delay boliche": "zero-delay",
+            "Ligação Arduino relé": "placa:strike_kids_rele", "Zero Delay boliche": "zero-delay",
             "Foto da montagem": "geral"})
         self.assertEqual({o["titulo"]: o["modulo"] for o in r["outros"]},
                          {"Leia-me": "geral", "Leia-me ponte H": "placa:strike_kids_ponte_h"})
@@ -338,7 +517,7 @@ class TestCatalogo(CasoDiagramas):
         j = self.d.montar([self.jogo(variantes=(("Bochino693/tvbox", "", "TV Box"), ("Bochino693/pc", "", "PC")))])
         j = j["jogos"][0]
         self.assertEqual([(d["titulo"], d["de"]) for d in j["desenhos"]],
-                         [("Ligação", []), ("Zero delay", ["TV Box"])])     # o que é de um só diz de qual
+                         [("Ligação", []), ("Zero Delay", ["TV Box"])])     # o que é de um só diz de qual
         self.assertEqual([(s["nome"], s["de"]) for s in j["sketches"]], [("LEDs", [])])
 
     def test_arquivo_de_mesmo_nome_mas_conteudo_diferente_aparece_duas_vezes(self):
@@ -515,7 +694,7 @@ class TestModulos(CasoDiagramas):
     def test_jogo_que_ja_traz_o_desenho_da_zero_delay_nao_ganha_outro(self):
         j = self.boliche({"docs/ZERO_DELAY_BOLICHE.png": PNG})
         self.assertEqual([(d["titulo"], d["gerado"]) for d in j["desenhos"] if d["modulo"] == "zero-delay"],
-                         [("Zero delay boliche", False)])
+                         [("Zero Delay boliche", False)])
 
     def test_desenho_geral_do_jogo_vale_por_todos(self):
         """Slam Arena: um desenho só, da máquina inteira -> o Gerador não desenha nada por cima."""
@@ -573,6 +752,33 @@ class TestModulos(CasoDiagramas):
         self.obra("bochino693-jogo", "a" * 12, {"arduino/x/x.ino": "#define PINO_SENSOR 4\n"})
         self.d.montar([self.jogo()])
         self.assertTrue((pasta / "meu-desenho.svg").exists())
+
+    def test_jogo_kids_mostra_a_zero_delay_e_a_pico_cada_uma_com_o_nome_dela(self):
+        self.obra("bochino693-jogo", "a" * 12, KIDS)
+        r = self.d.montar([self.jogo(titulo="Speed Kids")])
+        j = r["jogos"][0]
+        self.assertEqual([(m["chave"], m["titulo"], m["etiqueta"]) for m in j["modulos"]], [
+            ("geral", "Vale para todas as montagens", ""),
+            ("zero-delay", "Placa Zero Delay", ""),          # sem cancela no jogo: ninguém é "livre" ou "crédito"
+            ("placa:pico", "Raspberry Pi Pico", "")])
+        self.assertEqual(j["modulos"][2]["resumo"], "Liga: Potenciômetro, Botão, Moeda.")
+        # os dois desenhos são os do jogo: a Pico não ganha a prancha do Arduino por cima
+        self.assertEqual([(d["titulo"], d["modulo"], d["gerado"]) for d in j["desenhos"]], [
+            ("Montagem", "placa:pico", False), ("Montagem Zero Delay", "zero-delay", False)])
+        s = j["sketches"][0]
+        self.assertEqual((s["nome"], s["arquivo"], s["local"], s["modulo"], s["linguagem"], s["junto"]),
+                         ("Programa da Pico", "code.py", "montagem/pico", "placa:pico", "CircuitPython", ["boot.py"]))
+        self.assertEqual(self.d.caminho(s["id"]).name, "code.py")
+        self.assertEqual([(o["titulo"], o["tipo"], o["arquivo"], o["modulo"]) for o in j["outros"]],
+                         [("Speed Kids — montagem do controle", "Texto", "MONTAGEM.md", "geral")])
+        self.assertEqual(r["resumo"], {"com": 1, "desenhos": 2, "gerados": 0, "sketches": 1, "faltam": 0})
+        self.assertNotIn(str(self.tmp), repr(r))                     # nenhum caminho do disco vai para a tela
+
+    def test_pico_sem_desenho_no_jogo_nao_ganha_prancha_de_arduino(self):
+        self.obra("bochino693-jogo", "a" * 12, {"pico/code.py": PICO})
+        j = self.d.montar([self.jogo()])["jogos"][0]
+        self.assertEqual((j["desenhos"], j["modulos"], j["tem"]), ([], [], True))
+        self.assertEqual([p["pino"] for p in j["sketches"][0]["pinos"]], ["GP26", "GP15", "GP9"])
 
     def test_tabela_diferente_em_cada_aparelho_diz_de_qual_e(self):
         self.obra("bochino693-tvbox", "a" * 12, {"autoload/ArcadeControls.gd": BOTOES})
@@ -643,6 +849,88 @@ class TestIds(CasoDiagramas):
         self.assertEqual([d["id"] for d in de_novo], [desenho["id"]])
         outro = Diagramas(self.pastas)                              # ...até abrir o programa de novo
         self.assertEqual(len(outro.montar([self.jogo()])["jogos"][0]["desenhos"]), 2)
+
+
+class TestTexto(CasoDiagramas):
+    """As instruções de montagem (.md/.txt) lidas dentro do Gerador."""
+
+    def kids(self, extra=None, sem=()):
+        arquivos = {nome: conteudo for nome, conteudo in {**KIDS, **(extra or {})}.items() if nome not in sem}
+        self.pasta = self.obra("bochino693-jogo", "a" * 12, arquivos)
+        return self.d.montar([self.jogo()])["jogos"][0]
+
+    def test_instrucoes_com_as_figuras_do_proprio_jogo(self):
+        j = self.kids()
+        r = self.d.texto(j["outros"][0]["id"])
+        self.assertEqual((r["arquivo"], r["markdown"], r["texto"]), ("MONTAGEM.md", True, INSTRUCOES))
+        # cada figura citada aponta para o MESMO id que a página já usa para o desenho
+        self.assertEqual(r["imagens"], {"montagem/MONTAGEM.png": j["desenhos"][0]["id"],
+                                        "montagem/MONTAGEM_ZERO_DELAY.png": j["desenhos"][1]["id"]})
+        for ident in r["imagens"].values():
+            self.assertIsNotNone(self.d.imagem(ident))
+        self.assertNotIn(str(self.tmp), repr(r))
+
+    def test_figura_que_a_pagina_nao_listava_ganha_id_e_so_vale_dentro_do_jogo(self):
+        (self.pastas.raiz / "segredo.png").write_bytes(PNG)
+        self.obra("bochino693-outro", "b" * 12, {"assets/capa.png": PNG})
+        texto = ("![foto](assets/foto_da_maquina.jpg)\n"                    # do jogo, mas a página não listava
+                 "![de novo](<assets/foto_da_maquina.jpg>)\n"
+                 "![fora do Gerador](../../segredo.png)\n"
+                 "![de outro jogo](../bochino693-outro-bbbbbbbbbbbb/assets/capa.png)\n"
+                 "![da internet](https://exemplo.com/a.png) ![sem protocolo](//exemplo.com/a.png)\n"
+                 "![do disco](C:/Windows/win.png) ![do disco](/etc/passwd.png)\n"
+                 "![programa](montagem/pico/code.py) ![sumiu](assets/nao_existe.png) ![vazia](assets/vazia.png)\n")
+        j = self.kids({"MONTAGEM.md": texto, "assets/foto_da_maquina.jpg": b"\xff\xd8jpg", "assets/vazia.png": b""})
+        r = self.d.texto(j["outros"][0]["id"])
+        self.assertEqual(list(r["imagens"]), ["assets/foto_da_maquina.jpg"])
+        caminho, tipo = self.d.imagem(r["imagens"]["assets/foto_da_maquina.jpg"])
+        self.assertEqual((caminho.name, tipo), ("foto_da_maquina.jpg", "image/jpeg"))
+        de_novo = self.d.texto(j["outros"][0]["id"])                 # pedir de novo não inventa outro id
+        self.assertEqual(de_novo["imagens"], r["imagens"])
+
+    def test_txt_e_texto_puro_e_arquivo_antigo_em_ansi_nao_quebra(self):
+        j = self.kids({"montagem/LIGACAO.txt": "x"}, sem=("MONTAGEM.md",))
+        (self.pasta / "montagem/LIGACAO.txt").write_bytes("Ligação do botão: ![x](MONTAGEM.png)".encode("cp1252"))
+        r = self.d.texto(j["outros"][0]["id"])
+        self.assertEqual((r["arquivo"], r["markdown"], r["imagens"]), ("LIGACAO.txt", False, {}))
+        self.assertEqual(r["texto"], "Ligação do botão: ![x](MONTAGEM.png)")
+
+    def test_so_texto_que_a_varredura_achou(self):
+        j = self.kids({"montagem/esquema_eletrico.pdf": b"%PDF-1.4"})
+        pdf = next(o for o in j["outros"] if o["tipo"] == "PDF")
+        for ident in (j["desenhos"][0]["id"], j["sketches"][0]["id"], pdf["id"], "0" * 24, "", None, 7,
+                      "../MONTAGEM.md", str(self.pasta / "MONTAGEM.md"), str(self.pastas.config)):
+            self.assertIsNone(self.d.texto(ident), ident)
+
+    def test_texto_que_sumiu_ou_ficou_em_branco(self):
+        j = self.kids()
+        ident = j["outros"][0]["id"]
+        (self.pasta / "MONTAGEM.md").write_text("  \n\n", encoding="utf-8")
+        self.assertIsNone(self.d.texto(ident))
+        (self.pasta / "MONTAGEM.md").unlink()
+        self.assertIsNone(self.d.texto(ident))
+
+    def test_atalho_que_aponta_para_fora_nao_e_lido(self):
+        j = self.kids()
+        segredo = self.tmp / "segredo.md"
+        segredo.write_text("# a senha", encoding="utf-8")
+        alvo = self.pasta / "MONTAGEM.md"
+        alvo.unlink()
+        try:
+            alvo.symlink_to(segredo)
+        except (OSError, NotImplementedError):
+            self.skipTest("este sistema não deixa criar atalho")
+        self.assertIsNone(self.d.texto(j["outros"][0]["id"]))
+
+    def test_codigo_novo_aposenta_o_texto_e_as_figuras_do_antigo(self):
+        j = self.kids({"MONTAGEM.md": "![foto](assets/foto.png)", "assets/foto.png": PNG})
+        ident = j["outros"][0]["id"]
+        figura = self.d.texto(ident)["imagens"]["assets/foto.png"]
+        self.obra("bochino693-jogo", "b" * 12, {**KIDS, "MONTAGEM.md": "# Montagem nova"})
+        novo = self.d.montar([self.jogo()])["jogos"][0]["outros"][0]
+        self.assertEqual(self.d.texto(novo["id"])["texto"], "# Montagem nova")
+        self.assertIsNone(self.d.texto(ident))
+        self.assertIsNone(self.d.imagem(figura))
 
 
 if __name__ == "__main__":

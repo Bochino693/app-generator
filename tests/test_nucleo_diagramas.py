@@ -28,6 +28,7 @@ class TestDiagramasNoNucleo(CasoNucleo):
         self.assertEqual(n.diagramas(), {"ok": False, "erro": "Entre na sua conta.", "jogos": []})
         self.assertIsNone(n.imagem_de_diagrama("a" * 24))
         self.assertEqual(n.abrir_diagrama("a" * 24), {"ok": False, "erro": "Entre na sua conta."})
+        self.assertEqual(n.texto_do_diagrama("a" * 24), {"ok": False, "erro": "Entre na sua conta."})
 
     def test_lista_o_que_o_codigo_baixado_traz(self):
         n, jogo = self.com_placa()
@@ -80,6 +81,35 @@ class TestDiagramasNoNucleo(CasoNucleo):
                 self.assertFalse(r["ok"], chute)
                 self.assertIn("Não achei mais este arquivo", r["erro"])
         abrir.assert_not_called()
+
+    def test_instrucoes_lidas_dentro_do_gerador(self):
+        self.obra({"MONTAGEM.md": "# Montagem do controle\n\n![Montagem](montagem/MONTAGEM.png)\n",
+                   "montagem/MONTAGEM.png": PNG, "montagem/pico/code.py": "import board\n"})
+        n = self.logado()
+        jogo = next(j for j in n.diagramas()["jogos"] if j["slug"] == "grid-blast")
+        texto = jogo["outros"][0]
+        self.assertEqual((texto["titulo"], texto["tipo"]), ("Montagem do controle", "Texto"))
+        r = n.texto_do_diagrama(texto["id"])
+        self.assertEqual((r["ok"], r["arquivo"], r["markdown"]), (True, "MONTAGEM.md", True))
+        self.assertIn("# Montagem do controle", r["texto"])
+        arquivo, tipo = n.imagem_de_diagrama(r["imagens"]["montagem/MONTAGEM.png"])
+        self.assertEqual((arquivo.name, tipo), ("MONTAGEM.png", "image/png"))
+        self.assertNotIn(str(self.tmp), repr(r))
+
+    def test_instrucoes_so_com_login_e_so_do_que_e_texto(self):
+        n, jogo = self.com_placa()
+        for chute in (jogo["desenhos"][0]["id"], jogo["sketches"][0]["id"], "0" * 24, "", None, "../config.json"):
+            r = n.texto_do_diagrama(chute)
+            self.assertFalse(r["ok"], chute)
+            self.assertIn("Não achei mais este arquivo", r["erro"])
+        self.assertTrue(n.sair()["ok"])
+        self.assertEqual(n.texto_do_diagrama(jogo["desenhos"][0]["id"]), {"ok": False, "erro": "Entre na sua conta."})
+
+    def test_leitura_que_tropeca_vira_aviso_e_nao_derruba_a_tela(self):
+        n, jogo = self.com_placa()
+        with mock.patch.object(n._diagramas, "texto", side_effect=RuntimeError("disco ruim")):
+            r = n.texto_do_diagrama("a" * 24)
+        self.assertEqual((r["ok"], "Não achei mais este arquivo" in r["erro"]), (False, True))
 
     def test_sistema_que_nao_consegue_abrir(self):
         n, jogo = self.com_placa()
