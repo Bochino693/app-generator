@@ -99,6 +99,39 @@ class TestFotoChegaNaConferencia(CasoNucleo):
         self.assertNotEqual(self.do_estado(n), primeira)
         self.assertEqual(n.capa_do_jogo("grid-blast")[0].read_bytes(), png(512, 512))
 
+    def test_a_procura_da_foto_acontece_antes_de_a_conferencia_terminar(self):
+        """Depois de "ativo=False" não pode sobrar trabalho: quem pede outra conferência em seguida é atendido.
+
+        (No Windows, olhar a pasta dos jogos depois de encerrar fazia o pedido seguinte cair no "já estou
+        conferindo" sem conferir nada.)"""
+        n = self.logado()
+        visto = []
+        original = n._capas.sem_foto
+
+        def espiar(jogos):
+            visto.append(n.sync["ativo"])
+            return original(jogos)
+
+        n._capas.sem_foto = espiar
+        self.conferir(n)
+        self.assertEqual(visto, [True])
+
+    def test_problema_na_foto_nao_para_a_conferencia_nem_a_tela(self):
+        n = self.logado()
+
+        def quebra(_jogos):
+            raise RuntimeError("disco esquisito")
+
+        n._capas.sem_foto = quebra
+        n._capas.do_catalogo = quebra
+        self.conferir(n)                                    # termina normalmente
+        self.assertEqual(n.sync["baixados"], ["GRID BLAST"])
+        self.assertEqual(self.do_estado(n), "")             # a tela continua de pé, com as iniciais
+        self.do_estado(n)
+        falhas = [linha for linha in n.linhas_do_log() if "Não consegui procurar as fotos" in linha]
+        self.assertEqual(len(falhas), 1)                    # avisa uma vez, não a cada desenho da tela
+        self.assertIn("disco esquisito", falhas[0])
+
     def test_jogo_sem_arte_avisa_uma_vez_como_dar_foto_a_ele(self):
         n = self.logado()                       # o jogo de teste não traz imagem nenhuma
         self.conferir(n)
