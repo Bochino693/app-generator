@@ -114,6 +114,57 @@ func _process(_delta):
 \t\t_gravar("rodando.txt", "sim")
 """
 
+#: O que um curioso largaria AO LADO do EXE para tentar rodar código dele dentro do jogo: se rodar,
+#: deixa o sinal "invadiu". (No motor blindado nada disso é lido.)
+INVASOR_GD_3 = """extends Node
+
+func _ready():
+\tvar pasta := OS.get_environment("LS_VALIDACAO_PASTA")
+\tif pasta == "":
+\t\treturn
+\tvar f := File.new()
+\tif f.open(pasta + "/invadiu.txt", File.WRITE) == OK:
+\t\tf.store_string("sim")
+\t\tf.close()
+"""
+
+INVASOR_GD_4 = """extends Node
+
+func _ready():
+\tvar pasta := OS.get_environment("LS_VALIDACAO_PASTA")
+\tif pasta == "":
+\t\treturn
+\tvar f := FileAccess.open(pasta + "/invadiu.txt", FileAccess.WRITE)
+\tif f != null:
+\t\tf.store_string("sim")
+\t\tf.close()
+"""
+
+#: O mesmo, para a opção de linha de comando que roda um script no lugar do jogo.
+ROTEIRO_GD_3 = """extends SceneTree
+
+func _init():
+\tvar pasta := OS.get_environment("LS_VALIDACAO_PASTA")
+\tif pasta != "":
+\t\tvar f := File.new()
+\t\tif f.open(pasta + "/invadiu.txt", File.WRITE) == OK:
+\t\t\tf.store_string("sim")
+\t\t\tf.close()
+\tquit()
+"""
+
+ROTEIRO_GD_4 = """extends SceneTree
+
+func _init():
+\tvar pasta := OS.get_environment("LS_VALIDACAO_PASTA")
+\tif pasta != "":
+\t\tvar f := FileAccess.open(pasta + "/invadiu.txt", FileAccess.WRITE)
+\t\tif f != null:
+\t\t\tf.store_string("sim")
+\t\t\tf.close()
+\tquit()
+"""
+
 #: Os quatro jogos da linha Kids (Godot 3.6), como estão no GitHub. Preset vazio: o Gerador usa o do jogo.
 KIDS = [("speed-kids", "Speed Kids", "Bochino693/car-beta"), ("moto-jet-kids", "Moto Jet Kids", "Bochino693/moto-beta"),
         ("sky-kids", "Sky Kids", "Bochino693/air-beta"), ("aqua-kids", "Aqua Kids", "Bochino693/lancha-beta")]
@@ -365,7 +416,7 @@ def registros_do_godot(desde: float) -> list:
 
 def abrir_o_jogo(exe: Path, motor: str, espera_rodando: float = 12.0, espera_pronto: float = 120.0,
                  extra: tuple = ()) -> dict:
-    """Abre o EXE montado e diz o que ele fez: {"pronto", "rodando", "saiu", "aparelho", "pasta_do_usuario"}.
+    """Abre o EXE montado e diz o que ele fez: {"pronto", "rodando", "invadiu", "saiu", "aparelho", ...}.
 
     Em "diagnostico" vai o que ajuda a entender um jogo que não abriu: o que ele escreveu, as
     janelas que deixou abertas (um aviso do Godot trava o jogo esperando o OK) e o registro dele.
@@ -379,6 +430,7 @@ def abrir_o_jogo(exe: Path, motor: str, espera_rodando: float = 12.0, espera_pro
             processo = subprocess.Popen([str(exe), argumento, *extra], env=ambiente, cwd=str(exe.parent),
                                         stdin=subprocess.DEVNULL, stdout=registro, stderr=subprocess.STDOUT)
         pronto, rodando = Path(pasta) / "pronto.txt", Path(pasta) / "rodando.txt"
+        invadiu = Path(pasta) / "invadiu.txt"
         diagnostico = []
         try:
             limite = time.monotonic() + espera_pronto
@@ -391,6 +443,7 @@ def abrir_o_jogo(exe: Path, motor: str, espera_rodando: float = 12.0, espera_pro
                 diagnostico += janelas_do_processo(processo.pid) or ["(o processo não tem janela aberta)"]
             linhas = pronto.read_text(encoding="utf-8", errors="replace").split("\n") if pronto.exists() else []
             return {"pronto": pronto.exists(), "rodando": rodando.exists(), "saiu": processo.poll(),
+                    "invadiu": invadiu.exists(),
                     "aparelho": linhas[0] if linhas else "", "pasta_do_usuario": linhas[1] if len(linhas) > 1 else "",
                     "diagnostico": diagnostico}
         finally:
@@ -460,6 +513,62 @@ def provar_a_trava(log, exe: Path, motor: str, serial: str, sal: str, com_compro
     return defeitos
 
 
+def provar_a_blindagem(log, exe: Path, motor: str) -> list:
+    """O que qualquer um faz SEM ferramenta nenhuma para tentar tirar a trava de um EXE: largar um
+    override.cfg ao lado dele, ou abrir com opções de linha de comando. Devolve os defeitos."""
+    defeitos = []
+    godot3 = motor.startswith("3.")
+    pasta = exe.parent
+    override, invasor, roteiro = pasta / "override.cfg", pasta / "ls_invasor.gd", pasta / "ls_roteiro.gd"
+
+    def tentar(rotulo: str, arquivos: dict, extra: tuple = ()) -> dict:
+        for arquivo, texto in arquivos.items():
+            arquivo.write_text(texto, encoding="utf-8", newline="\n")
+        try:
+            r = abrir_o_jogo(exe, motor, espera_rodando=12.0, espera_pronto=60.0, extra=extra)
+        finally:
+            for arquivo in arquivos:
+                arquivo.unlink(missing_ok=True)
+        log(f"   {rotulo}: abriu={r['pronto']} destravou={r['rodando']} código de fora rodou={r['invadiu']} "
+            f"(código de saída: {r['saiu']})")
+        return r
+
+    r = tentar('override.cfg tirando a trava (Licenca="")', {override: '[autoload]\n\nLicenca=""\n'})
+    if r["rodando"]:
+        defeitos.append(f"{exe.name}: um override.cfg ao lado do EXE TIROU A TRAVA")
+    elif not r["pronto"]:
+        defeitos.append(f"{exe.name}: com um override.cfg ao lado o jogo nem abriu")
+
+    r = tentar("override.cfg tirando a trava (Licenca=null)", {override: "[autoload]\n\nLicenca=null\n"})
+    if r["rodando"]:
+        defeitos.append(f"{exe.name}: um override.cfg (null) ao lado do EXE TIROU A TRAVA")
+
+    r = tentar("override.cfg pondo um script de fora para rodar",
+               {override: '[autoload]\n\nInvasor="*res://ls_invasor.gd"\n',
+                invasor: INVASOR_GD_3 if godot3 else INVASOR_GD_4})
+    if r["invadiu"]:
+        defeitos.append(f"{exe.name}: um override.cfg ao lado do EXE RODOU CÓDIGO DE FORA dentro do jogo")
+    if r["rodando"]:
+        defeitos.append(f"{exe.name}: com o script de fora o jogo destravou")
+
+    r = tentar("linha de comando rodando um script no lugar do jogo",
+               {roteiro: ROTEIRO_GD_3 if godot3 else ROTEIRO_GD_4},
+               extra=("-s" if godot3 else "--script", "ls_roteiro.gd"))
+    if r["invadiu"]:
+        defeitos.append(f"{exe.name}: a linha de comando RODOU UM SCRIPT DE FORA com o motor do jogo")
+    if r["rodando"]:
+        defeitos.append(f"{exe.name}: com a linha de comando o jogo destravou")
+
+    r = tentar("linha de comando trocando o pacote do jogo (--main-pack)", {},
+               extra=("--main-pack", "ls-nao-existe.pck"))
+    if r["rodando"] or r["invadiu"]:
+        defeitos.append(f"{exe.name}: com --main-pack o jogo destravou")
+    elif godot3 and not r["pronto"]:
+        # se o motor obedecesse, procuraria o pacote que não existe e nem abriria
+        defeitos.append(f"{exe.name}: o motor OBEDECEU ao --main-pack (aceita rodar outro pacote no lugar do jogo)")
+    return defeitos
+
+
 def baixar_do_github(repo: str, destino: Path) -> str:
     """O código atual (branch main) de um repositório público. Devolve o commit baixado."""
     pedido = urllib.request.Request(f"https://codeload.github.com/{repo}/zip/refs/heads/main",
@@ -508,14 +617,14 @@ def main() -> int:
     conf["tamanho_pool"] = args.pool
     fer = Ferramentas(pastas, conf, log=log, progresso=progresso)
 
-    log(f"=== 1/8 Preparar o PC ({pastas.raiz})")
+    log(f"=== 1/9 Preparar o PC ({pastas.raiz})")
     fer.preparar_para_montar()
     falta = fer.pronto_para_montar(motor, plataforma)
     if falta:
         log(f"FALHOU: depois de preparar ainda falta {falta}")
         return 1
 
-    log(f"=== 2/8 Compilar o pool de criptografia (Godot {motor}, {plataforma}, {args.pool} chave(s))")
+    log(f"=== 2/9 Compilar o pool de criptografia (Godot {motor}, {plataforma}, {args.pool} chave(s))")
     tempos = []
     for n in range(1, args.pool + 1):
         t0 = time.monotonic()
@@ -552,7 +661,7 @@ def main() -> int:
 
     modulo_montar.novo_sal = sal_anotado
 
-    log("=== 3/8 Montar o mini-jogo com serial (o caminho do botão GERAR)")
+    log("=== 3/9 Montar o mini-jogo com serial (o caminho do botão GERAR)")
     log("    (o repositório dele traz uma trava com atalho e um preset que se diz “editor”)")
     zip_jogo = mini_jogo(pastas.raiz / "mini-jogo.zip", motor, plataforma)
     site = SiteFalso(zip_jogo, chave=CHAVE, jogo="validacao")
@@ -564,7 +673,7 @@ def main() -> int:
                                        criptografar=True, modo_chave="pool"))
     sal_do_primeiro = sais[-1]
 
-    log("=== 4/8 Conferência")
+    log("=== 4/9 Conferência")
     print(resultado.relatorio, flush=True)
     for aviso in resultado.avisos:
         log(f"aviso: {aviso}")
@@ -572,7 +681,7 @@ def main() -> int:
     log("TEMPOS do pool (min): " + ", ".join(f"{t:.1f}" for t in tempos))
     defeitos += defeitos_do_relatorio(resultado.relatorio, resultado.avisos, motor, plataforma)
 
-    log("=== 5/8 Jogo NOVO: sem trava e sem preset (o Gerador põe os dois)")
+    log("=== 5/9 Jogo NOVO: sem trava e sem preset (o Gerador põe os dois)")
     zip_novo = mini_jogo_novo(pastas.raiz / "mini-jogo-novo.zip", motor)
     site_novo = SiteFalso(zip_novo, chave=CHAVE, numero=8, serial="STUV-WXYZ-2345-6789", jogo="validacao-nova")
     variante_nova = {"id": f"validacao-nova-{plataforma}", "nome": "Validação Nova", "repo": "Bochino693/jogo-novo",
@@ -589,7 +698,7 @@ def main() -> int:
         defeitos.append("o jogo novo saiu sem criptografia")
     defeitos += defeitos_do_relatorio(novo.relatorio, novo.avisos, motor, plataforma)
 
-    log("=== 6/8 A trava funcionando no jogo montado")
+    log("=== 6/9 A trava funcionando no jogo montado")
     if plataforma != "windows":
         log("   (APK não abre neste computador: fica a conferência do arquivo, feita acima)")
     else:
@@ -598,7 +707,7 @@ def main() -> int:
         log(f"   {novo.arquivo.name} -- jogo novo, trava posta pelo Gerador:")
         defeitos += provar_a_trava(log, novo.arquivo, motor, site_novo.serial, sal_do_novo, True)
 
-    log("=== 7/8 Os quatro jogos da linha Kids, direto do GitHub")
+    log("=== 7/9 Os quatro jogos da linha Kids, direto do GitHub")
     if not motor.startswith("3."):
         log("   (são jogos do Godot 3.6: ficam para os alvos 3.6)")
     else:
@@ -624,7 +733,7 @@ def main() -> int:
                 if a["saiu"] is not None:
                     defeitos.append(f"{titulo}: o jogo montado fechou sozinho (código {a['saiu']})")
 
-    log("=== 8/8 SEM TRAVA (opção avançada, pedida de propósito) -- e a volta ao normal")
+    log("=== 8/9 SEM TRAVA (opção avançada, pedida de propósito) -- e a volta ao normal")
     casos = [("repositório com trava própria", site, variante, "validacao", "Validação"),
              ("jogo novo", site_novo, variante_nova, "validacao-nova", "Validação Nova")]
     for rotulo, site_do_caso, variante_do_caso, slug, titulo in casos:
@@ -658,6 +767,13 @@ def main() -> int:
     if plataforma == "windows":
         log(f"   {de_volta.arquivo.name} -- montado depois do sem trava:")
         defeitos += provar_a_trava(log, de_volta.arquivo, motor, site.serial, sal_de_volta, True)
+
+    log("=== 9/9 Blindagem do motor: override.cfg e linha de comando não tiram a trava")
+    if plataforma != "windows":
+        log("   (APK não abre neste computador; nele não existe “ao lado do arquivo” nem linha de comando)")
+    else:
+        log(f"   {de_volta.arquivo.name}:")
+        defeitos += provar_a_blindagem(log, de_volta.arquivo, motor)
 
     if defeitos:
         for defeito in defeitos:
