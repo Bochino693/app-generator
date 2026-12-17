@@ -57,8 +57,8 @@ LOGIN_SEM_INTERNET = "O login precisa de internet. Conecte e tente de novo."
 PASSOS_GERAR = [
     ("pc", "Este PC"),
     ("cripto", "Criptografia"),
-    ("serial", "Serial"),
     ("codigo", "Código do jogo"),
+    ("serial", "Serial"),
     ("montar", "Montagem"),
     ("conferir", "Conferência"),
 ]

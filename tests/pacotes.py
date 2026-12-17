@@ -117,6 +117,35 @@ def bibliotecas_de(modelo) -> dict | None:
         return {n: z.read(n) for n in z.namelist() if n.startswith("lib/") and n.endswith(".so")}
 
 
+def compactado(dados: bytes, modo: int = 1, bloco: int = 4096) -> bytes:
+    """`dados` como o Godot grava um recurso binário COMPACTADO ("RSCC").
+
+    `modo`: 1 = Deflate, 3 = gzip (os dois que o Python abre sozinho), 2 = Zstandard (precisa do
+    módulo), 0 = FastLZ (aqui os blocos vão sem compactar: serve só para o teste do "não abri")."""
+    import zlib
+    pedacos = [dados[i:i + bloco] for i in range(0, len(dados), bloco)]
+    if len(dados) % bloco == 0:
+        pedacos.append(b"")           # o Godot sempre grava (tamanho // bloco) + 1 blocos
+    if modo == 1:
+        blocos = [zlib.compress(p) for p in pedacos]
+    elif modo == 3:
+        blocos = []
+        for p in pedacos:
+            c = zlib.compressobj(wbits=31)
+            blocos.append(c.compress(p) + c.flush())
+    elif modo == 2:
+        try:
+            from compression import zstd
+            blocos = [zstd.compress(p) for p in pedacos]
+        except ImportError:
+            import zstandard
+            blocos = [zstandard.ZstdCompressor().compress(p) for p in pedacos]
+    else:
+        blocos = pedacos
+    return (b"RSCC" + struct.pack("<III", modo, bloco, len(dados))
+            + b"".join(struct.pack("<I", len(b)) for b in blocos) + b"".join(blocos))
+
+
 def exe(caminho, pacote_do_jogo: bytes | None, motor: bytes | None = None) -> Path:
     """Um .exe com o jogo embutido no fim (None = sem jogo dentro). `motor`: o começo do arquivo."""
     with open(caminho, "wb") as f:
@@ -146,6 +175,8 @@ def scripts_exportados(scripts: dict, motor: str, cripto: bool, chave: str = "",
     (criptografado) ou .gdc; Godot 4: vira .gdc. Os dois deixam um
     ".gd.remap" apontando para o arquivo novo. `abertos`: scripts que
     "escapam" da criptografia (para os testes de defeito).
+    Script VAZIO, no Godot 3, vai para o pacote como está (.gd, sem nada dentro):
+    o exportador de verdade não transforma arquivo vazio.
     """
     godot3 = motor.startswith("3")
     saida, cifrados = {}, []
@@ -153,6 +184,9 @@ def scripts_exportados(scripts: dict, motor: str, cripto: bool, chave: str = "",
         base = nome[:-3]
         aberto = nome in abertos or not cripto
         bruto = texto.encode("utf-8") if isinstance(texto, str) else texto
+        if godot3 and not bruto:
+            saida[nome] = b""
+            continue
         if godot3:
             novo = base + (".gdc" if aberto else ".gde")
             # .gdc de verdade guarda os textos do script abertos; o .gde é o .gdc cifrado

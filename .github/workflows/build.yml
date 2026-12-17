@@ -41,8 +41,13 @@ jobs:
         with:
           python-version: "3.12"
 
+      # zstandard: com ele o Gerador abre as cenas binárias compactadas do Godot 3 (o editor grava
+      # em Zstandard) para procurar código embutido. Vai dentro do .exe; os testes também o usam.
       - name: Testes do Gerador
-        run: python -m unittest discover -s tests -v
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "zstandard>=0.22,<1"
+          python -m unittest discover -s tests -v
 
       - name: Montar o .exe
         run: |
@@ -104,6 +109,7 @@ jobs:
               elseif ($r.tela.fase -ne $caso.fase) { $falhas += "${jeito}: a tela abriu em '$($r.tela.fase)' e nao em '$($caso.fase)'" }
               elseif (-not $r.tela.fonte) { $falhas += "${jeito}: a fonte do app nao carregou" }
               elseif ($r.modelos -lt 2) { $falhas += "${jeito}: o .exe veio sem os modelos da trava de licenca" }
+              elseif (-not $r.zstd) { $falhas += "${jeito}: o .exe nao abre recurso compactado em Zstandard (faltou o zstandard no pacote)" }
               elseif ($r.tela.sobra_largura -gt 0) { $falhas += "${jeito}: a tela passou $($r.tela.sobra_largura) px da largura da janela" }
               else { "OK: $jeito abriu, tela de $($r.tela.largura) x $($r.tela.altura), codigo de saida $($p.ExitCode)" }
             } else {

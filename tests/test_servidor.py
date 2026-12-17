@@ -488,6 +488,15 @@ class TestVersaoDoGerador(CasoServidor):
         self.assertNotRegex(script, r"prefs\.sem_?trava")
         # o pedido sem trava passa pela confirmação -- no botão Gerar e no "Tentar de novo"
         self.assertEqual(len(re.findall(r"await confirmarSemTrava\(", script)), 2)
+        # desistir na confirmação DESLIGA a caixa (ela é desligada antes de olhar a resposta)
+        self.assertRegex(script, r"const sim = await confirmarSemTrava\([^;]*;\s*desligarSemTrava\(\);[^\n]*\n\s*if \(!sim\) return;")
+        # "gerar de novo o jogo desta máquina" (página Máquinas) é sempre com a trava
+        de_novo = script[script.index('$("#maq-corpo").addEventListener("click"'):]
+        de_novo = de_novo[:de_novo.index('definirModo("existe")')]
+        self.assertIn('$("#g-semtrava").checked = false;', de_novo)
+        # e quando o jogo escolhido some da lista, a seleção nova também nasce com a trava
+        self.assertRegex(script, r"sel\.variante = primeiro \? primeiro\.variantes\[0\]\.id : \"\";\s*"
+                                 r"\$\(\"#g-semtrava\"\)\.checked = false;")
         self.assertIn('titulo: "Gerar SEM a trava do serial?"', script)
 
     def test_toda_rota_que_a_tela_chama_existe(self):

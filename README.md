@@ -211,8 +211,10 @@ Página **Gerar**:
    depois de uma atualização do jogo).
 4. Clique em **Gerar APK** / **Gerar EXE** e confirme.
 
-A tela mostra cada etapa (este PC, criptografia, serial, código do jogo,
-montagem, conferência). No fim aparecem o **Nº da máquina**, o serial (com
+A tela mostra cada etapa (este PC, criptografia, código do jogo, serial,
+montagem, conferência). O código é baixado e olhado **antes** de criar o
+serial: se o download falhar, ou o código tiver algo que impede a montagem,
+nenhuma máquina fica criada à toa no site. No fim aparecem o **Nº da máquina**, o serial (com
 botão de copiar) e o botão **Abrir a pasta**. **Escreva o Nº dentro da
 máquina.** O arquivo sai em `Documentos\Jogos Lazer Sport` com o nome do
 jogo e o Nº (ex.: `GRID-BLAST-N0007.apk`); a pasta pode ser trocada em
@@ -221,9 +223,10 @@ jogo e o Nº (ex.: `GRID-BLAST-N0007.apk`); a pasta pode ser trocada em
 Antes de entregar o arquivo o Gerador confere se a licença e a **trava de
 licença** estão dentro do jogo (e se a trava está registrada para abrir
 junto com ele), se **todos os scripts** do jogo saíram mesmo criptografados
-(não só os da licença) e se o **motor do jogo carrega a chave desta
-máquina** (sem ela o jogo nem abre). Se algo deu errado o arquivo sai como
-`...REPROVADO.apk` e **não deve ser instalado**.
+(não só os da licença), se o **motor do jogo carrega a chave desta
+máquina** (sem ela o jogo nem abre) e se o motor é o **blindado** (veja
+“Segurança”). Se algo deu errado o arquivo sai como `...REPROVADO.apk` e
+**não deve ser instalado**.
 
 Se a montagem de uma máquina NOVA falhar depois de o serial ter sido criado,
 a tela de erro já oferece **Tentar de novo** com o mesmo Nº — não é criado
@@ -303,9 +306,31 @@ GitHub.
   serial) não chega à máquina. A trava padrão **não tem atalho nenhum** —
   nem “modo editor”.
 - **O arquivo pronto só passa se a trava está dentro dele**: o Gerador abre
-  o APK/EXE montado e confere o script da trava e o registro dela (autoload
-  “Licenca”). No Godot 4 ele decifra o índice do pacote com a chave da
-  máquina — o que também prova que o pacote abre com ela.
+  o APK/EXE montado e confere o script da trava e o registro dela. O
+  registro é **lido** nas configurações do jogo exportado (`project.binary`):
+  tem que ser exatamente o autoload “Licenca” apontando para
+  `autoload/Licenca.gd`, e sem **desvio** nenhum (`Licenca.standalone=...`,
+  que no Godot 3 trocaria o registro no jogo exportado). O que o repositório
+  do jogo disser sobre a “Licenca” na seção `[autoload]` — registro em outra
+  posição, desvios — sai na montagem; fica uma linha só, a do Gerador, na
+  frente de todos os outros autoloads. No Godot 4 o Gerador decifra o índice
+  do pacote com a chave da máquina — o que também prova que o pacote abre
+  com ela.
+- **O motor é blindado.** O motor do Godot que vai dentro do jogo é
+  compilado pelo Gerador, e a partir da 2.1.1 ele é compilado **sem as
+  portas que tiravam a trava sem ferramenta nenhuma**: não lê o arquivo
+  `override.cfg` (duas linhas num arquivo de texto ao lado do EXE tiravam a
+  trava da inicialização, ou punham um script de fora para rodar dentro do
+  jogo — medido no Godot de verdade, no 3.6 e no 4.6.1) e, no Godot 3.6, não
+  aceita as opções de linha de comando que rodam um script de fora ou trocam
+  o pacote do jogo (`-s`, `--main-pack`, `--path`, `--remote-fs`,
+  `--remote-debug`; no 4.6.1 o motor de exportação já vem sem elas). O motor
+  blindado carrega uma marca; o Gerador confere a marca ao compilar, antes
+  de montar e no arquivo pronto. **Motor guardado no PC de antes da 2.1.1 é
+  compilado de novo sozinho** na primeira montagem (alguns minutos; é uma
+  vez só por motor). **Os arquivos gerados antes da 2.1.1 têm o motor
+  antigo:** para fechar a porta numa máquina já entregue, gere o jogo dela
+  de novo (“Já existe”, com o mesmo Nº) e reinstale.
 - **O motor tem que carregar a chave da máquina.** O jogo só abre o que foi
   criptografado se o motor dentro do APK/EXE foi compilado com a mesma
   chave. O Gerador prova isso três vezes: ao compilar (motor que não saiu com
@@ -323,8 +348,12 @@ GitHub.
 - **Godot 3: código só em arquivo `.gd`.** O Godot 3 criptografa os scripts
   `.gd` e mais nada; um script escrito **dentro** de uma cena (`.tscn`) ou de
   um recurso (`.tres`) sairia legível. Por isso a montagem criptografada do
-  Godot 3 para, antes de exportar, se o jogo tiver script embutido — com o
-  nome dos arquivos, para passar o código a um `.gd`. (Cenas, imagens e sons
+  Godot 3 para, antes de criar o serial, se o jogo tiver script embutido — com
+  o nome dos arquivos, para passar o código a um `.gd`. Cena ou recurso
+  binário que o editor gravou compactado (`.scn`/`.res`) é aberto para olhar
+  dentro; pasta com `.gdignore` fica de fora, como no Godot. Também para se
+  houver script com a extensão fora do padrão (`Fase.GD`): o Godot 3 abre,
+  mas não criptografa. Script vazio não conta — não há código nele. (Cenas, imagens e sons
   de um jogo do Godot 3 **não** são criptografados: dá para extraí-los do
   arquivo. O que fica protegido é o código. No Godot 4 cenas e recursos de
   texto também entram na criptografia; mídia grande fica de fora.)
@@ -338,9 +367,15 @@ GitHub.
   enquanto o Godot roda — o arquivo original volta no fim, mesmo se der erro).
 - **Limite honesto:** a chave precisa estar dentro do motor do jogo para ele
   conseguir abrir os próprios scripts. Um especialista em engenharia reversa,
-  com tempo, consegue extraí-la do binário. A criptografia sobe muito a
-  barreira (copiar o APK de uma máquina para outra não funciona, e ler o
-  código deixa de ser trivial), mas não é impossível de quebrar.
+  com tempo e ferramentas, consegue extraí-la do binário — e aí lê o código
+  **daquela máquina**. Do mesmo jeito, quem desmonta o arquivo, troca as
+  configurações do jogo lá dentro e monta de novo (no APK, assinando outra
+  vez) consegue tirar a trava daquela cópia: nenhum programa que roda 100%
+  offline no aparelho de quem o tem na mão consegue impedir isso. O que o
+  Gerador garante é que **não existe caminho sem ferramenta** (copiar o
+  arquivo, largar um arquivo de texto ao lado, passar uma opção na linha de
+  comando) e que o código não sai legível. A barreira é alta, não
+  intransponível.
 - **O serial é a senha.** Quem tem o APK **e** o serial daquela máquina
   consegue ativar em outro aparelho, e o jogo (que é 100% offline) não tem
   como avisar. O serial fica só com a empresa: digite na instalação e não
@@ -358,6 +393,9 @@ GitHub.
 | “A trava de licença deste jogo está PELA METADE” | O repositório tem um pedaço da trava e não o resto (o autoload “Licenca” sem o `autoload/Licenca.gd`, ou sem o `licenca_local.gd`). Tire os pedaços do repositório (o Gerador coloca a trava inteira) ou complete |
 | “A TRAVA DE LICENÇA NÃO está dentro do APK/EXE” (arquivo `REPROVADO`) | O preset de exportação do jogo deixou o script da trava de fora (filtro “exclude” pegando `autoload/` ou `*.gd`). Corrija o filtro no `export_presets.cfg` do jogo e gere de novo |
 | O jogo montado (EXE do Godot 4) abre com “Couldn't load project data… Is the .pck file missing?” | Foi montado pela 2.1.0 com um motor que carregava a chave de outra máquina. Gere de novo com a 2.1.1 ou mais nova: ela confere o motor, recompila sozinha (alguns minutos) e só entrega arquivo que abre |
+| “O motor deste EXE/APK é de ANTES da blindagem” (arquivo `REPROVADO`) | O arquivo saiu com um motor que ainda lia o `override.cfg`. Gere de novo (o Gerador compila o motor blindado sozinho); se repetir, mande o log da pasta `logs` |
+| “Este jogo tem código escrito DENTRO de cena ou recurso” / “…script com a extensão fora do padrão” | Só Godot 3 com criptografia: esse código sairia legível. Passe o script embutido para um arquivo `.gd` (ou renomeie `Fase.GD` para `Fase.gd`), envie para o GitHub e gere de novo. Nenhum serial foi criado |
+| Aviso “Não consegui olhar dentro de N cena(s)/recurso(s) compactado(s)” | O Gerador não conseguiu abrir uma cena binária compactada para ver se tem código dentro (o jogo foi montado). Se aparecer, mande o log da pasta `logs` |
 | “O motor deste EXE/APK NÃO carrega a chave desta máquina” (arquivo `REPROVADO`) | O arquivo saiu com um motor compilado com outra chave. Gere de novo (o Gerador recompila o motor sozinho); se repetir, mande o log da pasta `logs` |
 | Aviso de que o site está sem o token do GitHub | Configure `GERADOR_GITHUB_TOKEN` no site (veja acima) |
 | “A compilação do Godot falhou” / “O Gradle falhou…” | A mensagem já traz o motivo; o registro completo fica em `C:\LazerSport\gerador\logs\` (o nome do arquivo aparece no erro). Falta de espaço em disco é a causa mais comum |
@@ -375,7 +413,9 @@ python -m unittest discover -s tests -v
 Os testes usam um site, um Godot, um SCons e um Gradle de mentira
 (`tests/godot_falso.py`) e montam APK e EXE de Godot 3.6 e 4.6.1 de ponta a
 ponta; também cobrem o núcleo do programa e o servidor local. Só biblioteca
-padrão do Python (3.10+).
+padrão do Python (3.10+); o `zstandard` é opcional (com ele o Gerador abre
+as cenas binárias compactadas do Godot 3 para procurar código embutido — o
+`.exe` publicado já leva).
 
 **Como o programa é feito** (pasta `lsgerador/`):
 

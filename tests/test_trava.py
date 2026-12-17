@@ -37,6 +37,37 @@ class TestAutoload(unittest.TestCase):
         texto = f"[autoload]\n\n{LINHA}\n"
         self.assertEqual(trava.com_autoload(texto), texto)
 
+    def test_registrada_mais_embaixo_sobe_para_o_primeiro_lugar(self):
+        # a trava tem que congelar o jogo ANTES de qualquer outro autoload rodar
+        texto = f'[autoload]\n\nGame="*res://g.gd"\n{LINHA}\nSom="*res://som.gd"\n'
+        self.assertEqual(trava.com_autoload(texto), f'[autoload]\n\n{LINHA}\nGame="*res://g.gd"\nSom="*res://som.gd"\n')
+
+    def test_a_mesma_linha_fora_da_secao_autoload_nao_e_registro(self):
+        # em outra seção (ou antes de todas) a linha é outra configuração: não registra autoload nenhum.
+        # Antes, o Gerador via a linha, achava que a trava já estava registrada e não registrava.
+        for texto in (f'[application]\n\n{LINHA}\nconfig/name="X"\n',
+                      f'{LINHA}\nconfig_version=4\n\n[application]\n\nconfig/name="X"\n',
+                      f'[application]\n\n{LINHA}\n\n[autoload]\n\nGame="*res://g.gd"\n'):
+            with self.subTest(texto=texto[:30]):
+                novo = trava.com_autoload(texto)
+                self.assertEqual(novo.count(LINHA), 2)                       # a de fora ficou; a nossa entrou
+                self.assertRegex(novo, r"\[autoload\]\n\n" + re.escape(LINHA) + r"\n")
+                self.assertEqual(trava.sem_autoload(novo), novo.replace("[autoload]\n\n" + LINHA + "\n",
+                                                                         "[autoload]\n\n"))
+
+    def test_desvio_do_registro_sai_junto(self):
+        # "Licenca.standalone=..." troca o autoload no jogo exportado (o Godot usa o desvio no lugar)
+        texto = ('[autoload]\n\nGame="*res://g.gd"\n' + LINHA + '\nLicenca.standalone=""\n'
+                 '"Licenca.pc"="*res://outra.gd"\n  Licenca.Windows = "*res://w.gd"\nLicencas="*res://lista.gd"\n\n'
+                 '[display]\n\nLicenca.x=1\n')
+        limpo = '[autoload]\n\nGame="*res://g.gd"\nLicencas="*res://lista.gd"\n\n[display]\n\nLicenca.x=1\n'
+        self.assertEqual(trava.sem_autoload(texto), limpo)
+        self.assertEqual(trava.com_autoload(texto), limpo.replace("[autoload]\n\n", f"[autoload]\n\n{LINHA}\n"))
+
+    def test_nome_da_secao_com_espacos(self):
+        novo = trava.com_autoload('[ autoload ]\n\nLicenca="*res://outra/Trava.gd"\nGame="*res://g.gd"\n')
+        self.assertEqual(novo, f'[ autoload ]\n\n{LINHA}\nGame="*res://g.gd"\n')
+
 
 class TestModelos(unittest.TestCase):
     def test_os_dois_modelos_existem_e_levam_o_nome_do_jogo(self):
@@ -93,6 +124,15 @@ class TestSituacaoEDesfazer(CasoComPasta):
             ("incompleta", {"project.godot": com, "autoload/Licenca.gd": "extends Node\n"}),  # falta o embutido
             ("incompleta", {"project.godot": "config_version=4\n", "autoload/Licenca.gd": "extends Node\n"}),
             ("incompleta", {"project.godot": '[autoload]\n\nLicenca="*res://outra/Trava.gd"\n'}),  # outra "Licenca"
+            # a linha certa na seção errada não registra nada: com o script lá, é trava pela metade
+            ("incompleta", {"project.godot": f"[application]\n\n{LINHA}\n", "autoload/Licenca.gd": "extends Node\n",
+                            "licenca_local.gd": "x"}),
+            ("nenhuma", {"project.godot": f"[application]\n\n{LINHA}\n"}),
+            # só um desvio do registro, sem o registro: pela metade
+            ("incompleta", {"project.godot": '[autoload]\n\nLicenca.standalone=""\n'}),
+            # trava inteira E um desvio: é a do jogo (o Gerador troca tudo pela dele, e o desvio sai)
+            ("propria", {"project.godot": com + 'Licenca.standalone=""\n', "autoload/Licenca.gd": "extends Node\n",
+                         "licenca_local.gd": "x"}),
         ]
         for i, (esperado, arquivos) in enumerate(casos):
             with self.subTest(caso=i):
@@ -115,6 +155,18 @@ class TestSituacaoEDesfazer(CasoComPasta):
         self.assertEqual(sorted(p.name for p in proj.iterdir()), ["g.gd", "project.godot"])
         posta.desfazer()  # de novo não estraga nada
         self.assertEqual(trava.situacao(proj), "nenhuma")
+
+    def test_por_tira_o_desvio_e_desfazer_devolve(self):
+        original = f'config_version=4\n\n[autoload]\n\nGame="*res://g.gd"\n{LINHA}\nLicenca.standalone=""\n'
+        proj = self.projeto(**{"project.godot": original, "g.gd": "extends Node\n",
+                               "autoload/Licenca.gd": "extends Node\n# a do jogo\n", "licenca_local.gd": "x"})
+        posta = trava.por(proj, "3.6", "Jogo")
+        texto = (proj / "project.godot").read_text(encoding="utf-8")
+        self.assertEqual(texto, f'config_version=4\n\n[autoload]\n\n{LINHA}\nGame="*res://g.gd"\n')
+        self.assertIn('const JOGO := "Jogo"', (proj / "autoload" / "Licenca.gd").read_text(encoding="utf-8"))
+        posta.desfazer()
+        self.assertEqual((proj / "project.godot").read_text(encoding="utf-8"), original)
+        self.assertEqual((proj / "autoload" / "Licenca.gd").read_text(encoding="utf-8"), "extends Node\n# a do jogo\n")
 
     # ------------------------------------------------------------ tirar (montagem SEM TRAVA)
     def test_sem_autoload_tira_so_a_licenca(self):

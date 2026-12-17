@@ -331,7 +331,7 @@ class TestGerar(CasoNucleo):
         self.assertIsNone(n.tarefa)
         passos = [d["passo"] for t, d in eventos if t == "progresso" and d.get("passo")]
         vistos = list(dict.fromkeys(passos))
-        self.assertEqual(vistos, ["pc", "cripto", "serial", "codigo", "montar", "conferir"])
+        self.assertEqual(vistos, ["pc", "cripto", "codigo", "serial", "montar", "conferir"])
         e = n.estado()
         self.assertEqual(e["resultado"]["numero"], "0007")
         self.assertEqual(e["jogos"][0]["variantes"][0]["pool"], 1)

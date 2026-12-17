@@ -296,8 +296,16 @@ def mini_jogo(destino: Path, motor: str, plataforma: str) -> Path:
         "export_presets.cfg": VARIANTES[(motor, plataforma)]["presets"]().replace(
             'custom_features=""', 'custom_features="editor,sem_ativador"'),
         "icon.png": _png(),
+        # script vazio: o Godot copia como está (não pode fazer a conferência reprovar o jogo)
+        "vazio.gd": "",
     }
     assert 'custom_features="editor,sem_ativador"' in arquivos["export_presets.cfg"]
+    # e o repositório ainda traz DESVIOS do registro da trava para o jogo exportado: no Godot 3 o
+    # motor usaria o desvio no lugar do registro (a trava não abriria). O Gerador tem que tirá-los.
+    registro = 'Licenca="*res://autoload/Licenca.gd"\n'
+    assert arquivos["project.godot"].count(registro) == 1
+    arquivos["project.godot"] = arquivos["project.godot"].replace(
+        registro, registro + 'Licenca.standalone=""\nLicenca.Windows=""\nLicenca.Android=""\n"Licenca.pc"=""\n')
     return zip_github(destino, arquivos)
 
 
@@ -668,7 +676,8 @@ def main() -> int:
     modulo_montar.novo_sal = sal_anotado
 
     log("=== 3/9 Montar o mini-jogo com serial (o caminho do botão GERAR)")
-    log("    (o repositório dele traz uma trava com atalho e um preset que se diz “editor”)")
+    log("    (o repositório dele traz uma trava com atalho, um preset que se diz “editor”, desvios do")
+    log("     registro da trava para o jogo exportado e um script vazio)")
     zip_jogo = mini_jogo(pastas.raiz / "mini-jogo.zip", motor, plataforma)
     site = SiteFalso(zip_jogo, chave=CHAVE, jogo="validacao")
     variante = {"id": f"validacao-{plataforma}", "nome": "Validação", "repo": "Bochino693/jogo", "ref": "main",

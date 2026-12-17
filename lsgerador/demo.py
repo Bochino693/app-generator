@@ -289,6 +289,10 @@ class NucleoDemo(Nucleo):
                 else:
                     self.progresso("Conferindo a criptografia")
                     self._dormir(0.6)
+            self._passo("codigo")   # o código vem antes do serial, como no Gerador de verdade
+            for i in range(0, 101, 5):
+                self.progresso("Baixando o código do jogo", i, 100)
+                self._dormir(0.05)
             if sem_trava:
                 lic = None
                 self.log("SEM A TRAVA DO SERIAL: nenhuma máquina e nenhum serial são criados no site.")
@@ -304,10 +308,6 @@ class NucleoDemo(Nucleo):
                     except ErroSite as exc:
                         raise ErroGerador(str(exc)) from exc
                 self.log(f"Máquina Nº {lic['numero_maquina']:04d} — serial {lic['serial']}")
-            self._passo("codigo")
-            for i in range(0, 101, 5):
-                self.progresso("Baixando o código do jogo", i, 100)
-                self._dormir(0.05)
             self._passo("montar")
             self.progresso(f"Montando o {tipo} no Godot {v['motor']}")
             self._dormir(2.2)

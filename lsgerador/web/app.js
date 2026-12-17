@@ -493,6 +493,7 @@ function desenharGerar() {
       const primeiro = jogos.find((j) => j.variantes.length);
       sel.jogo = primeiro ? primeiro.slug : "";
       sel.variante = primeiro ? primeiro.variantes[0].id : "";
+      $("#g-semtrava").checked = false;  // o jogo escolhido saiu da lista: a seleção nova nasce COM a trava
     }
     $("#jogos").innerHTML = jogos.map((j, i) => `
       <button class="jogo${j.variantes.length ? "" : " sem"}" data-slug="${esc(j.slug)}" style="--cor:${esc(j.cor)};animation-delay:${i * 35}ms"
@@ -532,8 +533,9 @@ function desenharVersoes() {
     </button>`).join("");
 }
 
-// "Sem a trava do serial": NUNCA vem das preferências nem fica guardada. Nasce desligada, volta a
-// ficar desligada depois de cada pedido e quando se troca de jogo; e o pedido só sai com um "sim".
+// "Sem a trava do serial": NUNCA vem das preferências nem fica guardada. Nasce desligada e volta a
+// ficar desligada depois de cada pedido (feito ou desistido), quando se troca de jogo e quando se
+// pede "gerar de novo" o jogo de uma máquina; e o pedido só sai com um "sim".
 function semTrava() { return $("#g-semtrava").checked; }
 function desligarSemTrava() {
   if (!semTrava()) return;
@@ -683,8 +685,9 @@ async function gerar() {
   if (!jogo || !v) return erroGerar("Escolha o jogo e o aparelho.");
   const p = montarPedido();
   if (p.sem_trava) {
-    if (!(await confirmarSemTrava(jogo, v, !(v.pool > 0)))) return;
-    desligarSemTrava();  // vale para ESTE pedido só: a próxima montagem volta a ser com a trava
+    const sim = await confirmarSemTrava(jogo, v, !(v.pool > 0));
+    desligarSemTrava();  // vale para ESTE pedido só (e desistir desliga): a próxima montagem volta a ser com a trava
+    if (!sim) return;
     return enviarPedido(p);
   }
   if (p.nova && !p.estabelecimento) return erroGerar("Digite o nome do estabelecimento.", "estabelecimento");
@@ -936,6 +939,7 @@ $("#maq-corpo").addEventListener("click", (e) => {
   sel.variante = (jogo.variantes.find((v) => v.id === tr.dataset.variante) || jogo.variantes[0]).id;
   assinaturaJogos = "";
   vista = "form";
+  $("#g-semtrava").checked = false;  // gerar de novo o jogo de UMA máquina é sempre com a trava (o serial dela)
   definirModo("existe");
   $("#g-busca").value = tr.dataset.numero || tr.dataset.serial;
   irPara("gerar");

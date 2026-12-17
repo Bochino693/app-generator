@@ -445,10 +445,50 @@ class TestMontar(CasoComPasta):
         def mexer(arquivos):  # o autoload registrado, mas sem o script
             arquivos["project.godot"] += '\n[autoload]\n\nLicenca="*res://autoload/Licenca.gd"\n'
         self.preparar("3.6-android", com_trava=False, mexer=mexer)
-        with self.assertRaisesRegex(ErroGerador, "PELA METADE"):
+        with self.assertRaisesRegex(ErroGerador, "PELA METADE") as ctx:
             self.montador.montar(self.pedido())
         self.assertEqual(self.vistos(), [])  # nem chamou o Godot
+        self.assertEqual(self.site.criadas, [])                    # nem criou a máquina no site
+        self.assertNotIn("JÁ FOI CRIADO", str(ctx.exception))
         self.conferir_projeto_limpo()
+
+    def test_registro_da_trava_na_secao_errada_nao_monta(self):
+        # a linha do autoload fora da seção [autoload] não registra nada: antes o Gerador achava que
+        # a trava do jogo estava inteira, não registrava a dele, e o arquivo saía sem trava registrada
+        def mexer(arquivos):
+            arquivos["project.godot"] = arquivos["project.godot"].replace(
+                '[autoload]\n\nLicenca="*res://autoload/Licenca.gd"\n', '[autoload]\n\n') \
+                + '\n[debug]\n\nLicenca="*res://autoload/Licenca.gd"\n'
+            self.assertEqual(arquivos["project.godot"].count('Licenca="*res://autoload/Licenca.gd"'), 1)
+        self.preparar("3.6-windows", mexer=mexer)
+        with self.assertRaisesRegex(ErroGerador, "PELA METADE"):
+            self.montador.montar(self.pedido())
+        self.assertEqual((self.vistos(), self.site.criadas), ([], []))
+
+    def test_desvio_do_registro_no_jogo_sai_e_a_trava_fica_registrada(self):
+        # o jogo traz a trava inteira E um desvio dela para o jogo exportado ("Licenca.standalone"):
+        # o Gerador tira o desvio; o arquivo sai com UM registro, o da trava padrão, em primeiro lugar
+        def mexer(arquivos):
+            arquivos["project.godot"] = arquivos["project.godot"].replace(
+                'Licenca="*res://autoload/Licenca.gd"\n',
+                'Licenca="*res://autoload/Licenca.gd"\nLicenca.standalone=""\n"Licenca.pc"="*res://x.gd"\n')
+            self.assertIn("Licenca.standalone", arquivos["project.godot"])
+        for variante in VARIANTES:
+            with self.subTest(variante=variante):
+                self.setUp()
+                self.preparar(variante, mexer=mexer)
+                res = self.montador.montar(self.pedido())
+                self.assertIn("registrada para abrir junto com o jogo", res.relatorio)
+                visto = self._exportou()["projeto"]
+                self.assertEqual(len(re.findall(r"(?m)^\"?Licenca", visto)), 1)
+                self.assertRegex(visto, r'\[autoload\]\n\nLicenca="\*res://autoload/Licenca\.gd"\n')
+                self.conferir_projeto_limpo()
+
+    def test_arquivo_com_desvio_do_registro_e_reprovado(self):
+        for variante in VARIANTES:
+            with self.subTest(variante=variante):
+                self.setUp()
+                self._reprovado(variante, "têm um desvio para ela (autoload/Licenca.standalone)", modo="desvio")
 
     def test_jogo_sem_preset_o_gerador_cria(self):
         esperado = {"3.6-android": ("Gerador - Android", 'platform="Android"'),
@@ -528,7 +568,7 @@ class TestMontar(CasoComPasta):
         self.assertEqual(self.compilados, [("3.6", "windows", chave_pool(CHAVE, 0))])
         self.assertEqual(ordem, ["compilar", "serial"])
         self.assertEqual([p for i, p in enumerate(passos) if i == 0 or passos[i - 1] != p],
-                         ["pc", "cripto", "serial", "codigo", "montar", "conferir"])
+                         ["pc", "cripto", "codigo", "serial", "montar", "conferir"])
         # a montagem seguinte reaproveita: não compila de novo
         self.montador.montar(self.pedido(nova=False, busca="0007"))
         self.assertEqual(len(self.compilados), 1)
@@ -733,11 +773,89 @@ class TestMontar(CasoComPasta):
             with self.subTest(variante=variante):
                 self.setUp()
                 self.preparar(variante, mexer=mexer)
-                with self.assertRaisesRegex(ErroGerador, "DENTRO de cena ou recurso \\(cenas/fase.tscn\\)"):
+                with self.assertRaisesRegex(ErroGerador, "DENTRO de cena ou recurso \\(cenas/fase.tscn\\)") as ctx:
                     self.montador.montar(self.pedido())
                 self.assertEqual([x for x in self.vistos() if x["tipo"] == "exportar"], [])
                 self.assertEqual(list((self.tmp / "saida").glob("*")), [])
+                # parou ANTES de criar a máquina no site: nenhum serial gasto à toa
+                self.assertEqual(self.site.criadas, [])
+                self.assertNotIn("JÁ FOI CRIADO", str(ctx.exception))
                 self.conferir_projeto_limpo()
+
+    def test_godot3_script_com_a_extensao_em_maiusculas_nao_monta(self):
+        # o Godot 3 abre "Fase.GD", mas só criptografa o que termina em ".gd": sairia legível
+        def mexer(arquivos):
+            arquivos["cenas/Fase.GD"] = "extends Node\nvar segredo = 42\n"
+        self.preparar("3.6-android", mexer=mexer)
+        with self.assertRaisesRegex(ErroGerador, "extensão fora do padrão \\(cenas/Fase.GD\\)"):
+            self.montador.montar(self.pedido())
+        self.assertEqual((self.vistos(), self.site.criadas), ([], []))
+        self.conferir_projeto_limpo()
+
+    def test_godot3_script_vazio_monta(self):
+        # script vazio o Godot 3 copia como está; não é código aberto e não pode reprovar o jogo
+        def mexer(arquivos):
+            arquivos["vazio.gd"] = ""
+            arquivos["cenas/outro_vazio.gd"] = ""
+        for variante in ("3.6-android", "3.6-windows"):
+            with self.subTest(variante=variante):
+                self.setUp()
+                self.preparar(variante, mexer=mexer)
+                res = self.montador.montar(self.pedido())
+                self.assertIn("Todos os scripts do jogo estão criptografados (3).", res.relatorio)
+                self.assertEqual(res.avisos, [])
+
+    def test_godot3_cena_compactada_que_nao_deu_para_abrir_vira_aviso(self):
+        import pacotes
+        cena = b"RSRC\0\0GDScript\0script/source\0extends Node\n" + b"\0" * 5000
+        self.preparar("3.6-android")
+        # o zip do "GitHub" de mentira só leva texto: a cena binária entra direto na pasta já extraída
+        self.montador.montar(self.pedido())
+        proj = self.projeto()
+        (proj / "fastlz.scn").write_bytes(pacotes.compactado(cena, 0))      # compactação que o Gerador não abre
+        res = self.montador.montar(self.pedido(nova=False, busca="0007"))
+        self.assertEqual(len(res.avisos), 1)
+        self.assertIn("Não consegui olhar dentro de 1 cena(s)/recurso(s) compactado(s) (fastlz.scn)", res.avisos[0])
+        (proj / "deflate.scn").write_bytes(pacotes.compactado(cena, 1))     # esta abre: tem código dentro
+        with self.assertRaisesRegex(ErroGerador, "DENTRO de cena ou recurso \\(deflate.scn\\)"):
+            self.montador.montar(self.pedido(nova=False, busca="0007"))
+
+    def test_codigo_que_nao_baixa_nao_gasta_serial(self):
+        self.preparar("4.6.1-windows")
+        with mock.patch.object(self.site, "fonte", side_effect=ErroGerador("GitHub fora do ar")):
+            with self.assertRaisesRegex(ErroGerador, "GitHub fora do ar") as ctx:
+                self.montador.montar(self.pedido())
+        self.assertEqual(self.site.criadas, [])
+        self.assertNotIn("JÁ FOI CRIADO", str(ctx.exception))
+
+    # ------------------------------------------------------------ devolver o projeto ao que era
+    def test_arquivo_que_nao_deixa_devolver_nao_impede_os_outros(self):
+        # o export_presets.cfg (no Godot 3, com a chave dentro) "preso" na hora de devolver: o resto
+        # volta ao que era do mesmo jeito, e a cópia do código é marcada para ser extraída de novo
+        import lsgerador.montar as modulo
+        de_verdade = modulo._devolver
+
+        def devolver(arquivo, original, com_uid=False):
+            if arquivo.name == "export_presets.cfg":
+                raise PermissionError("arquivo em uso")
+            return de_verdade(arquivo, original, com_uid)
+
+        self.preparar("3.6-android")
+        with mock.patch.object(modulo, "_devolver", devolver):
+            res = self.montador.montar(self.pedido())
+        self.assertTrue(res.arquivo.exists())
+        proj = self.projeto()
+        # a licença e a trava voltaram (o serial não ficou na cópia)
+        self.assertEqual((proj / "licenca_local.gd").read_text(encoding="utf-8"), self.licenca_original)
+        self.assertEqual((proj / "autoload" / "Licenca.gd").read_text(encoding="utf-8"),
+                         self.arquivos_originais["autoload/Licenca.gd"])
+        self.assertEqual((proj / "project.godot").read_text(encoding="utf-8"), self.arquivos_originais["project.godot"])
+        self.assertTrue(any("não consegui devolver" in l and "export_presets.cfg" in l for l in self.logs))
+        # a próxima montagem não confia nessa cópia: extrai o código de novo, e aí está tudo limpo
+        self.assertFalse((proj / ".lsgerador_extraido").exists())
+        self.montador.montar(self.pedido(nova=False, busca="0007"))
+        self.assertTrue(any("Extraindo o código" in l for l in self.logs[-40:]))
+        self.conferir_projeto_limpo()
 
     def test_godot4_com_script_dentro_de_cena_monta(self):
         # no Godot 4 as cenas entram na criptografia do pacote: não é motivo para parar

@@ -19,7 +19,8 @@ GODOT_FALSO_MODO:
   outro_motor  -> exporta com um motor que não é o do template pedido (sem a chave dentro);
   script_aberto-> "esquece" de criptografar um script do jogo (main.gd);
   poe_trava    -> o pacote sai com a trava dentro e registrada mesmo que o projeto não a tenha
-                  (para a montagem SEM TRAVA: o Gerador tem que reprovar).
+                  (para a montagem SEM TRAVA: o Gerador tem que reprovar);
+  desvio       -> as configurações saem com um desvio do registro da trava ("Licenca.standalone").
 
 O motor do arquivo exportado é o do template que o preset aponta
 ("custom_template/release"), como no Godot de verdade.
@@ -119,11 +120,14 @@ for linha in projeto_godot.replace("\r\n", "\n").split("\n"):
     if m:
         secao = m.group(1)
         continue
-    m = re.match(r'^([A-Za-z0-9_]+)\s*=\s*"(.*)"\s*$', linha)
-    if m and secao == "autoload":
+    # como o Godot: o nome pode vir entre aspas e levar a marca de um desvio ("Licenca.standalone")
+    m = re.match(r'^\s*"?([A-Za-z0-9_.]+)"?\s*=\s*"(.*)"\s*$', linha)
+    if m and secao.strip() == "autoload":
         autoloads[m.group(1)] = m.group(2)
 if modo == "sem_registro":
     autoloads.pop("Licenca", None)
+if modo == "desvio":
+    autoloads["Licenca.standalone"] = ""
 if modo == "poe_trava":
     scripts.setdefault("autoload/Licenca.gd", "extends Node\n# trava que não devia estar aqui\n")
     autoloads["Licenca"] = "*res://autoload/Licenca.gd"

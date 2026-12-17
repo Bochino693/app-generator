@@ -9,6 +9,7 @@ deixa a segunda montagem bem mais rápida.
 from __future__ import annotations
 
 import re
+from pathlib import Path
 
 from .util import ErroGerador, apagar_pasta, baixar, extrair_zip
 
@@ -70,6 +71,23 @@ def _limpar_antigos(pastas, base: str, manter: str, log):
                     apagar_pasta(item)
                 else:
                     item.unlink(missing_ok=True)
+
+
+def descartar_obra(projeto) -> bool:
+    """Marca o código extraído onde está `projeto` para ser extraído DE NOVO na próxima montagem.
+
+    Serve para quando a montagem não conseguiu devolver algum arquivo ao que era (o serial ou a chave
+    poderiam ter ficado na cópia de trabalho): sem a marca, a pasta é apagada e refeita a partir do zip."""
+    pasta = Path(projeto)
+    for candidata in (pasta, *pasta.parents[:6]):
+        marca = candidata / MARCA_OK
+        if marca.exists():
+            try:
+                marca.unlink()
+                return True
+            except OSError:
+                return False
+    return False
 
 
 def preparar_fonte(site, variante: dict, pastas, log, progresso=None, cancelar=None):

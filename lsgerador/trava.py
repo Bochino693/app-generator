@@ -34,9 +34,30 @@ CAMINHO = "autoload/Licenca.gd"
 LINHA_AUTOLOAD = f'{AUTOLOAD}="*res://{CAMINHO}"'
 MARCA_NOME = "__JOGO__"
 
-_SECAO = re.compile(r"^\[([^\]]+)\]\s*$")
-_LINHA_NOSSA = re.compile(r'(?m)^Licenca\s*=\s*"\*res://autoload/Licenca\.gd"')
-_QUALQUER_LICENCA = re.compile(r"(?m)^Licenca\s*=")
+_SECAO = re.compile(r"^\s*\[([^\]]+)\]\s*$")
+#: Uma linha da seção [autoload] que fala do autoload "Licenca": o registro ("Licenca=...") ou um
+#: DESVIO dele para um tipo de exportação ("Licenca.standalone=..."), que o Godot usa no lugar do
+#: registro quando o jogo roda com aquela marca. O nome pode vir entre aspas.
+_SOBRE_A_LICENCA = re.compile(r'^\s*"?Licenca(?P<desvio>\.[^"=\s]*)?"?\s*=\s*(?P<valor>.*?)\s*$')
+_VALOR_NOSSO = f'"*res://{CAMINHO}"'
+
+
+def _da_licenca(texto: str) -> list:
+    """[(número da linha, é desvio?, valor)] do que a seção [autoload] diz sobre o autoload "Licenca".
+
+    Só a seção [autoload] conta: a mesma linha em outra seção é outra configuração (não registra
+    autoload nenhum) e ninguém mexe nela."""
+    achados, secao = [], ""
+    for i, linha in enumerate(texto.replace("\r\n", "\n").split("\n")):
+        m = _SECAO.match(linha)
+        if m:
+            secao = m.group(1).strip()
+            continue
+        if secao == "autoload":
+            m = _SOBRE_A_LICENCA.match(linha)
+            if m:
+                achados.append((i, bool(m.group("desvio")), m.group("valor")))
+    return achados
 
 
 def pasta_modelos() -> Path:
@@ -59,8 +80,9 @@ def situacao(projeto: Path) -> str:
         texto = (projeto / "project.godot").read_text(encoding="utf-8", errors="replace")
     except OSError:
         texto = ""
-    registrada = bool(_LINHA_NOSSA.search(texto))
-    outra = bool(_QUALQUER_LICENCA.search(texto)) and not registrada
+    linhas = _da_licenca(texto)
+    registrada = any(not desvio and valor == _VALOR_NOSSO for _, desvio, valor in linhas)
+    outra = bool(linhas) and not registrada
     script = (projeto / CAMINHO).exists()
     embutido = (projeto / "licenca_local.gd").exists()
     if registrada and script and embutido:
@@ -86,11 +108,14 @@ def texto_da_trava(motor: str, titulo: str) -> str:
 
 
 def com_autoload(texto: str) -> str:
-    """O project.godot com o autoload "Licenca" em PRIMEIRO lugar na seção [autoload]."""
-    if _LINHA_NOSSA.search(texto):
-        return texto
+    """O project.godot com o autoload "Licenca" em PRIMEIRO lugar na seção [autoload].
+
+    O que a seção já disser sobre a "Licenca" sai antes -- o registro do jogo (aponte para onde
+    apontar, esteja na posição que estiver) e qualquer desvio ("Licenca.standalone=..."): fica UMA
+    linha, a do Gerador, na frente de todos os outros autoloads (a trava congela o jogo antes de
+    qualquer outro script rodar)."""
     nl = "\r\n" if "\r\n" in texto else "\n"
-    linhas = texto.replace("\r\n", "\n").split("\n")
+    linhas = sem_autoload(texto).replace("\r\n", "\n").split("\n")
     for i, linha in enumerate(linhas):
         m = _SECAO.match(linha)
         if m and m.group(1).strip() == "autoload":
@@ -107,20 +132,13 @@ def com_autoload(texto: str) -> str:
 
 
 def sem_autoload(texto: str) -> str:
-    """O project.godot SEM o autoload "Licenca" (aponte ele para onde apontar)."""
-    if not _QUALQUER_LICENCA.search(texto):
+    """O project.godot SEM o autoload "Licenca" (aponte ele para onde apontar) e sem desvio dele."""
+    fora = {i for i, _, _ in _da_licenca(texto)}
+    if not fora:
         return texto
     nl = "\r\n" if "\r\n" in texto else "\n"
     linhas = texto.replace("\r\n", "\n").split("\n")
-    saida, secao = [], ""
-    for linha in linhas:
-        m = _SECAO.match(linha)
-        if m:
-            secao = m.group(1).strip()
-        elif secao == "autoload" and _QUALQUER_LICENCA.match(linha):
-            continue
-        saida.append(linha)
-    return nl.join(saida)
+    return nl.join(linha for i, linha in enumerate(linhas) if i not in fora)
 
 
 class TravaPosta:

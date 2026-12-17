@@ -122,6 +122,21 @@ def _opcoes(argv=None):
 
 
 # ------------------------------------------------------------------ o programa
+def _abre_zstandard() -> bool:
+    """O programa consegue abrir o que o Godot 3 compacta em Zstandard (cenas e recursos binários)?
+
+    É com isso que o Gerador olha dentro de uma cena compactada atrás de código embutido."""
+    try:
+        from .verificar import abrir_compactado
+        # um recurso compactado de verdade, bem pequeno: "RSCC", Zstandard, blocos de 4096, 4 letras
+        bloco = bytes.fromhex("28b52ffd2004210000 52535243".replace(" ", ""))
+        dados = b"RSCC" + (2).to_bytes(4, "little") + (4096).to_bytes(4, "little") + (4).to_bytes(4, "little") \
+            + len(bloco).to_bytes(4, "little") + bloco
+        return abrir_compactado(dados) == b"RSRC"
+    except Exception:
+        return False
+
+
 def _modelos_no_pacote() -> int:
     """Quantos modelos da trava de licença vieram com o programa (o .exe tem de trazer os dois)."""
     try:
@@ -147,7 +162,7 @@ class _Autoteste:
     def _gravar(self, dados):
         dados = {"app": NOME, "versao": VERSAO, "janela": getattr(self.nucleo, "janela", ""),
                  "atualizado_de": getattr(self.nucleo, "atualizado_de", ""),
-                 "modelos": _modelos_no_pacote(), **dados}
+                 "modelos": _modelos_no_pacote(), "zstd": _abre_zstandard(), **dados}
         try:
             self.arquivo.parent.mkdir(parents=True, exist_ok=True)
             self.arquivo.write_text(json.dumps(dados, ensure_ascii=False, indent=2), encoding="utf-8")

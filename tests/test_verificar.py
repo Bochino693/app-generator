@@ -11,8 +11,22 @@ import unittest
 
 import pacotes
 from ajuda import CasoComPasta
-from lsgerador.verificar import (_parece_aberto, abrir_cifrado_godot4, arquivos_do_pacote, indice_do_pacote,
-                                 motor_blindado, motor_tem_a_chave, scripts_embutidos, verificar)
+from lsgerador.verificar import (_parece_aberto, abrir_cifrado_godot4, abrir_compactado,
+                                 arquivos_do_pacote, arquivos_do_projeto, configuracoes_do_exe,
+                                 configuracoes_do_jogo, indice_do_pacote, motor_blindado, motor_tem_a_chave,
+                                 scripts_com_outra_extensao, scripts_embutidos, verificar)
+
+def _tem_zstd() -> bool:
+    try:
+        import zstandard  # noqa: F401
+        return True
+    except ImportError:
+        try:
+            from compression import zstd  # noqa: F401
+            return True
+        except ImportError:
+            return False
+
 
 H = "ab" * 32            # o hash do serial
 S = "cd" * 16            # o sal
@@ -172,6 +186,171 @@ class TestVerificar(CasoComPasta):
         self.assertEqual(scripts_embutidos(proj), ["bin.scn", "cenas/fase.tscn", "dados/regra.tres"])
         self.assertEqual(scripts_embutidos(proj, limite=1), ["bin.scn"])
         self.assertEqual(scripts_embutidos(self.tmp / "nao-existe"), [])
+
+    def _gravar(self, proj, arquivos):
+        for nome, conteudo in arquivos.items():
+            (proj / nome).parent.mkdir(parents=True, exist_ok=True)
+            if isinstance(conteudo, bytes):
+                (proj / nome).write_bytes(conteudo)
+            else:
+                (proj / nome).write_text(conteudo, encoding="utf-8")
+        return proj
+
+    COM_SCRIPT = b"RSRC\0\0" + b"GDScript\0" + b"script/source\0extends Node\nvar segredo = 1\n" + b"\0" * 9000
+    SEM_SCRIPT = b"RSRC\0\0" + b"StreamTexture\0" + b"\0" * 9000
+
+    def test_cena_binaria_compactada_e_aberta_para_olhar_dentro(self):
+        # o editor do Godot grava cena/recurso binário compactado: o código embutido não aparece no arquivo
+        proj = self._gravar(self.tmp / "jogo", {
+            "deflate.scn": pacotes.compactado(self.COM_SCRIPT, 1),
+            "gzip.res": pacotes.compactado(self.COM_SCRIPT, 3),
+            "arte.res": pacotes.compactado(self.SEM_SCRIPT, 1),
+            "fastlz.scn": pacotes.compactado(self.COM_SCRIPT, 0),     # este o Gerador não sabe abrir
+            "estragado.res": b"RSCC" + b"\1\0\0\0" + b"\0\x10\0\0" + b"\xff\xff\0\0" + b"lixo",
+        })
+        self.assertNotIn(b"GDScript", (proj / "deflate.scn").read_bytes())
+        nao_lidos = []
+        self.assertEqual(scripts_embutidos(proj, nao_lidos=nao_lidos), ["deflate.scn", "gzip.res"])
+        self.assertEqual(nao_lidos, ["estragado.res", "fastlz.scn"])
+        self.assertEqual(scripts_embutidos(proj), ["deflate.scn", "gzip.res"])   # sem a lista também funciona
+
+    def test_abrir_compactado(self):
+        dados = os.urandom(10_000) + b"fim"
+        for modo in (1, 3):
+            self.assertEqual(abrir_compactado(pacotes.compactado(dados, modo)), dados)
+        self.assertEqual(abrir_compactado(pacotes.compactado(b"x" * 8192, 1, bloco=4096)), b"x" * 8192)  # bloco final vazio
+        self.assertIsNone(abrir_compactado(pacotes.compactado(dados, 0)))
+        self.assertIsNone(abrir_compactado(b"RSRC" + dados))
+        self.assertIsNone(abrir_compactado(b"RSCC" + b"\0" * 4))
+        self.assertIsNone(abrir_compactado(pacotes.compactado(dados, 1)[:60]))
+
+    @unittest.skipUnless(_tem_zstd(), "este Python não tem Zstandard")
+    def test_cena_compactada_em_zstandard_que_e_o_padrao_do_editor(self):
+        proj = self._gravar(self.tmp / "jogo", {"fase.scn": pacotes.compactado(self.COM_SCRIPT, 2),
+                                                "arte.res": pacotes.compactado(self.SEM_SCRIPT, 2)})
+        nao_lidos = []
+        self.assertEqual(scripts_embutidos(proj, nao_lidos=nao_lidos), ["fase.scn"])
+        self.assertEqual(nao_lidos, [])
+
+    def test_pasta_com_gdignore_fica_de_fora(self):
+        # o Godot não importa nem exporta o que está numa pasta com ".gdignore"
+        cena = '[gd_scene format=2]\n\n[sub_resource type="GDScript" id=1]\nscript/source = "extends Node"\n'
+        proj = self._gravar(self.tmp / "jogo", {
+            "rascunho/.gdignore": "", "rascunho/velha.tscn": cena, "rascunho/dentro/outra.tscn": cena,
+            "rascunho/Solto.GD": "extends Node\n", "jogo/fase.tscn": cena, "jogo/main.gd": "extends Node\n",
+        })
+        self.assertEqual(scripts_embutidos(proj), ["jogo/fase.tscn"])
+        self.assertEqual([r.as_posix() for r in arquivos_do_projeto(proj)], ["jogo/fase.tscn", "jogo/main.gd"])
+        self.assertEqual(scripts_com_outra_extensao(proj), [])
+
+    def test_scripts_com_outra_extensao(self):
+        proj = self._gravar(self.tmp / "jogo", {"main.gd": "extends Node\n", "Fase.GD": "extends Node\n",
+                                                "cenas/Chefe.Gd": "extends Node\n", "leia.gdx": "x",
+                                                ".import/Velho.GD": "x"})
+        self.assertEqual(scripts_com_outra_extensao(proj), ["Fase.GD", "cenas/Chefe.Gd"])
+
+    # ------------------------------------------------------------ as configurações do jogo (project.binary)
+    def test_configuracoes_do_jogo(self):
+        bruto = pacotes.project_binary(AUTOLOADS, {"display/window/size/width": "1920"})
+        cfg = configuracoes_do_jogo(bruto)
+        self.assertEqual(cfg["autoload/Licenca"], "*res://autoload/Licenca.gd")
+        self.assertEqual(cfg["autoload/Som"], "*res://som.gd")
+        self.assertEqual(cfg["application/config/name"], "Jogo")
+        self.assertEqual(configuracoes_do_jogo(bruto + b"qualquer coisa depois"), cfg)   # o que vem depois não atrapalha
+        # valor que não é texto (aqui um inteiro: tipo 2) fica como None, e a leitura continua
+        inteiro = (b"ECFG" + struct.pack("<I", 2) + struct.pack("<I", 9) + b"a/numero" + b"x"[:1]
+                   + struct.pack("<I", 8) + struct.pack("<II", 2, 7)
+                   + struct.pack("<I", 7) + b"a/texto" + struct.pack("<I", 12) + struct.pack("<II", 4, 2) + b"oi\0\0")
+        self.assertEqual(configuracoes_do_jogo(inteiro), {"a/numerox": None, "a/texto": "oi"})
+        for ruim in (b"", b"ECFG", bruto[:40], b"XCFG" + bruto[4:], b"ECFG" + struct.pack("<I", 999_999) + bruto[8:],
+                     b"ECFG" + os.urandom(64), b"ECFG" + struct.pack("<I", 1) + struct.pack("<I", 3) + b"abc"
+                     + struct.pack("<I", 0)):
+            self.assertIsNone(configuracoes_do_jogo(ruim), ruim[:20])
+
+    def test_configuracoes_do_exe_acha_o_project_binary_nos_tres_formatos(self):
+        for motor, formato in (("3.6", 1), ("4.6.1", 2), ("4.6.1", 3)):
+            with self.subTest(formato=formato):
+                # um "ECFG" solto no meio de outro arquivo do jogo não confunde
+                exe = self.jogo(motor, "windows", formato=formato, extras={"musica.ogg": b"OggS" + b"ECFG" + os.urandom(300)})
+                with open(exe, "rb") as f:
+                    cfgs = configuracoes_do_exe(f)
+                self.assertEqual(len(cfgs), 1)
+                self.assertEqual(cfgs[0]["autoload/Licenca"], "*res://autoload/Licenca.gd")
+        with open(pacotes.exe(self.tmp / "vazio.exe", None), "rb") as f:
+            self.assertEqual(configuracoes_do_exe(f), [])
+
+    def test_registro_escrito_em_outro_lugar_das_configuracoes_nao_vale(self):
+        # o texto do registro está no arquivo, mas NÃO como o autoload "Licenca": a trava não abriria
+        for motor, plataforma in ALVOS:
+            with self.subTest(motor=motor, plataforma=plataforma):
+                bruto = pacotes.project_binary(self.SEM_LICENCA, {"application/Licenca": "*res://autoload/Licenca.gd",
+                                                                  "Licenca": "*res://autoload/Licenca.gd"})
+                arquivo = self.jogo(motor, plataforma, extras={"project.binary": bruto})
+                self.reprova(self.conferir(arquivo, motor, plataforma), "NÃO está registrada")
+
+    def test_registro_sem_o_asterisco_ou_apontando_para_outro_lado_nao_vale(self):
+        for valor in ("res://autoload/Licenca.gd", "*res://autoload/licenca.gd", "*res://autoload/Licenca.gd2", ""):
+            for motor, plataforma in (("3.6", "windows"), ("4.6.1", "android")):
+                with self.subTest(valor=valor, motor=motor):
+                    arquivo = self.jogo(motor, plataforma, autoloads={"Som": "*res://som.gd", "Licenca": valor})
+                    self.reprova(self.conferir(arquivo, motor, plataforma), "NÃO está registrada")
+
+    def test_desvio_do_registro_da_trava_reprova(self):
+        # "autoload/Licenca.standalone": o Godot 3 usaria ESTE valor no lugar do registro, no jogo exportado
+        desviado = dict(AUTOLOADS, **{"Licenca.standalone": ""})
+        for motor, plataforma in ALVOS:
+            with self.subTest(motor=motor, plataforma=plataforma):
+                rel = self.conferir(self.jogo(motor, plataforma, autoloads=desviado), motor, plataforma)
+                self.reprova(rel, "têm um desvio para ela (autoload/Licenca.standalone)")
+                self.assertFalse(any("registrada para abrir junto" in t for t in rel.ok_itens), rel.texto())
+
+    def test_sem_trava_o_desvio_tambem_e_sobra(self):
+        sobra = dict(self.SEM_LICENCA, **{"Licenca.pc": "*res://x.gd"})
+        for motor, plataforma in ALVOS:
+            with self.subTest(motor=motor, plataforma=plataforma):
+                arquivo = self.jogo(motor, plataforma, sem=self.SO_O_JOGO, autoloads=sobra)
+                rel = self.conferir(arquivo, motor, plataforma, sem_trava=True)
+                self.reprova(rel, "o registro do autoload")
+
+    def test_exe_com_as_configuracoes_ilegiveis_avisa_ou_reprova(self):
+        for motor in ("3.6", "4.6.1"):
+            with self.subTest(motor=motor):
+                bom = self.jogo(motor, "windows")
+                dados = bom.read_bytes()
+                self.assertEqual(dados.count(b"ECFG"), 1)
+                # a marca do project.binary estragada: não dá para ler, mas o texto do registro está lá -> aviso
+                bom.write_bytes(dados.replace(b"ECFG", b"ECFX"))
+                rel = self.conferir(bom, motor, "windows")
+                self.assertTrue(rel.ok, rel.texto())
+                self.assertTrue(any("project.binary" in a for a in rel.avisos), rel.texto())
+                # e sem nem o texto do registro: reprova
+                bom.write_bytes(dados.replace(b"ECFG", b"ECFX").replace(b"*res://autoload/Licenca.gd",
+                                                                        b"*res://autoload/Xicenca.gd"))
+                self.reprova(self.conferir(bom, motor, "windows"), "NÃO está registrada")
+
+    # ------------------------------------------------------------ script vazio e extensão em maiúsculas
+    def test_godot3_script_vazio_nao_reprova(self):
+        # o Godot 3 copia o script vazio como está (.gd): não há código nele para proteger
+        for plataforma in ("android", "windows"):
+            with self.subTest(plataforma=plataforma):
+                rel = self.conferir(self.jogo("3.6", plataforma, extras={"vazio.gd": b"", "cenas/outro.gd": b""}),
+                                    "3.6", plataforma)
+                self.assertTrue(rel.ok, rel.texto())
+                self.assertEqual(rel.avisos, [], rel.texto())
+                self.assertIn("Todos os scripts do jogo estão criptografados (3).", rel.ok_itens)
+                # mas um .gd COM código continua reprovando
+                rel = self.conferir(self.jogo("3.6", plataforma, extras={"aberto.gd": b"extends Node\n"}),
+                                    "3.6", plataforma)
+                self.reprova(rel, "Há script do jogo SEM criptografia")
+                self.assertTrue(any("aberto.gd" in e for e in rel.erros), rel.texto())
+
+    def test_script_com_a_extensao_em_maiusculas_tambem_e_script(self):
+        for motor, plataforma in ALVOS:
+            with self.subTest(motor=motor, plataforma=plataforma):
+                rel = self.conferir(self.jogo(motor, plataforma, extras={"cenas/Fase.GD": b"extends Node\nvar x = 1\n"}),
+                                    motor, plataforma)
+                self.reprova(rel, "Há script do jogo SEM criptografia")
+                self.assertTrue(any("cenas/Fase.GD" in e for e in rel.erros), rel.texto())
 
     def test_parece_aberto(self):
         self.assertTrue(_parece_aberto(b"extends Node\n"))
