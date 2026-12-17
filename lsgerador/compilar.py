@@ -26,7 +26,7 @@ from pathlib import Path
 from .chaves import chave_valida, digital_da_chave, pool_de
 from .ferramentas import GODOT, versoes_gradle
 from .util import Cancelado, ErroGerador, apagar_pasta, baixar, extrair_zip, rodar
-from .verificar import motor_tem_a_chave
+from .verificar import MARCA_BLINDAGEM, motor_blindado, motor_tem_a_chave
 
 #: Quantas linhas uma compilação COMPLETA imprime (por arquitetura), para a barra
 #: de progresso andar de verdade (medido na validação real, no GitHub). A barra nunca passa de 98%
@@ -52,6 +52,77 @@ REMENDOS = {
         ("drivers/wasapi/audio_driver_wasapi.cpp", "PKEY_Device_FriendlyName", "PKEY_Device_FriendlyNameGodot"),
     ],
 }
+
+
+#: A BLINDAGEM do motor: trechos do código do Godot trocados antes de compilar, para o jogo pronto não
+#: poder ser destravado por fora. Cada um: (arquivo, texto original, texto novo). Diferente dos REMENDOS,
+#: aqui não existe "se não achar, segue": motor que não ficou blindado não é instalado.
+#:
+#: O que fecha:
+#:   * override.cfg -- o Godot lê esse arquivo ao lado do EXE (ou dentro do APK) DEPOIS das configurações
+#:     do jogo; com uma linha ele tira a trava da lista de inicialização ou põe um script de fora para
+#:     rodar. O motor blindado nunca lê.
+#:   * Godot 3.6: as opções de linha de comando que trocam o pacote do jogo (--main-pack), a pasta do
+#:     projeto (--path), carregam o jogo pela rede (--remote-fs), ligam o depurador remoto
+#:     (--remote-debug) ou rodam um script no lugar do jogo (-s/--script). No Godot 4.6.1 o motor de
+#:     exportação já vem sem elas.
+#: As opções do próprio jogo (as que ele lê com OS.get_cmdline_args) continuam valendo.
+_SETUP = "Error err = _setup(p_path, p_main_pack, p_upwards, p_ignore_override);"
+_SETUP_BLINDADO = ("p_ignore_override = true; // LSGERADOR: o motor exportado nao le override.cfg\n"
+                   "\tif (OS::get_singleton()->is_stdout_verbose()) {\n"
+                   f"\t\tOS::get_singleton()->print(\"{MARCA_BLINDAGEM}\\n\");\n"
+                   "\t}\n"
+                   "\t" + _SETUP)
+BLINDAGEM = {
+    "3.6": [
+        ("core/project_settings.cpp", _SETUP, _SETUP_BLINDADO),
+        ("core/project_settings.cpp", 'if (custom_settings != "") {',
+         'if (!p_ignore_override && custom_settings != "") {'),
+        ("main/main.cpp", '} else if (I->get() == "--main-pack") {',
+         '} else if (false) { // LSGERADOR: sem --main-pack no motor exportado'),
+        ("main/main.cpp", '} else if (I->get() == "--path") {',
+         '} else if (false) { // LSGERADOR: sem --path no motor exportado'),
+        ("main/main.cpp", '} else if (I->get() == "--remote-fs") {',
+         '} else if (false) { // LSGERADOR: sem --remote-fs no motor exportado'),
+        ("main/main.cpp", '} else if (I->get() == "--remote-debug") {',
+         '} else if (false) { // LSGERADOR: sem --remote-debug no motor exportado'),
+        ("main/main.cpp", 'if (args[i] == "-s" || args[i] == "--script") {',
+         'if (false) { // LSGERADOR: sem -s/--script no motor exportado'),
+    ],
+    "4.6.1": [
+        ("core/config/project_settings.cpp", _SETUP, _SETUP_BLINDADO),
+    ],
+}
+
+
+def blindar_fonte(fonte: Path, motor: str, log=None) -> int:
+    """Aplica a BLINDAGEM do `motor` em `fonte`. Devolve quantos trechos mudou agora.
+
+    Levanta ErroGerador se algum trecho não está lá nem antes nem depois da troca: compilar assim
+    daria um motor sem a proteção, e isso não pode passar em silêncio."""
+    trocas = BLINDAGEM.get(motor)
+    if not trocas:
+        raise ErroGerador(f"Não sei blindar o motor do Godot {motor}.")
+    mudados = 0
+    for relativo, antigo, novo in trocas:
+        arquivo = fonte / relativo
+        try:
+            texto = arquivo.read_text(encoding="utf-8", errors="surrogateescape")
+        except OSError:
+            raise ErroGerador(f"Não achei {relativo} no código do Godot {motor} para blindar o motor. "
+                              "Apague a pasta “compilacao” do Gerador e tente de novo.") from None
+        if novo in texto:
+            continue
+        if texto.count(antigo) != 1:
+            raise ErroGerador(f"O código do Godot {motor} não está como eu esperava em {relativo}: não consegui "
+                              "blindar o motor (ele sairia sem a proteção contra o “override.cfg”). Nada foi "
+                              "compilado. Apague a pasta “compilacao” do Gerador e tente de novo; se repetir, "
+                              "mande o log da pasta “logs”.")
+        arquivo.write_text(texto.replace(antigo, novo), encoding="utf-8", errors="surrogateescape", newline="")
+        mudados += 1
+    if mudados and log:
+        log(f"Motor do Godot {motor} blindado (não lê override.cfg): {mudados} trecho(s) do código trocados.")
+    return mudados
 
 
 def remendar_fonte(fonte: Path, motor: str, log=None) -> int:
@@ -135,7 +206,10 @@ def _achar_saida(pasta: Path, padrao: str) -> Path:
 #: compilado dele, a biblioteca onde ele entra e o motor pronto). Sai tudo antes de compilar com outra
 #: chave: o que não existe o scons é obrigado a refazer -- não sobra motor "pronto" com a chave anterior.
 DEPENDE_DA_CHAVE = ("core/script_encryption_key.gen.*", "bin/obj/core/script_encryption_key.gen.*",
-                    "core/libcore.*", "bin/obj/core/libcore.*")
+                    "core/libcore.*", "bin/obj/core/libcore.*",
+                    # a biblioteca onde entra o main.cpp (a blindagem mexe nele): refeita sempre, para um
+                    # motor de antes da blindagem não ser "reaproveitado" pela metade
+                    "main/libmain.*", "bin/obj/main/libmain.*")
 MOTOR_PRONTO = {"windows": ("bin/godot.windows.*",), "android": ("bin/libgodot.android.*", "bin/android_release.apk")}
 
 
@@ -163,6 +237,7 @@ def compilar_template(fer, motor: str, plataforma: str, chave: str) -> Path:
     py = fer.garantir_python_scons()
     fonte = _codigo_godot(fer, motor)
     remendar_fonte(fonte, motor, fer.log)
+    blindar_fonte(fonte, motor, fer.log)
     env = fer.env()
     env["SCRIPT_AES256_ENCRYPTION_KEY"] = chave
     # o que sobrou de uma compilação com OUTRA chave não pode ser reaproveitado
@@ -242,10 +317,16 @@ def compilar_template(fer, motor: str, plataforma: str, chave: str) -> Path:
         raise ErroGerador(f"O motor do Godot {motor} foi compilado, mas NÃO ficou com a chave desta máquina "
                           "(um jogo montado com ele não abriria). Nada foi instalado. Tente de novo; se repetir, "
                           f"mande o log {nome_log.name} (pasta “logs”).")
+    # e a outra prova: ele é o blindado? (o scons pode ter reaproveitado um motor de antes da blindagem)
+    if motor_blindado(saida) is not True:
+        raise ErroGerador(f"O motor do Godot {motor} foi compilado, mas NÃO saiu blindado (ele ainda leria um "
+                          "“override.cfg” ao lado do jogo). Nada foi instalado. Tente de novo; se repetir, "
+                          f"mande o log {nome_log.name} (pasta “logs”).")
     fer.instalar_template(saida, motor, plataforma, digital)
     destino = fer.template_por_digital(motor, plataforma, digital)
     meta = destino.with_suffix(destino.suffix + ".json")
     meta.write_text(json.dumps({"motor": motor, "plataforma": plataforma, "digital": digital,
+                                "blindagem": MARCA_BLINDAGEM,
                                 "compilado_em": time.strftime("%Y-%m-%d %H:%M:%S")}, indent=2), encoding="utf-8")
     return destino
 
@@ -255,9 +336,13 @@ def compilar_pool(fer, motor: str, plataforma: str, mestra: str, tamanho: int) -
     feitos = []
     for indice, chave, digital in pool_de(mestra, tamanho):
         if fer.tem_template(motor, plataforma, digital):
-            if motor_tem_a_chave(fer.template_por_digital(motor, plataforma, digital), chave) is not False:
+            guardado = fer.template_por_digital(motor, plataforma, digital)
+            if motor_tem_a_chave(guardado, chave) is False:
+                fer.log(f"O motor guardado para a chave {indice + 1} do pool está com a chave errada: refazendo.")
+            elif motor_blindado(guardado) is False:
+                fer.log(f"O motor guardado para a chave {indice + 1} do pool é de antes da blindagem: refazendo.")
+            else:
                 continue
-            fer.log(f"O motor guardado para a chave {indice + 1} do pool está com a chave errada: refazendo.")
         if fer.cancelar is not None and fer.cancelar.is_set():
             raise Cancelado()
         fer.log(f"### Pool {indice + 1}/{tamanho} — Godot {motor} {plataforma}")

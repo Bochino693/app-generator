@@ -58,6 +58,17 @@ SCRIPTS_ABERTOS = ("Há script do jogo SEM criptografia dentro do {tipo}: {nomes
                    "quem abrir o arquivo.")
 SEM_SCRIPTS = "Não achei scripts dentro do jogo para conferir a criptografia deles."
 
+#: A marca que o motor BLINDADO carrega dentro dele (compilar.BLINDAGEM a escreve no código do Godot).
+#: Motor blindado não lê o arquivo "override.cfg" (que, largado ao lado do jogo, tiraria a trava da lista
+#: de inicialização) nem obedece às opções de linha de comando que trocam o pacote do jogo ou rodam um
+#: script de fora. O número sobe quando a blindagem muda: motor com a marca antiga é compilado de novo.
+MARCA_BLINDAGEM = "LSGERADOR-MOTOR-BLINDADO-1"
+MOTOR_BLINDADO = ("Motor blindado: não lê “override.cfg” nem aceita trocar o pacote do jogo ou rodar script "
+                  "pela linha de comando.")
+MOTOR_SEM_BLINDAGEM = ("O motor deste {tipo} é de ANTES da blindagem: um arquivo “override.cfg” colocado ao lado "
+                       "do jogo tiraria a trava. Gere de novo (o Gerador atualiza o motor sozinho); se repetir, "
+                       "mande o log da pasta “logs”.")
+
 MOTOR_OK = "Motor do jogo com a chave desta máquina (ele abre o que foi criptografado)."
 MOTOR_ERRADO = ("O motor deste {tipo} NÃO carrega a chave desta máquina: o jogo NÃO ABRIRIA (o Godot avisa "
                 "“Couldn't load project data”). O motor criptografado deste PC foi compilado com outra chave -- "
@@ -172,6 +183,18 @@ def motor_tem_a_chave(caminho: Path, chave: str) -> bool | None:
     agulha = _chave_em_bytes(chave)
     if agulha is None:
         return None
+    return _motor_contem(caminho, agulha)
+
+
+def motor_blindado(caminho: Path) -> bool | None:
+    """O motor do Godot que está em `caminho` (EXE, APK ou modelo de APK) é o BLINDADO?
+
+    Ver MARCA_BLINDAGEM. Devolve None quando não dá para saber (APK sem o motor, arquivo ilegível)."""
+    return _motor_contem(caminho, MARCA_BLINDAGEM.encode("ascii"))
+
+
+def _motor_contem(caminho: Path, agulha: bytes) -> bool | None:
+    """Os bytes `agulha` estão dentro do motor? No APK, em uma biblioteca de CADA lib/<arquitetura>/."""
     caminho = Path(caminho)
     try:
         if zipfile.is_zipfile(caminho):
@@ -333,8 +356,9 @@ def verificar_apk(caminho: Path, motor: str, cripto: bool, hash_hex: str, sal: s
 
         padroes = set() if sem_trava else _padroes(hash_hex, sal)  # sem trava não há serial para vazar
         agulha = _chave_em_bytes(chave) if cripto else None
-        procurados = padroes | ({agulha} if agulha else set())
-        com_a_chave = set()
+        marca = MARCA_BLINDAGEM.encode("ascii") if agulha else None
+        procurados = padroes | ({agulha, marca} if agulha else set())
+        com_a_chave, com_a_marca = set(), set()
         vazou = []
         for info in zf.infolist():
             if info.is_dir() or not procurados:
@@ -343,7 +367,9 @@ def verificar_apk(caminho: Path, motor: str, cripto: bool, hash_hex: str, sal: s
                 achados = _procurar_em_fluxo(f, procurados)
             if agulha in achados:
                 com_a_chave.add(info.filename)
-            if achados - {agulha}:
+            if marca in achados:
+                com_a_marca.add(info.filename)
+            if achados - {agulha, marca}:
                 vazou.append(info.filename)
         if not sem_trava:
             _avaliar_vazamento(rel, vazou, cripto)
@@ -353,6 +379,10 @@ def verificar_apk(caminho: Path, motor: str, cripto: bool, hash_hex: str, sal: s
                 rel.ok_itens.append(MOTOR_OK)
             elif grupos:
                 rel.erros.append(MOTOR_ERRADO.format(tipo="APK"))
+            if grupos and all(com_a_marca & set(bibliotecas) for bibliotecas in grupos.values()):
+                rel.ok_itens.append(MOTOR_BLINDADO)
+            elif grupos:
+                rel.erros.append(MOTOR_SEM_BLINDAGEM.format(tipo="APK"))
 
         if cripto:
             scripts = [n for n in nomes if n.startswith("assets/") and _eh_script(n)]
@@ -517,8 +547,9 @@ def verificar_exe(caminho: Path, motor: str, cripto: bool, hash_hex: str, sal: s
         nomes_no_fluxo = {b"licenca_local.gde", b"licenca_local.gdc", b"licenca_local.gd"}
         agulha = _chave_em_bytes(chave) if cripto else None
         padroes = set() if sem_trava else _padroes(hash_hex, sal)  # sem trava não há serial para vazar
+        marca = MARCA_BLINDAGEM.encode("ascii") if agulha else None
         achados = _procurar_em_fluxo(f, padroes | {REGISTRO_DA_TRAVA} | nomes_no_fluxo
-                                     | ({agulha} if agulha else set()))
+                                     | ({agulha, marca} if agulha else set()))
         f.seek(-12, 2)
         embutido = f.read(12)[-4:] == b"GDPC"
         if embutido:
@@ -536,7 +567,7 @@ def verificar_exe(caminho: Path, motor: str, cripto: bool, hash_hex: str, sal: s
         rel.ok_itens.append("Jogo embutido no EXE (um arquivo só).")
 
     caminhos = None if arquivos is None else [c for c, _ in arquivos]
-    vazou = achados - {REGISTRO_DA_TRAVA} - nomes_no_fluxo - {agulha}
+    vazou = achados - {REGISTRO_DA_TRAVA} - nomes_no_fluxo - {agulha, marca}
     if not sem_trava:
         _avaliar_vazamento(rel, ["o EXE"] if vazou else [], cripto)
     if agulha:
@@ -544,6 +575,10 @@ def verificar_exe(caminho: Path, motor: str, cripto: bool, hash_hex: str, sal: s
             rel.ok_itens.append(MOTOR_OK)
         else:
             rel.erros.append(MOTOR_ERRADO.format(tipo="EXE"))
+        if marca in achados:
+            rel.ok_itens.append(MOTOR_BLINDADO)
+        else:
+            rel.erros.append(MOTOR_SEM_BLINDAGEM.format(tipo="EXE"))
 
     if chave_errada:
         rel.erros.append("O pacote do jogo NÃO abre com a chave desta máquina: a criptografia saiu errada.")

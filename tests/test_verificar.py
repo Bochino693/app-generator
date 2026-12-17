@@ -12,7 +12,7 @@ import unittest
 import pacotes
 from ajuda import CasoComPasta
 from lsgerador.verificar import (_parece_aberto, abrir_cifrado_godot4, arquivos_do_pacote, indice_do_pacote,
-                                 motor_tem_a_chave, scripts_embutidos, verificar)
+                                 motor_blindado, motor_tem_a_chave, scripts_embutidos, verificar)
 
 H = "ab" * 32            # o hash do serial
 S = "cd" * 16            # o sal
@@ -28,7 +28,8 @@ class TestVerificar(CasoComPasta):
     n = 0
 
     def jogo(self, motor, plataforma, cripto=True, *, sem=(), abertos=(), autoloads=None, chave=CHAVE,
-             formato=None, indice_cifrado=None, extras=None, chave_do_motor=CHAVE, bibliotecas=None):
+             formato=None, indice_cifrado=None, extras=None, chave_do_motor=CHAVE, bibliotecas=None,
+             blindado=True):
         """Um APK/EXE como o Godot faria. `sem`: scripts que ficam de fora; `abertos`: os que escapam da cifra.
 
         `chave` é a que cifra o jogo; `chave_do_motor`, a que o motor carrega (num arquivo bom, a mesma).
@@ -45,13 +46,14 @@ class TestVerificar(CasoComPasta):
                 arquivos = {n: (pacotes.cifrado_godot4(d, chave) if n in cifrados else d)
                             for n, d in arquivos.items()}
             return pacotes.apk(self.tmp / f"j{self.n}.apk", arquivos,
-                               bibliotecas=bibliotecas or pacotes.bibliotecas_falsas(chave_do_motor))
+                               bibliotecas=bibliotecas or pacotes.bibliotecas_falsas(chave_do_motor,
+                                                                                     blindado=blindado))
         formato = formato or (1 if motor.startswith("3") else 3)
         if indice_cifrado is None:
             indice_cifrado = cripto and formato != 1
         return pacotes.exe(self.tmp / f"j{self.n}.exe",
                            pacotes.pacote(arquivos, formato, chave, cifrados, indice_cifrado),
-                           pacotes.motor_falso(chave_do_motor))
+                           pacotes.motor_falso(chave_do_motor, blindado=blindado))
 
     def conferir(self, arquivo, motor, plataforma, cripto=True, chave=CHAVE, sem_trava=False):
         if sem_trava:  # sem trava não há serial: a conferência não recebe hash nem sal
@@ -214,6 +216,43 @@ class TestVerificar(CasoComPasta):
                 rel = self.conferir(self.jogo(motor, plataforma, chave_do_motor=""), motor, plataforma)
                 self.reprova(rel, "NÃO carrega a chave desta máquina")
 
+    # ------------------------------------------------------------ o motor blindado
+    def test_motor_de_antes_da_blindagem_reprova(self):
+        # o jogo está certo e o motor tem a chave, mas é o antigo: um override.cfg ao lado tiraria a trava
+        for motor, plataforma in ALVOS:
+            with self.subTest(motor=motor, plataforma=plataforma):
+                rel = self.conferir(self.jogo(motor, plataforma, blindado=False), motor, plataforma)
+                self.reprova(rel, "é de ANTES da blindagem")
+                self.assertIn("override.cfg", rel.texto())
+                self.assertIn("Motor do jogo com a chave desta máquina", rel.texto())   # a chave estava certa
+                rel = self.conferir(self.jogo(motor, plataforma), motor, plataforma)
+                self.assertTrue(rel.ok, rel.texto())
+                self.assertTrue(any(item.startswith("Motor blindado") for item in rel.ok_itens), rel.texto())
+
+    def test_sem_trava_tambem_exige_o_motor_blindado(self):
+        # o código continua criptografado; o motor antigo deixaria rodar script de fora dentro do jogo
+        for motor, plataforma in ALVOS:
+            with self.subTest(motor=motor, plataforma=plataforma):
+                arquivo = self.jogo(motor, plataforma, sem=self.SO_O_JOGO, autoloads=self.SEM_LICENCA, blindado=False)
+                self.reprova(self.conferir(arquivo, motor, plataforma, sem_trava=True), "é de ANTES da blindagem")
+
+    def test_apk_com_uma_arquitetura_sem_a_blindagem_reprova(self):
+        libs = pacotes.bibliotecas_falsas(CHAVE, ("arm64-v8a",))
+        libs.update(pacotes.bibliotecas_falsas(CHAVE, ("armeabi-v7a",), blindado=False))
+        for motor in ("3.6", "4.6.1"):
+            with self.subTest(motor=motor):
+                rel = self.conferir(self.jogo(motor, "android", bibliotecas=libs), motor, "android")
+                self.reprova(rel, "é de ANTES da blindagem")
+
+    def test_motor_blindado(self):
+        self.assertIs(motor_blindado(pacotes.exe(self.tmp / "b.exe", None, pacotes.motor_falso(CHAVE))), True)
+        self.assertIs(motor_blindado(pacotes.exe(self.tmp / "a.exe", None,
+                                                 pacotes.motor_falso(CHAVE, blindado=False))), False)
+        self.assertIs(motor_blindado(pacotes.modelo_apk(self.tmp / "b.apk", CHAVE)), True)
+        self.assertIs(motor_blindado(pacotes.modelo_apk(self.tmp / "a.apk", CHAVE, blindado=False)), False)
+        self.assertIsNone(motor_blindado(pacotes.apk(self.tmp / "s.apk", {}, bibliotecas={})))
+        self.assertIsNone(motor_blindado(self.tmp / "não existe.exe"))
+
     def test_apk_com_uma_arquitetura_sem_a_chave_reprova(self):
         # TV Box de 32 bits usa uma biblioteca, o de 64 usa outra: as duas têm que carregar a chave
         libs = pacotes.bibliotecas_falsas(CHAVE, ("arm64-v8a",))
@@ -230,6 +269,7 @@ class TestVerificar(CasoComPasta):
                 rel = self.conferir(arquivo, motor, plataforma, cripto=False, chave="")
                 self.assertTrue(rel.ok, rel.texto())
                 self.assertNotIn("Motor do jogo", rel.texto())
+                self.assertNotIn("blindad", rel.texto())   # sem criptografia o motor é o oficial do Godot
 
     def test_motor_tem_a_chave(self):
         exe = pacotes.exe(self.tmp / "m.exe", None, pacotes.motor_falso(CHAVE))

@@ -80,23 +80,31 @@ def pacote(arquivos: dict, formato: int, chave: str = "", cifrados=(), indice_ci
     return cab + b"\0" * 64 + corpo + quantos + indice
 
 
-def motor_falso(chave: str = "") -> bytes:
-    """O "motor" de um EXE. O de verdade carrega a chave com que foi compilado (os 32 bytes, em fila)."""
-    return b"MZ" + b"\0" * 2000 + (bytes.fromhex(chave) if chave else b"") + b"\0" * 2000
+#: A marca do motor blindado (igual a lsgerador.verificar.MARCA_BLINDAGEM; escrita aqui para o teste
+#: perceber se alguém trocar a de lá sem querer).
+MARCA_BLINDAGEM = b"LSGERADOR-MOTOR-BLINDADO-1"
 
 
-def bibliotecas_falsas(chave: str = "", arquiteturas=("armeabi-v7a", "arm64-v8a")) -> dict:
+def motor_falso(chave: str = "", blindado: bool = True) -> bytes:
+    """O "motor" de um EXE. O de verdade carrega a chave com que foi compilado (os 32 bytes, em fila)
+    e, se é o blindado, a marca da blindagem."""
+    return (b"MZ" + b"\0" * 2000 + (bytes.fromhex(chave) if chave else b"") + b"\0" * 1000
+            + (MARCA_BLINDAGEM + b"\n\0" if blindado else b"") + b"\0" * 1000)
+
+
+def bibliotecas_falsas(chave: str = "", arquiteturas=("armeabi-v7a", "arm64-v8a"), blindado: bool = True) -> dict:
     """As bibliotecas do motor de um APK ({"lib/<arquitetura>/libgodot_android.so": bytes}), com a chave dentro."""
     dentro = bytes.fromhex(chave) if chave else os.urandom(32)
-    return {f"lib/{a}/libgodot_android.so": b"\x7fELF" + os.urandom(2000) + dentro + os.urandom(2000)
-            for a in arquiteturas}
+    marca = MARCA_BLINDAGEM + b"\n\0" if blindado else b""
+    return {f"lib/{a}/libgodot_android.so": b"\x7fELF" + os.urandom(2000) + dentro + os.urandom(1000) + marca
+            + os.urandom(1000) for a in arquiteturas}
 
 
-def modelo_apk(caminho, chave: str = "") -> Path:
+def modelo_apk(caminho, chave: str = "", blindado: bool = True) -> Path:
     """O modelo (template) de Android que a compilação deixa pronto: um APK só com o motor."""
     with zipfile.ZipFile(caminho, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("AndroidManifest.xml", b"\x03\x00\x08\x00" + os.urandom(100))
-        for nome, dados in bibliotecas_falsas(chave).items():
+        for nome, dados in bibliotecas_falsas(chave, blindado=blindado).items():
             z.writestr(nome, dados)
     return Path(caminho)
 

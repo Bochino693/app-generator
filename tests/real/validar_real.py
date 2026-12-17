@@ -49,7 +49,7 @@ sys.path.insert(0, str(RAIZ / "tests"))
 from ajuda import CHAVE, FIXTURES, SiteFalso, zip_github  # noqa: E402
 from lsgerador.chaves import pool_de  # noqa: E402
 from lsgerador.compilar import compilar_pool  # noqa: E402
-from lsgerador.verificar import motor_tem_a_chave  # noqa: E402
+from lsgerador.verificar import motor_blindado, motor_tem_a_chave  # noqa: E402
 from lsgerador.config import Config, Pastas, pasta_raiz  # noqa: E402
 from lsgerador import montar as modulo_montar  # noqa: E402
 from lsgerador.ferramentas import Ferramentas  # noqa: E402
@@ -322,6 +322,7 @@ def defeitos_do_relatorio(relatorio: str, avisos: list, motor: str, plataforma: 
     esperado = [f"Trava de licença dentro do {tipo} e registrada para abrir junto com o jogo.",
                 "Hash e sal do serial não aparecem em texto aberto.",
                 "Motor do jogo com a chave desta máquina (ele abre o que foi criptografado).",
+                "Motor blindado: não lê “override.cfg”",
                 "Todos os scripts do jogo estão criptografados ("]
     if motor.startswith("3."):
         esperado.append("Script da licença criptografado (.gde).")
@@ -348,6 +349,7 @@ def defeitos_sem_trava(resultado, motor: str, plataforma: str) -> list:
         defeitos.append("a montagem sem trava devolveu um serial")
     esperado = [f"SEM A TRAVA DO SERIAL (como foi pedido): este {tipo} abre em QUALQUER aparelho",
                 "Motor do jogo com a chave desta máquina (ele abre o que foi criptografado).",
+                "Motor blindado: não lê “override.cfg”",
                 "Todos os scripts do jogo estão criptografados ("]
     if not motor.startswith("3.") and plataforma == "windows":
         esperado.append("Pacote do Godot 4 com o índice criptografado (abre com a chave desta máquina).")
@@ -650,6 +652,10 @@ def main() -> int:
             defeitos.append(f"o motor compilado para a chave {indice + 1} do pool NÃO carrega essa chave")
         if any(v for j, v in tem.items() if j != indice):
             defeitos.append(f"o motor compilado para a chave {indice + 1} do pool carrega a chave de outra")
+        blindado = motor_blindado(modelo)
+        log(f"   motor da chave {indice + 1}: blindado={'sim' if blindado else 'NÃO' if blindado is False else '?'}")
+        if blindado is not True:
+            defeitos.append(f"o motor compilado para a chave {indice + 1} do pool NÃO saiu blindado")
 
     # os sais de cada montagem (o sal é sorteado na hora): a prova da trava precisa deles
     sais = []

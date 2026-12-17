@@ -14,7 +14,7 @@ from lsgerador.ferramentas import Ferramentas
 from lsgerador.licenca import hash_serial
 from lsgerador.montar import Montador, Pedido, ler_historico, nome_do_arquivo
 from lsgerador.util import ErroGerador
-from lsgerador.verificar import motor_tem_a_chave
+from lsgerador.verificar import motor_blindado, motor_tem_a_chave
 
 VARIANTES = {
     "3.6-android": {"id": "grid-blast", "nome": "GRID BLAST (TV Box)", "repo": "Bochino693/grid-blast",
@@ -354,6 +354,47 @@ class TestMontar(CasoComPasta):
                 self.assertIs(motor_tem_a_chave(errado, self.chave_esperada), True)
                 self.assertIs(motor_tem_a_chave(res.arquivo, self.chave_esperada), True)
                 self.assertIn("Motor do jogo com a chave desta máquina", res.relatorio)
+
+    def test_motor_guardado_de_antes_da_blindagem_e_recompilado_sozinho(self):
+        # o PC de quem já usava o Gerador: o motor guardado tem a chave certa, mas lê override.cfg
+        for variante in VARIANTES:
+            with self.subTest(variante=variante):
+                self.setUp()
+                self.preparar(variante)
+                v = self.v
+                antigo = instalar_template_falso(self.fer, v["motor"], v["plataforma"], self.digital_esperado,
+                                                 self.chave_esperada, blindado=False)
+                self.assertIs(motor_blindado(antigo), False)
+                res = self.montador.montar(self.pedido())
+                self.assertEqual(self.compilados, [(v["motor"], v["plataforma"], self.chave_esperada)])
+                self.assertTrue(any("Atualizando a proteção do motor" in l for l in self.logs), self.logs)
+                self.assertIs(motor_blindado(antigo), True)
+                self.assertIs(motor_blindado(res.arquivo), True)
+                self.assertIn("Motor blindado", res.relatorio)
+
+    def test_motor_que_nao_fica_blindado_nem_recompilando_nao_gera_nada(self):
+        self.preparar("3.6-windows")
+        v = self.v
+        instalar_template_falso(self.fer, v["motor"], v["plataforma"], self.digital_esperado, self.chave_esperada,
+                                blindado=False)
+        self.montador._compilar_fn = lambda fer, motor, plataforma, chave: instalar_template_falso(
+            fer, motor, plataforma, digital_da_chave(chave), chave, blindado=False)
+        with self.assertRaises(ErroGerador) as erro:
+            self.montador.montar(self.pedido())
+        self.assertIn("não ficou blindado", str(erro.exception))
+        self.assertEqual([x for x in self.vistos() if x["tipo"] == "exportar"], [])   # o Godot nem foi chamado
+        self.assertEqual(list((self.tmp / "saida").glob("*.exe")), [])
+
+    def test_sem_trava_tambem_troca_o_motor_de_antes_da_blindagem(self):
+        self.preparar("3.6-windows")
+        v = self.v
+        chave0 = chave_pool(CHAVE, 0)
+        antigo = instalar_template_falso(self.fer, v["motor"], v["plataforma"], digital_da_chave(chave0), chave0,
+                                         blindado=False)
+        res = self.montador.montar(self.pedido(sem_trava=True))
+        self.assertEqual(self.compilados, [(v["motor"], v["plataforma"], chave0)])
+        self.assertIs(motor_blindado(antigo), True)
+        self.assertIs(motor_blindado(res.arquivo), True)
 
     def test_motor_que_nao_fica_com_a_chave_nem_recompilando_nao_gera_nada(self):
         self.preparar("4.6.1-windows")

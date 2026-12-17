@@ -44,7 +44,7 @@ from .ferramentas import ALIAS_ASSINATURA
 from .licenca import conteudo_licenca_local, hash_serial, novo_sal, validar
 from .presets import PRESET_AUTOMATICO, aplicar_montagem, garantir_preset, pacote_android, preset_do_jogo
 from .util import Cancelado, ErroGerador, rodar, sha256_arquivo, tamanho_legivel
-from .verificar import motor_tem_a_chave, scripts_embutidos, verificar
+from .verificar import motor_blindado, motor_tem_a_chave, scripts_embutidos, verificar
 
 TEMPO_IMPORTAR = 30 * 60
 TEMPO_EXPORTAR = 45 * 60
@@ -183,6 +183,15 @@ class Montador:
                 raise ErroGerador("O motor criptografado deste PC não ficou com a chave desta máquina nem depois "
                                   "de compilar de novo (o jogo não abriria). Nada foi gerado. Mande o log da "
                                   "pasta “logs”.")
+        # E é o motor BLINDADO? O de antes lia um "override.cfg" ao lado do jogo, que tirava a trava.
+        if motor_blindado(template) is False:
+            self._etapa("Atualizando a proteção do motor guardado neste PC (compila de novo: alguns minutos; "
+                        "até 1 h se este PC não tiver mais a compilação anterior)", "cripto")
+            self._compilar_fn(self.fer, motor, plataforma, chave)
+            if motor_blindado(template) is not True:
+                raise ErroGerador("O motor criptografado deste PC não ficou blindado nem depois de compilar de "
+                                  "novo (um “override.cfg” ao lado do jogo tiraria a trava). Nada foi gerado. "
+                                  "Mande o log da pasta “logs”.")
         return chave, digital, template
 
     def _garantir_pool(self, mestra: str, motor: str, plataforma: str):

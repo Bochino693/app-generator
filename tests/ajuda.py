@@ -30,15 +30,17 @@ def instalar_pool_falso(fer, motor, plataforma, mestra=CHAVE, tamanho=8):
         instalar_template_falso(fer, motor, plataforma, digital, chave)
 
 
-def instalar_template_falso(fer, motor, plataforma, digital, chave=""):
-    """Um template como a compilação deixa: o motor, com a `chave` gravada dentro ("" = sem chave nenhuma)."""
+def instalar_template_falso(fer, motor, plataforma, digital, chave="", blindado=True):
+    """Um template como a compilação deixa: o motor, com a `chave` gravada dentro ("" = sem chave nenhuma).
+
+    `blindado=False`: o motor que um Gerador de antes da blindagem deixou neste PC."""
     import pacotes
     tpl = fer.template_por_digital(motor, plataforma, digital)
     tpl.parent.mkdir(parents=True, exist_ok=True)
     if plataforma == "android":
-        pacotes.modelo_apk(tpl, chave)
+        pacotes.modelo_apk(tpl, chave, blindado=blindado)
     else:
-        tpl.write_bytes(pacotes.motor_falso(chave))
+        tpl.write_bytes(pacotes.motor_falso(chave, blindado=blindado))
     return tpl
 
 
