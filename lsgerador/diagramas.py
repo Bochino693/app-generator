@@ -477,9 +477,10 @@ def _ler_texto(caminho: Path) -> str:
     except OSError:
         return ""
     try:
-        return bruto.decode("utf-8-sig")
+        texto = bruto.decode("utf-8-sig")
     except UnicodeDecodeError:
-        return bruto.decode("cp1252", errors="replace")
+        texto = bruto.decode("cp1252", errors="replace")
+    return texto.replace("\r\n", "\n").replace("\r", "\n")     # arquivo salvo no Windows: a quebra é uma só
 
 
 def _titulo_do_texto(caminho: Path) -> str:

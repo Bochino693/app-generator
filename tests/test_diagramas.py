@@ -895,6 +895,12 @@ class TestTexto(CasoDiagramas):
         self.assertEqual((r["arquivo"], r["markdown"], r["imagens"]), ("LIGACAO.txt", False, {}))
         self.assertEqual(r["texto"], "Ligação do botão: ![x](MONTAGEM.png)")
 
+    def test_quebra_de_linha_do_windows_chega_como_uma_so(self):
+        j = self.kids()
+        (self.pasta / "MONTAGEM.md").write_bytes(b"\xef\xbb\xbf# T\xc3\xadtulo\r\n\r\n| a | b |\r\n|---|---|\r\nfim\rvelho")
+        r = self.d.texto(j["outros"][0]["id"])
+        self.assertEqual(r["texto"], "# Título\n\n| a | b |\n|---|---|\nfim\nvelho")      # sem a marca do começo
+
     def test_so_texto_que_a_varredura_achou(self):
         j = self.kids({"montagem/esquema_eletrico.pdf": b"%PDF-1.4"})
         pdf = next(o for o in j["outros"] if o["tipo"] == "PDF")
