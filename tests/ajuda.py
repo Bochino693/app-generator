@@ -1,5 +1,6 @@
 """Coisas de apoio dos testes: site de mentira, zip estilo GitHub, pastas temporárias."""
 import shutil
+import struct
 import sys
 import tempfile
 import unittest
@@ -156,3 +157,74 @@ class CasoComPasta(unittest.TestCase):
 
     def log(self, texto):
         self.logs.append(str(texto))
+
+
+def ler_dex(dados: bytes) -> tuple:
+    """Um arquivo .dex (o código Java de um APK), lido direto -- sem ferramenta do Android.
+
+    Devolve (definidas, mencionadas), as duas no formato {classe: {(método, assinatura)}}:
+    `definidas` é o que o arquivo DEFINE (as classes que moram nele e os métodos de cada uma);
+    `mencionadas` é tudo que ele cita, definido nele ou só chamado."""
+    def uleb(p):
+        valor = desloca = 0
+        while True:
+            b = dados[p]
+            p += 1
+            valor |= (b & 0x7F) << desloca
+            desloca += 7
+            if not b & 0x80:
+                return valor, p
+
+    if dados[:4] != b"dex\n":
+        raise ValueError("não é um arquivo .dex")
+    n_str, o_str, n_tipo, o_tipo, n_proto, o_proto = struct.unpack_from("<6I", dados, 0x38)
+    n_met, o_met, n_cls, o_cls = struct.unpack_from("<4I", dados, 0x58)
+    palavras = {}
+
+    def palavra(i):
+        if i not in palavras:
+            p = struct.unpack_from("<I", dados, o_str + 4 * i)[0]
+            _, p = uleb(p)
+            palavras[i] = dados[p:dados.index(b"\x00", p)].decode("utf-8", "replace")
+        return palavras[i]
+
+    def tipo(i):
+        return palavra(struct.unpack_from("<I", dados, o_tipo + 4 * i)[0])
+
+    def assinatura(i):
+        _, retorno, parametros = struct.unpack_from("<3I", dados, o_proto + 12 * i)
+        entra = ""
+        if parametros:
+            quantos = struct.unpack_from("<I", dados, parametros)[0]
+            entra = "".join(tipo(t) for t in struct.unpack_from(f"<{quantos}H", dados, parametros + 4))
+        return f"({entra}){tipo(retorno)}"
+
+    metodos = []
+    mencionadas = {}
+    for i in range(n_met):
+        classe, proto, nome = struct.unpack_from("<HHI", dados, o_met + 8 * i)
+        metodos.append((tipo(classe), palavra(nome), assinatura(proto)))
+        mencionadas.setdefault(metodos[-1][0], set()).add(metodos[-1][1:])
+
+    definidas = {}
+    for i in range(n_cls):
+        classe, _, _, _, _, _, dados_da_classe, _ = struct.unpack_from("<8I", dados, o_cls + 32 * i)
+        dela = definidas.setdefault(tipo(classe), set())
+        if not dados_da_classe:
+            continue
+        p = dados_da_classe
+        estaticos, p = uleb(p)
+        de_instancia, p = uleb(p)
+        diretos, p = uleb(p)
+        virtuais, p = uleb(p)
+        for _ in range(2 * (estaticos + de_instancia)):   # cada campo: 2 números
+            _, p = uleb(p)
+        for quantos in (diretos, virtuais):
+            indice = 0
+            for _ in range(quantos):
+                salto, p = uleb(p)
+                _, p = uleb(p)
+                _, p = uleb(p)
+                indice += salto
+                dela.add(metodos[indice][1:])
+    return definidas, mencionadas

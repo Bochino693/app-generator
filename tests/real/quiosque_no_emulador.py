@@ -256,6 +256,8 @@ class Aparelho:
         self.pacote = pacote
         self.provas = provas
         self.inicio = f"{pacote}/{TELA_DE_INICIO}"
+        self._quedas_vistas = set()
+        self.de_tv = "tv" in sh("getprop", "ro.build.characteristics")
         self.sdk = int(re.sub(r"\D", "", sh("getprop", "ro.build.version.sdk")) or 0)
 
     # -- perguntas ao Android
@@ -295,17 +297,27 @@ class Aparelho:
         texto = sh("pidof", self.pacote).strip()
         return texto.split()[0] if re.fullmatch(r"\d+( \d+)*", texto) else ""
 
-    def quedas(self) -> list:
-        """As linhas do registro do Android que dizem que o jogo caiu."""
-        texto = adb("logcat", "-d", "-v", "brief", "AndroidRuntime:E", "DEBUG:F", "libc:F", "*:S", tempo=120)
+    def mostrar_quedas(self, quando: str) -> bool:
+        """Se o jogo caiu, põe no log o relato do Android (uma vez por queda). Devolve se caiu."""
+        texto = adb("logcat", "-d", "-v", "brief", "AndroidRuntime:E", "DEBUG:*", "libc:F", "*:S", tempo=120)
         linhas = texto.splitlines()
-        ruins = []
+        caiu = False
         for i, linha in enumerate(linhas):
-            if "FATAL EXCEPTION" in linha or "Fatal signal" in linha:
-                trecho = linhas[i:i + 12]
-                if any(self.pacote in t or "godot" in t.lower() or "lazersport" in t for t in trecho):
-                    ruins += [t[:220] for t in trecho]
-        return ruins
+            if "FATAL EXCEPTION" not in linha and "Fatal signal" not in linha:
+                continue
+            trecho = linhas[i:i + 70]
+            if not any(self.pacote in t or "godot" in t.lower() or "lazersport" in t for t in trecho[:14]):
+                continue
+            caiu = True
+            if linha in self._quedas_vistas:
+                continue
+            self._quedas_vistas.add(linha)
+            log(f"   !!! O JOGO CAIU ({quando}). O relato do Android:")
+            for t in trecho:
+                if "FATAL EXCEPTION" in t and t != linha or "Fatal signal" in t and t != linha:
+                    break
+                log("      | " + t[:230])
+        return caiu
 
     def registro_do_jogo(self) -> list:
         texto = adb("logcat", "-d", "-v", "brief", tempo=120)
@@ -344,10 +356,10 @@ class Aparelho:
         return bool(esperar(lambda: sh("getprop", "sys.boot_completed").strip() == "1", segundos, 5))
 
 
-def provar_um(apk: Path, pacote: str, provas: Path, rotulo: str) -> list:
-    """Roda o roteiro inteiro com um APK. Devolve os defeitos (lista vazia = tudo certo)."""
+def provar_um(apk: Path, pacote: str, provas: Path, rotulo: str) -> tuple:
+    """Roda o roteiro inteiro com um APK. Devolve (defeitos, limites do aparelho); sem defeitos = tudo certo."""
     a = Aparelho(pacote, provas)
-    defeitos = []
+    defeitos, limites = [], []
 
     def conferir(certo, frase, detalhe=""):
         log(f"   {'✔' if certo else '✘'} {frase}" + (f"  [{detalhe}]" if detalhe and not certo else ""))
@@ -355,12 +367,20 @@ def provar_um(apk: Path, pacote: str, provas: Path, rotulo: str) -> list:
             defeitos.append(f"{rotulo}: {frase}" + (f" [{detalhe}]" if detalhe else ""))
         return bool(certo)
 
+    def sem_queda(quando: str) -> bool:
+        return conferir(not a.mostrar_quedas(quando), f"o jogo não caiu ({quando})")
+
+    def fim():
+        (provas / f"{rotulo}-registro.txt").write_text(adb("logcat", "-d", "-v", "time", tempo=180), encoding="utf-8")
+        adb("uninstall", pacote)
+        return defeitos, limites
+
     log(f"--- {rotulo}: {apk.name} ({apk.stat().st_size / 1e6:.1f} MB)")
     adb("uninstall", pacote)
     adb("logcat", "-c")
     instalou = adb("install", "-r", apk, tempo=420)
     if not conferir("Success" in instalou, "o APK instala", instalou[-300:]):
-        return defeitos
+        return defeitos, limites
 
     log("1. Recém-instalado, sem abrir")
     conferir(not a.e_candidato_a_inicio() and not a.inicio_ligada(),
@@ -375,18 +395,20 @@ def provar_um(apk: Path, pacote: str, provas: Path, rotulo: str) -> list:
     a.abrir_pela_lista()
     ligou = esperar(a.inicio_ligada, 150)
     pid = a.pid()
-    conferir(bool(pid), "o jogo abriu (o processo está vivo)", " | ".join(a.quedas()[:6]))
+    conferir(bool(pid), "o jogo abriu (o processo está vivo)")
     conferir(ligou, "o jogo ligou o quiosque sozinho (o complemento respondeu ao jogo)",
              " | ".join(a.registro_do_jogo()[-8:]))
     if not (pid and ligou):
+        a.mostrar_quedas("ao abrir")
         for linha in a.registro_do_jogo()[-40:]:
             log("      " + linha)
         log("   foto: " + a.foto(f"{rotulo}-falhou"))
-        return defeitos
+        return fim()
     conferir(a.e_candidato_a_inicio(), "o Android agora oferece o jogo como tela inicial")
     time.sleep(25)
     conferir(a.pid() == pid and a.jogo_na_frente(), "25 segundos depois o jogo continua aberto e na frente",
-             f"na frente: {a.na_frente()} | " + " | ".join(a.quedas()[:6]))
+             f"na frente: {a.na_frente()}; processo {pid} → {a.pid() or 'nenhum'}")
+    sem_queda("aberto pela lista de apps")
     log("   foto do jogo aberto: " + a.foto(f"{rotulo}-1-aberto"))
 
     log("3. Tecla Home logo depois de abrir (antes de escolher a tela inicial)")
@@ -400,22 +422,39 @@ def provar_um(apk: Path, pacote: str, provas: Path, rotulo: str) -> list:
     else:
         log(f"   o Android foi para a tela de fábrica sem perguntar ({frente}): neste Android a escolha é "
             "pelas configurações do jogo (QUIOSQUE) ou do aparelho (App de início)")
-    a.tecla("BACK")
 
     log("4. Escolher o jogo como tela inicial (o “Sempre” do operador)")
     resposta = sh("cmd", "package", "set-home-activity", a.inicio)
     escolhida = esperar(lambda: "kids.Inicio" in a.tela_inicial_escolhida(), 20, 2)
+    if not escolhida and a.de_tv:
+        # Android TV de fábrica: a tela inicial da Google tem prioridade e NENHUM app consegue o lugar dela
+        limites.append(f"este aparelho (Android TV de fábrica) não deixa trocar a tela inicial: fica "
+                       f"{a.tela_inicial_escolhida()}. O jogo abre pela lista de apps de TV, mas não sozinho ao ligar")
+        log("   ✱ " + limites[-1])
+        a.abrir_pela_lista()
+        conferir(esperar(a.jogo_na_frente, 30, 2) and a.pid() == pid, "o jogo volta para a frente pela lista de apps")
+        a.tecla("BACK")
+        time.sleep(5)
+        conferir(a.pid() == pid and a.jogo_na_frente(), "o Voltar não fecha o jogo",
+                 f"na frente: {a.na_frente()}; processo {pid} → {a.pid() or 'nenhum'}")
+        sem_queda("depois do Voltar")
+        return fim()
     conferir(escolhida, "o Android aceitou o jogo como tela inicial", f"{resposta} | {a.tela_inicial_escolhida()}")
 
-    log("5. Tecla Home com o jogo aberto")
+    log("5. Tecla Home")
     a.tecla("HOME")
     conferir(esperar(a.jogo_na_frente, 30, 2), "a tecla Home leva ao jogo", f"na frente: {a.na_frente()}")
-    conferir(a.pid() == pid, "…e é o mesmo jogo que já estava aberto (não reiniciou)", f"{pid} → {a.pid()}")
+    conferir(a.pid() == pid, "…e é o mesmo jogo que já estava aberto (não reiniciou)",
+             f"processo {pid} → {a.pid() or 'nenhum'}")
+    time.sleep(8)
+    sem_queda("depois da tecla Home")
 
     log("6. Tecla Voltar")
     a.tecla("BACK")
-    time.sleep(5)
-    conferir(a.pid() == pid and a.jogo_na_frente(), "o Voltar não fecha o jogo", f"na frente: {a.na_frente()}")
+    time.sleep(6)
+    conferir(a.pid() == pid and a.jogo_na_frente(), "o Voltar não fecha o jogo",
+             f"na frente: {a.na_frente()}; processo {pid} → {a.pid() or 'nenhum'}")
+    sem_queda("depois do Voltar")
 
     log("7. O jogo fechado à força (como uma queda)")
     a.fechar_a_forca()
@@ -424,20 +463,19 @@ def provar_um(apk: Path, pacote: str, provas: Path, rotulo: str) -> list:
     voltou = esperar(lambda: a.jogo_na_frente() and a.pid(), 90, 3)
     conferir(voltou, "o jogo abre de novo sozinho", f"na frente: {a.na_frente()}")
     time.sleep(30)   # 20 s aberto zeram a conta da saída de emergência
-    quedas = a.quedas()   # (religar apaga o registro do Android: confere antes)
-    conferir(not quedas, "nenhuma queda do jogo no registro do Android até aqui", " | ".join(quedas[:8]))
+    sem_queda("reaberto pela tecla Home")   # (religar apaga o registro do Android: confere antes)
 
     log("8. RELIGAR O APARELHO")
     adb("reboot")
     time.sleep(15)
     if not conferir(a.esperar_ligar(), "o aparelho ligou de novo"):
-        return defeitos
+        return defeitos, limites
     direto = esperar(lambda: a.jogo_na_frente() and a.pid(), 240, 4)
     conferir(direto, "ao ligar, o aparelho abre DIRETO no jogo", f"na frente: {a.na_frente()}")
     time.sleep(30)
     conferir(a.jogo_na_frente() and a.pid() and a.inicio_ligada(),
-             "30 segundos depois o jogo continua aberto e o quiosque ligado",
-             f"na frente: {a.na_frente()} | " + " | ".join(a.quedas()[:6]))
+             "30 segundos depois o jogo continua aberto e o quiosque ligado", f"na frente: {a.na_frente()}")
+    sem_queda("depois de religar")
     log("   foto depois de religar: " + a.foto(f"{rotulo}-2-religado"))
 
     log("9. Saída de emergência: o jogo caindo logo depois de abrir, várias vezes seguidas")
@@ -463,14 +501,11 @@ def provar_um(apk: Path, pacote: str, provas: Path, rotulo: str) -> list:
     a.abrir_pela_lista()
     conferir(esperar(a.inicio_ligada, 150), "aberto de novo, o jogo volta a se oferecer como tela inicial")
     conferir(bool(a.pid()), "…e está aberto")
-
-    quedas = a.quedas()
-    conferir(not quedas, "nenhuma queda do jogo no registro do Android depois de religar", " | ".join(quedas[:8]))
+    time.sleep(10)
+    sem_queda("no fim")
     for linha in a.registro_do_jogo()[-12:]:
         log("      " + linha)
-    (provas / f"{rotulo}-registro.txt").write_text(adb("logcat", "-d", "-v", "time", tempo=180), encoding="utf-8")
-    adb("uninstall", pacote)
-    return defeitos
+    return fim()
 
 
 def provar(args) -> int:
@@ -493,14 +528,17 @@ def provar(args) -> int:
 
     resultados = []
     for apk, rotulo in tentativas:
-        defeitos = provar_um(apk, pacote, provas, rotulo)
-        resultados.append((rotulo, defeitos))
+        defeitos, limites = provar_um(apk, pacote, provas, rotulo)
+        resultados.append((rotulo, defeitos, limites))
         if not defeitos and rotulo == "como-o-Gerador-entrega":
             break   # o original passou: a cópia para emulador não acrescenta nada
 
     log("=== RESUMO")
-    for rotulo, defeitos in resultados:
-        log(f"   {rotulo}: " + ("TUDO CERTO" if not defeitos else f"{len(defeitos)} defeito(s)"))
+    for rotulo, defeitos, limites in resultados:
+        log(f"   {rotulo}: " + ("TUDO CERTO" if not defeitos else f"{len(defeitos)} defeito(s)")
+            + (" -- com limite do aparelho" if limites else ""))
+        for limite in limites:
+            log(f"      LIMITE DO APARELHO: {limite}")
         for defeito in defeitos:
             log(f"      FALHOU: {defeito}")
     final = resultados[-1][1]

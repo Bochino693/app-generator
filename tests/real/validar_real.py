@@ -49,7 +49,7 @@ RAIZ = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(RAIZ))
 sys.path.insert(0, str(RAIZ / "tests"))
 
-from ajuda import CHAVE, FIXTURES, SiteFalso, zip_github  # noqa: E402
+from ajuda import CHAVE, FIXTURES, SiteFalso, ler_dex, zip_github  # noqa: E402
 from lsgerador.chaves import pool_de  # noqa: E402
 from lsgerador.compilar import compilar_pool  # noqa: E402
 from lsgerador.verificar import QUIOSQUE_OK, motor_blindado, motor_tem_a_chave  # noqa: E402
@@ -634,19 +634,22 @@ def defeitos_do_quiosque(log, fer, apk: Path, relatorio: str, pede: bool, plataf
     codigo, saida = ferramenta_do_android(fer, "aapt2", "dump", "badging", apk)
     if codigo != 0 or "leanback-launchable-activity" not in saida or "launchable-activity: name=" not in saida:
         defeitos.append("o Android não vê o jogo como app (ou como app de TV): " + saida[-200:])
-    codigo, saida = ferramenta_do_android(fer, "dexdump", apk)
-    achado = re.search(r"Class descriptor\s*: 'Lorg/godotengine/godot/plugin/GodotPlugin;'(.*?)(?:\nClass #|\Z)",
-                       saida, re.S)
-    membros = set(re.findall(r"name\s*: '([^']+)'\s*\n\s*type\s*: '([^']+)'", achado.group(1))) if achado else set()
-    faltando = [nome for nome, tipo in DO_MOTOR if (nome, tipo) not in membros]
+    # o código Java do APK, lido direto: um arquivo só, com o complemento DENTRO e com o motor que ele usa
+    with zipfile.ZipFile(apk) as zf:
+        codigos = [n for n in zf.namelist() if re.fullmatch(r"classes\d*\.dex", n)]
+        definidas, _ = ler_dex(zf.read("classes.dex")) if "classes.dex" in codigos else ({}, {})
+    do_motor = definidas.get("Lorg/godotengine/godot/plugin/GodotPlugin;", set())
+    faltando = [nome for nome, tipo in DO_MOTOR if (nome, tipo) not in do_motor]
     if faltando:
         defeitos.append(f"o motor deste APK não tem o que o complemento do quiosque usa: {faltando}")
-    classes = sorted(set(re.findall(r"Class descriptor\s*: 'L(br/com/lazersport/kids/[^;]+);'", saida)))
-    if len(re.findall(r"^Opened '", saida, re.M)) > 1 or len(classes) < 3:
-        defeitos.append(f"o código Java do APK não ficou num arquivo só com o complemento ({classes})")
-    log("   quiosque: dentro do APK; alinhado; assinatura v1 e v2 da chave do Gerador; app de TV; "
-        f"motor com o que o complemento usa; {len(classes)} classes do complemento"
-        + ("" if not defeitos else "  -- COM DEFEITO"))
+    classes = sorted(c for c in definidas if c.startswith("Lbr/com/lazersport/kids/"))
+    if codigos != ["classes.dex"] or len(classes) < 3:
+        defeitos.append(f"o código Java do APK não ficou num arquivo só com o complemento ({codigos}, {classes})")
+    if defeitos:
+        log("   quiosque: COM DEFEITO")
+    else:
+        log("   quiosque: dentro do APK; alinhado; assinatura v1 e v2 da chave do Gerador; app de TV; motor com "
+            f"o que o complemento usa; {len(classes)} classes do complemento num código Java só")
     return defeitos
 
 

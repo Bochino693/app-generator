@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest import mock
 
 from ajuda import (FIXTURES, GODOT_FALSO, CasoComPasta, SiteFalso, arquivos_de_jogo, fixture,
-                   instalar_pool_falso, zip_github)
+                   instalar_pool_falso, ler_dex, zip_github)
 from lsgerador import quiosque
 from lsgerador.axml import ANDROID, ATRIBUTOS, Axml, ErroAxml, Referencia
 from lsgerador.ferramentas import ALIAS_ASSINATURA, Ferramentas
@@ -62,37 +62,6 @@ def acrescimos(caso, antes: list, depois: list) -> list:
             novos.append(linha)
     caso.assertEqual(i, len(antes), f"o manifesto perdeu ou mudou: {antes[i] if i < len(antes) else ''}")
     return novos
-
-
-def classes_do_dex(dados: bytes) -> tuple:
-    """(classes definidas, {classe: métodos chamados dela}) de um arquivo .dex."""
-    def uleb(p):
-        valor = desloca = 0
-        while True:
-            b = dados[p]
-            p += 1
-            valor |= (b & 0x7F) << desloca
-            desloca += 7
-            if not b & 0x80:
-                return valor, p
-
-    n_str, o_str, n_tipo, o_tipo = struct.unpack_from("<IIII", dados, 0x38)
-    n_met, o_met, n_cls, o_cls = struct.unpack_from("<IIII", dados, 0x58)
-
-    def palavra(i):
-        p = struct.unpack_from("<I", dados, o_str + 4 * i)[0]
-        _, p = uleb(p)
-        return dados[p:dados.index(b"\x00", p)].decode("utf-8", "replace")
-
-    def tipo(i):
-        return palavra(struct.unpack_from("<I", dados, o_tipo + 4 * i)[0])
-
-    definidas = [tipo(struct.unpack_from("<I", dados, o_cls + 32 * i)[0]) for i in range(n_cls)]
-    chamados = {}
-    for i in range(n_met):
-        classe, _, nome = struct.unpack_from("<HHI", dados, o_met + 8 * i)
-        chamados.setdefault(tipo(classe), set()).add(palavra(nome))
-    return definidas, chamados
 
 
 class TestAxml(unittest.TestCase):
@@ -290,45 +259,49 @@ class TestJogoPede(CasoComPasta):
 class TestComplementoPronto(unittest.TestCase):
     """O quiosque.dex que vai dentro do Gerador (compilado dos .java de ferramentas_dev/quiosque)."""
 
+    QUIOSQUE = "Lbr/com/lazersport/kids/Quiosque;"
+    DO_GODOT = "Lorg/godotengine/godot/plugin/GodotPlugin;"
+
     def setUp(self):
         self.dados = quiosque.DEX.read_bytes()
+        self.definidas, self.mencionadas = ler_dex(self.dados)
 
     def test_e_um_dex_com_as_classes_do_quiosque_e_so_elas(self):
         self.assertEqual(self.dados[:4], b"dex\n")
         self.assertEqual(struct.unpack_from("<I", self.dados, 32)[0], len(self.dados))  # tamanho declarado
-        definidas, _ = classes_do_dex(self.dados)
-        self.assertEqual(sorted(definidas), ["Lbr/com/lazersport/kids/Inicio;", "Lbr/com/lazersport/kids/Papel;",
-                                             "Lbr/com/lazersport/kids/Quiosque$1;",
-                                             "Lbr/com/lazersport/kids/Quiosque$2;",
-                                             "Lbr/com/lazersport/kids/Quiosque;"])
+        self.assertEqual(sorted(self.definidas), ["Lbr/com/lazersport/kids/Inicio;", "Lbr/com/lazersport/kids/Papel;",
+                                                  "Lbr/com/lazersport/kids/Quiosque$1;",
+                                                  "Lbr/com/lazersport/kids/Quiosque$2;", self.QUIOSQUE])
         # as classes do Godot NÃO entram: as de verdade já estão no APK (duas iguais = APK que não abre)
-        self.assertFalse([c for c in definidas if "godotengine" in c])
+        self.assertFalse([c for c in self.definidas if "godotengine" in c])
 
     def test_os_nomes_batem_com_o_que_o_gerador_escreve_no_manifesto(self):
-        definidas, _ = classes_do_dex(self.dados)
-        self.assertIn(quiosque._classe_no_dex(quiosque.CLASSE).decode(), definidas)
-        self.assertIn(quiosque._classe_no_dex(quiosque.INICIO).decode(), definidas)
+        self.assertIn(quiosque._classe_no_dex(quiosque.CLASSE).decode(), self.definidas)
+        self.assertIn(quiosque._classe_no_dex(quiosque.INICIO).decode(), self.definidas)
         self.assertIn(quiosque.NOME.encode(), self.dados)   # o nome pelo qual o jogo chama
 
-    def test_oferece_ao_jogo_os_tres_metodos(self):
-        _, chamados = classes_do_dex(self.dados)
-        proprios = chamados["Lbr/com/lazersport/kids/Quiosque;"]
-        for metodo in ("definir", "e_inicio", "escolher_inicio", "getPluginName", "getPluginMethods"):
-            self.assertIn(metodo, proprios)
+    def test_oferece_ao_jogo_os_tres_metodos_com_os_tipos_que_o_jogo_usa(self):
+        dele = self.definidas[self.QUIOSQUE]
+        self.assertIn(("definir", "(Z)V"), dele)              # qk.definir(true/false)
+        self.assertIn(("e_inicio", "()Z"), dele)              # bool(qk.e_inicio())
+        self.assertIn(("escolher_inicio", "()V"), dele)       # qk.escolher_inicio()
+        self.assertIn(("getPluginName", "()Ljava/lang/String;"), dele)
+        self.assertIn(("getPluginMethods", "()Ljava/util/List;"), dele)
         for nome in (b"definir", b"e_inicio", b"escolher_inicio"):   # a lista que o Godot lê
             self.assertIn(nome, self.dados)
 
     def test_so_usa_do_godot_o_que_o_motor_3_6_de_verdade_tem(self):
         # conferido no classes.dex do modelo oficial do Godot 3.6: GodotPlugin tem <init>(Godot),
         # getActivity(), getPluginName() e getPluginMethods(). Do Godot o complemento só chama o <init>;
-        # o resto ele herda (getActivity) ou responde (os dois get...).
-        _, chamados = classes_do_dex(self.dados)
-        do_godot = {c: m for c, m in chamados.items() if "godotengine" in c}
-        self.assertEqual(do_godot, {"Lorg/godotengine/godot/plugin/GodotPlugin;": {"<init>"}})
-        herdados = chamados["Lbr/com/lazersport/kids/Quiosque;"] - {
-            "<init>", "<clinit>", "definir", "e_inicio", "escolher_inicio", "getPluginName", "getPluginMethods",
-            "telaInicial", "donoDaTelaInicial", "ligar", "perguntar"}
-        self.assertEqual({m for m in herdados if not m.startswith(("access$", "lambda$"))}, {"getActivity"})
+        # o getActivity ele herda (por isso aparece como chamada na própria classe).
+        do_godot = {c: m for c, m in self.mencionadas.items() if "godotengine" in c}
+        self.assertEqual(do_godot, {self.DO_GODOT: {("<init>", "(Lorg/godotengine/godot/Godot;)V")}})
+        herdados = self.mencionadas[self.QUIOSQUE] - self.definidas[self.QUIOSQUE]
+        self.assertEqual(herdados, {("getActivity", "()Landroid/app/Activity;")})
+
+    def test_a_tela_da_tecla_home_e_uma_tela_do_android(self):
+        self.assertIn(("onCreate", "(Landroid/os/Bundle;)V"), self.definidas["Lbr/com/lazersport/kids/Inicio;"])
+        self.assertIn(("<init>", "()V"), self.definidas["Lbr/com/lazersport/kids/Inicio;"])   # o Android cria
 
     def test_os_fontes_estao_no_repositorio(self):
         raiz = Path(quiosque.__file__).resolve().parents[1] / "ferramentas_dev"
