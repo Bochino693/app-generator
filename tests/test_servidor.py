@@ -23,6 +23,7 @@ class NucleoFalso:
         self.filas = []
         self.linhas = []
         self.desenhos = {}
+        self.fotos = {}
 
     def log(self, texto):
         self.linhas.append(texto)
@@ -103,6 +104,12 @@ class NucleoFalso:
     def abrir_diagrama(self, ident, pasta=False):
         self.chamadas.append(("abrir_diagrama", ident, pasta))
         return {"ok": True}
+
+    def capa_do_jogo(self, slug):
+        self.chamadas.append(("capa", slug))
+        if slug == "quebra":
+            raise RuntimeError("quebrou procurando")
+        return self.fotos.get(slug)
 
     def assinar(self):
         fila = queue.Queue()
@@ -560,6 +567,64 @@ class TestDiagramas(CasoServidor):
         self.json("POST", "/api/diagrama-abrir", {"id": "a" * 24})
         self.json("POST", "/api/diagrama-abrir", {"id": "a" * 24, "pasta": 1})
         self.assertEqual(self.nucleo.chamadas, [("abrir_diagrama", "a" * 24, False), ("abrir_diagrama", "a" * 24, True)])
+
+
+class TestCapas(CasoServidor):
+    """A foto de cada jogo: a tela só diz o jogo, o arquivo é o que o núcleo achou."""
+    SVG = b'<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'
+
+    def setUp(self):
+        super().setUp()
+        import tempfile
+        from pathlib import Path
+        pasta = Path(tempfile.mkdtemp(prefix="lsgerador-teste-"))
+        self.addCleanup(__import__("shutil").rmtree, pasta, ignore_errors=True)
+        self.arquivo = pasta / "icon.svg"
+        self.arquivo.write_bytes(self.SVG)
+        self.nucleo.fotos["speed-kids"] = (self.arquivo, "image/svg+xml")
+        self.nucleo.fotos["sumiu"] = (pasta / "sumiu.png", "image/png")
+
+    def test_a_foto_e_servida_trancada(self):
+        resposta, corpo = self.pedir("GET", "/capa/speed-kids")
+        self.assertEqual((resposta.status, corpo), (200, self.SVG))
+        self.assertEqual(resposta.getheader("Content-Type"), "image/svg+xml")
+        csp = resposta.getheader("Content-Security-Policy")
+        self.assertIn("default-src 'none'", csp)   # mesmo um ícone em SVG com script dentro não roda nada
+        self.assertIn("sandbox", csp)
+        self.assertEqual(resposta.getheader("X-Content-Type-Options"), "nosniff")
+        self.assertEqual(resposta.getheader("Cache-Control"), "no-store")
+
+    def test_a_marca_no_endereco_nao_muda_o_jogo_pedido(self):
+        resposta, corpo = self.pedir("GET", "/capa/speed-kids?v=0123456789abcdef")
+        self.assertEqual((resposta.status, corpo), (200, self.SVG))
+        self.assertEqual(self.nucleo.chamadas, [("capa", "speed-kids")])
+
+    def test_so_o_que_o_nucleo_achou(self):
+        resposta, _ = self.pedir("GET", "/capa/outro-jogo")          # jogo sem foto
+        self.assertEqual(resposta.status, 404)
+        resposta, _ = self.pedir("GET", "/capa/sumiu")               # arquivo que saiu do disco
+        self.assertEqual(resposta.status, 404)
+        resposta, _ = self.pedir("GET", "/capa/quebra")              # o núcleo tropeçou
+        self.assertEqual(resposta.status, 404)
+        self.assertTrue(any("foto de um jogo" in linha for linha in self.nucleo.linhas))
+
+    def test_caminho_no_lugar_do_jogo_nem_chega_ao_nucleo(self):
+        for chute in ("../config.json", "..%2f..%2fconfig.json", "Speed-Kids", "speed%20kids", "", "speed-kids/x",
+                      "a" * 81, "-speed", str(self.arquivo)):
+            resposta, _ = self.pedir("GET", "/capa/" + chute)
+            self.assertEqual(resposta.status, 404, chute)
+        self.assertEqual([c for c in self.nucleo.chamadas if c[0] == "capa"], [])
+
+    def test_foto_so_para_a_propria_janela(self):
+        resposta, _ = self.pedir("GET", "/capa/speed-kids", cookie=False)
+        self.assertEqual(resposta.status, 403)
+        self.assertEqual(self.nucleo.chamadas, [])
+
+    def test_a_tela_pede_a_foto_por_este_endereco(self):
+        _, script = self.pedir("GET", "/app.js")
+        texto = script.decode("utf-8")
+        self.assertIn("capa/${encodeURIComponent(jogo.slug)}", texto)
+        self.assertIn("jogo.capa", texto)
 
 
 class TestEventos(CasoServidor):

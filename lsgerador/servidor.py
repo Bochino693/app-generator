@@ -11,6 +11,7 @@ navegador, não consegue pedir nada daqui.
   /api/estado     o retrato do app (GET)
   /api/eventos    o que acontece ao vivo: log, progresso, fim (SSE)
   /diagrama/ID    um desenho de montagem (só os que o núcleo achou no código dos jogos)
+  /capa/SLUG      a foto de um jogo (a que o núcleo achou no código baixado desse jogo)
   /api/...        os pedidos da tela (POST, JSON)
 """
 from __future__ import annotations
@@ -287,6 +288,8 @@ class Servidor:
                     return self._responder(rota, consulta)
                 if url.path.startswith("/diagrama/"):
                     return self._diagrama(url.path[len("/diagrama/"):])
+                if url.path.startswith("/capa/"):
+                    return self._capa(url.path[len("/capa/"):])
                 arquivo = servidor.arquivos.get(url.path)
                 if arquivo is None:
                     return self._enviar(404, b"nao achei")
@@ -321,6 +324,27 @@ class Servidor:
                 except OSError:
                     return self._enviar(404, b"nao achei")
                 # desenho é só para olhar: mesmo um SVG com script dentro não roda nada
+                self._enviar(200, corpo, tipo, {
+                    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:; "
+                                               "sandbox",
+                    "Content-Disposition": "inline"})
+
+            def _capa(self, slug):
+                """A foto de um jogo. O pedido só diz QUAL jogo: o arquivo é o que o núcleo achou."""
+                achado = None
+                if re.fullmatch(r"[a-z0-9_][a-z0-9_-]{0,79}", slug or ""):
+                    try:
+                        achado = servidor.nucleo.capa_do_jogo(slug)
+                    except Exception as exc:
+                        servidor.nucleo.log(f"Erro ao procurar a foto de um jogo: {exc!r}")
+                if not achado:
+                    return self._enviar(404, b"nao achei")
+                arquivo, tipo = achado
+                try:
+                    corpo = arquivo.read_bytes()
+                except OSError:
+                    return self._enviar(404, b"nao achei")
+                # foto é só para olhar: mesmo um SVG com script dentro não roda nada
                 self._enviar(200, corpo, tipo, {
                     "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:; "
                                                "sandbox",

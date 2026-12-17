@@ -8,7 +8,9 @@ const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = (t) => String(t ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const ico = (nome) => `<svg><use href="#i-${nome}"/></svg>`;
 
-// capas que vêm no programa (jogo novo sem capa ganha um cartão com a cor e as iniciais)
+// As capas dos jogos da casa vêm no programa. Jogo que entrou depois (sozinho, pelo GitHub) mostra a foto
+// que traz no próprio código (jogo.capa, que o núcleo acha no código já baixado). Só quem não tem nenhuma
+// das duas fica com o cartão da cor e das iniciais.
 const CAPAS = new Set(["strike-kids", "dragon-bowling", "lazer-shot", "super-boxing", "slam-arena", "swish-arena",
   "gol-flash-arena", "craque-de-botao", "hit-music"]);
 const CAPA_INTEIRA = new Set(["strike-kids", "slam-arena"]);  // arte com fundo transparente: mostra inteira
@@ -470,8 +472,15 @@ function capaHtml(jogo) {
   if (CAPAS.has(jogo.slug)) {
     return `<img${CAPA_INTEIRA.has(jogo.slug) ? ' class="inteira"' : ""} src="img/capas/${esc(jogo.slug)}.webp" alt="" draggable="false">`;
   }
+  if (jogo.capa) {  // a foto do próprio jogo; "v" muda quando a foto muda (commit novo) e a tela troca
+    return `<img src="capa/${encodeURIComponent(jogo.slug)}?v=${encodeURIComponent(jogo.capa)}" alt="" draggable="false" data-sigla="${esc(siglaDe(jogo.titulo))}">`;
+  }
   return `<span class="jogo-sigla">${esc(siglaDe(jogo.titulo))}</span>`;
 }
+// a foto enche o cartão? (as artes de fundo transparente aparecem inteiras; as iniciais não são foto)
+const fotoCheia = (jogo) => (CAPAS.has(jogo.slug) ? !CAPA_INTEIRA.has(jogo.slug) : !!jogo.capa);
+// qual foto está desenhada: mudou o jogo OU a foto dele, desenha de novo
+const chaveDaCapa = (jogo) => `${jogo.slug}|${jogo.capa || ""}`;
 
 function desenharGerar() {
   const jogos = E.jogos || [];
@@ -496,10 +505,10 @@ function desenharGerar() {
       $("#g-semtrava").checked = false;  // o jogo escolhido saiu da lista: a seleção nova nasce COM a trava
     }
     $("#jogos").innerHTML = jogos.map((j, i) => `
-      <button class="jogo${j.variantes.length ? "" : " sem"}" data-slug="${esc(j.slug)}" style="--cor:${esc(j.cor)};animation-delay:${i * 35}ms"
+      <button class="jogo${j.variantes.length ? "" : " sem"}" data-slug="${esc(j.slug)}" data-capa="${esc(j.capa || "")}" style="--cor:${esc(j.cor)};animation-delay:${i * 35}ms"
               ${j.variantes.length ? "" : `data-dica="${esc(j.sem_montagem || "Ainda não dá para montar este jogo.")}" aria-disabled="true"`}>
         <span class="jogo-ok">${ico("ok")}</span>
-        <span class="jogo-capa${CAPA_INTEIRA.has(j.slug) || !CAPAS.has(j.slug) ? "" : " cheia"}">${capaHtml(j)}</span>
+        <span class="jogo-capa${fotoCheia(j) ? " cheia" : ""}">${capaHtml(j)}</span>
         <span class="jogo-nome">${esc(j.titulo)}</span>
       </button>`).join("") || `<p class="suave">Nenhum jogo disponível ainda.</p>`;
     // a grade escolhe sozinha quantas colunas usar (ver .jogos no CSS): aqui vão as linhas de cada opção
@@ -507,6 +516,16 @@ function desenharGerar() {
       $("#jogos").style.setProperty(`--r${colunas}`, Math.max(1, Math.ceil(jogos.length / colunas)));
     }
     desenharVersoes();
+  }
+  // a foto que chega depois (o código do jogo acabou de baixar, ou a arte mudou no GitHub) entra no
+  // cartão dela, sem redesenhar a grade inteira
+  for (const cartao of $$("#jogos .jogo")) {
+    const j = jogos.find((x) => x.slug === cartao.dataset.slug);
+    if (!j || (cartao.dataset.capa || "") === (j.capa || "")) continue;
+    cartao.dataset.capa = j.capa || "";
+    const capa = $(".jogo-capa", cartao);
+    capa.classList.toggle("cheia", fotoCheia(j));
+    capa.innerHTML = capaHtml(j);
   }
   $$("#jogos .jogo").forEach((b) => b.classList.toggle("ativo", b.dataset.slug === sel.jogo));
   atualizarOpcoes();
@@ -581,7 +600,7 @@ function atualizarOpcoes() {
   resumo.classList.toggle("vazio-resumo", !(v && jogo));
   if (v && jogo) {
     resumo.style.setProperty("--cor", jogo.cor);
-    if (resumo.dataset.slug !== jogo.slug) { resumo.dataset.slug = jogo.slug; $("#resumo-capa").innerHTML = capaHtml(jogo); }
+    if (resumo.dataset.slug !== chaveDaCapa(jogo)) { resumo.dataset.slug = chaveDaCapa(jogo); $("#resumo-capa").innerHTML = capaHtml(jogo); }
     $("#resumo-jogo").textContent = jogo.titulo;
     $("#resumo-detalhe").textContent = v.aparelho || v.nome;
     $("#resumo-tipo").innerHTML = `${ico(v.plataforma === "android" ? "android" : "windows")}${tipoDe(v)}`;
@@ -743,8 +762,8 @@ function desenharAndamento(t) {
   const jogo = (E.jogos || []).find((j) => j.slug === (pedido.jogo || sel.jogo)) || jogoAtual();
   const v = jogo?.variantes.find((x) => x.id === (pedido.variante || sel.variante));
   const capa = $("#and-capa");
-  if (jogo && capa.dataset.slug !== jogo.slug) {
-    capa.dataset.slug = jogo.slug;
+  if (jogo && capa.dataset.slug !== chaveDaCapa(jogo)) {
+    capa.dataset.slug = chaveDaCapa(jogo);
     capa.style.setProperty("--cor", jogo.cor);
     capa.innerHTML = `${capaHtml(jogo)}<div class="capa-rotulo"><b>${esc(jogo.titulo)}</b>${esc(v ? (v.aparelho || v.nome) : "")}</div>`;
   }
@@ -1449,6 +1468,17 @@ document.documentElement.addEventListener("mouseleave", esconderBalao);
 // nada de menu de navegador nem de arrastar imagem: é um programa
 document.addEventListener("contextmenu", (e) => { if (!e.target.closest("input,.console,.mono,.falha-texto")) e.preventDefault(); });
 document.addEventListener("dragstart", (e) => e.preventDefault());
+// a foto de um jogo não abriu (o código saiu do PC no meio do caminho)? volta o cartão das iniciais
+document.addEventListener("error", (e) => {
+  const img = e.target;
+  if (!(img instanceof HTMLImageElement) || !img.dataset.sigla) return;
+  const sigla = document.createElement("span");
+  sigla.className = "jogo-sigla";
+  sigla.textContent = img.dataset.sigla;
+  const moldura = img.closest(".jogo-capa");
+  if (moldura) moldura.classList.toggle("cheia", false);
+  img.replaceWith(sigla);
+}, true);
 
 (async () => {
   const log = await GET("/api/log");

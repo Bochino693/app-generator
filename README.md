@@ -149,6 +149,32 @@ No painel interno, em **Licenças das máquinas → Jogos que entraram sozinhos
 pelo GitHub**, dá para procurar na hora, trocar o nome que aparece e
 **ocultar** um repositório que não é jogo de máquina.
 
+### Todo jogo com foto
+
+Cada cartão da tela de jogos mostra a **foto do jogo**. Os jogos mais
+antigos trazem a capa dentro do programa; **jogo que entra depois — sozinho,
+pelo GitHub — mostra a arte que está no próprio repositório dele**, sem
+versão nova do Gerador e sem mexer no site. A foto sai do código que o
+Gerador já baixou (funciona sem internet) e acompanha o GitHub: trocou a
+arte lá, troca aqui na conferência seguinte.
+
+Qual imagem vira a foto, olhando a pasta do projeto (onde está o
+`project.godot`), nesta ordem:
+
+1. `capa_gerador.png` — para escolher à mão a foto que aparece no Gerador;
+2. uma capa **quadrada** (`capa.png`, `vitrine.png`, `cover.png`…);
+3. o **ícone do projeto** (o que está em *Projeto → Configurações →
+   Aplicativo → Ícone* no Godot) — a arte quadrada com o nome do jogo;
+4. uma capa larga (a tela mostra o meio dela).
+
+Vale PNG, WebP, JPG e SVG, na raiz do projeto ou numa pasta de arte
+(`arte/`, `imagens/`, `assets/`…). O cartão é quadrado, por isso a arte
+quadrada vem antes da capa larga. O ícone padrão do Godot e imagem miúda
+(menos de 96 px) não contam como foto. **Se um jogo chegar sem nenhuma
+imagem que sirva**, ele aparece com as iniciais e a página **Este PC**, em
+*Detalhes técnicos*, diz qual jogo é e o que pôr no repositório — a foto
+aparece sozinha na conferência seguinte.
+
 ### Diagramas de montagem
 
 A página **Diagramas** mostra a eletrônica de cada jogo: os desenhos de
@@ -426,6 +452,7 @@ as cenas binárias compactadas do Godot 3 para procurar código embutido — o
 - `atualizar.py` — a troca do próprio `.exe` pela versão nova (e o desfazer).
 - `diagramas.py` e `desenho.py` — os diagramas de montagem, lidos do código
   dos jogos, e as pranchas desenhadas no padrão da casa.
+- `capas.py` — a foto de cada jogo na tela, tirada do código já baixado.
 - `web/` — a tela (HTML/CSS/JS, com as fontes e imagens junto).
 - `janela.py` — mostra a tela numa janela própria (WebView2; se não houver,
   o Edge em modo aplicativo).

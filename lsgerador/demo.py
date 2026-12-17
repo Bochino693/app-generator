@@ -115,6 +115,32 @@ def criar_eletronica_de_exemplo(pastas):
             pass
 
 
+#: A arte que um jogo "novo" traz no próprio repositório: o GRID BLAST não tem capa dentro do programa,
+#: então a foto dele na tela sai daqui, como nos jogos que entram sozinhos pelo GitHub (ver capas.py).
+_CORES_DA_GRADE = ["#22d3ee", "#3b82f6", "#8b5cf6", "#3b82f6", "#ffffff", "#ec4899", "#8b5cf6", "#ec4899", "#22d3ee"]
+
+
+def criar_fotos_de_exemplo(pastas):
+    """Põe na pasta do demo o ícone do projeto do GRID BLAST (como se o código dele já estivesse baixado)."""
+    obra = pastas.obras / f"exemplo-grid-blast-{'0' * 12}"
+    quadrados = "".join(
+        f'<rect x="{104 + (i % 3) * 108}" y="{104 + (i // 3) * 108}" width="88" height="88" rx="22" fill="{cor}"/>'
+        for i, cor in enumerate(_CORES_DA_GRADE))
+    arte = ('<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">'
+            '<defs><radialGradient id="f" cx="50%" cy="50%" r="60%"><stop offset="0" stop-color="#3b1d6e"/>'
+            '<stop offset="1" stop-color="#0b1020"/></radialGradient></defs>'
+            f'<rect width="512" height="512" fill="url(#f)"/>{quadrados}</svg>')
+    try:
+        obra.mkdir(parents=True, exist_ok=True)
+        (obra / "icon.svg").write_text(arte, encoding="utf-8")
+        (obra / "project.godot").write_text(
+            'config_version=4\n\n[application]\n\nconfig/name="GRID BLAST"\nconfig/icon="res://icon.svg"\n',
+            encoding="utf-8")
+        (obra / ".lsgerador_extraido").write_text("0" * 40, encoding="utf-8")
+    except OSError:
+        pass
+
+
 _ESTABS = ["Bar do Zé", "Shopping Estação", "Parque da Criança", "Buffet Alegria", "Boliche Center", "Arena Kids",
            "Lanchonete Central", "Clube Náutico"]
 
@@ -199,6 +225,7 @@ class NucleoDemo(Nucleo):
         self.sync.update(quando=time.strftime("%H:%M"), dia=time.strftime("%d/%m"), n=1, versoes=versoes,
                          resumo="Todos os jogos estão em dia.")
         criar_eletronica_de_exemplo(pastas)
+        criar_fotos_de_exemplo(pastas)
 
     def _dormir(self, segundos):
         fim = time.monotonic() + (segundos * (0.12 if self._rapido else 1))
