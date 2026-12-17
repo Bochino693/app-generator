@@ -182,7 +182,7 @@ class SiteDemo:
     def alcancavel(self, timeout=5.0):
         return True
 
-    def eu(self):
+    def eu(self, na_hora=False):
         return {"usuario": "demo", "nome": "Leandro (demonstração)", "superusuario": True, "chave_configurada": True,
                 "digital_chave": "", "github_configurado": True, "versao_minima_app": "1.0.0", "link_app": "",
                 "versao_app": VERSAO, "motores": ["3.6", "4.6.1"]}

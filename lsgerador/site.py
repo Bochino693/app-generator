@@ -102,8 +102,13 @@ class Site:
             self.token = ""
 
     # ---- gerador ----
-    def eu(self) -> dict:
-        return self._req("GET", "gerador/eu/")
+    def eu(self, na_hora: bool = False) -> dict:
+        """Quem está logado e o que o site tem pronto (inclusive a versão publicada do Gerador).
+
+        `na_hora` é o botão "Conferir agora": o site não responde a versão de
+        memória, pergunta de novo ao GitHub antes de responder.
+        """
+        return self._req("GET", "gerador/eu/", params={"atualizar": "1"} if na_hora else None)
 
     def jogos(self) -> list:
         return self._req("GET", "gerador/jogos/").get("jogos", [])

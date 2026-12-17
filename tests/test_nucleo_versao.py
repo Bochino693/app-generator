@@ -306,6 +306,45 @@ class TestAtualizarSozinho(CasoVersao):
         self.assertEqual(n.atualizacao["versao"], "99.2.0")
         self.assertEqual(len(self.baixados), 2)
 
+    def test_o_botao_conferir_agora_nao_aceita_resposta_de_memoria(self):
+        """Quem clica quer saber AGORA: o pedido vai ao site marcado, e o site pergunta de novo ao GitHub.
+
+        O defeito de 17/12: a 2.1.2 saiu, o dono clicou três minutos depois
+        e a tela disse "você está na versão mais nova" -- o site respondeu a
+        versão que lembrava (2.1.1) e o botão aceitou.
+        """
+        self.publicar(VERSAO)
+        n = self.entrar(self.nucleo_exe())
+        self.mundo["eu_na_hora"] = []
+        self.publicar(NOVA)
+        r = n.conferir_versao(na_hora=True)                       # o botão "Conferir agora"
+        self.assertEqual((r["ok"], r["versao"]), (True, NOVA))
+        self.assertEqual(self.mundo["eu_na_hora"], [True])
+        self.fase(n, "pronta")
+
+    def test_o_vigia_e_o_login_aceitam_o_que_o_site_lembra(self):
+        """Só a pessoa pede "na hora": o vigia confere sozinho a cada meia hora e não gasta consulta do site."""
+        self.publicar(VERSAO)
+        n = self.entrar(self.nucleo_exe())
+        self.assertNotIn(True, self.mundo["eu_na_hora"], "entrar e abrir não pedem na hora")
+        self.mundo["eu_na_hora"] = []
+        n._ultima_versao = time.monotonic() - modulo_nucleo.INTERVALO_VERSAO - 1
+        n._rodada_do_vigia()
+        self.assertEqual(self.mundo["eu_na_hora"], [False])
+
+    def test_tentar_de_novo_tambem_pede_na_hora(self):
+        self.publicar(VERSAO)
+        n = self.entrar(self.nucleo_exe())
+        self.publicar(NOVA)
+        self.erro_download = ErroGerador("a internet caiu no meio")
+        n.conferir_versao()
+        self.fase(n, "erro")
+        self.erro_download = None
+        self.mundo["eu_na_hora"] = []
+        self.assertTrue(n.aplicar_atualizacao()["ok"])            # o botão "Tentar de novo"
+        self.assertEqual(self.mundo["eu_na_hora"], [True])
+        self.fase(n, "reabrindo")
+
     def test_o_vigia_pergunta_da_versao_de_tempos_em_tempos(self):
         self.publicar(VERSAO)
         n = self.entrar(self.nucleo_exe())

@@ -666,15 +666,21 @@ class Nucleo:
                 self.log(f"Não consegui fechar a janela sozinho ({exc!r}). Feche o Gerador: a versão nova já abriu.")
         return True
 
-    def conferir_versao(self, aplicar=False) -> dict:
-        """Pergunta ao site, agora, qual versão do Gerador está publicada (o botão da tela e o vigia chamam)."""
+    def conferir_versao(self, aplicar=False, na_hora=False) -> dict:
+        """Pergunta ao site qual versão do Gerador está publicada (o botão da tela e o vigia chamam).
+
+        `na_hora` é quando a PESSOA pediu (o botão "Conferir agora", o "Tentar
+        de novo"): o site não pode responder de memória -- pergunta de novo
+        ao GitHub. O vigia, que confere sozinho de tempos em tempos, aceita
+        o que o site lembra.
+        """
         if self.fase != "app" or not self.site.token:
             return {"ok": False, "erro": "Entre na sua conta."}
         if self.modo_offline or self.online is False:
             return {"ok": False, "offline": True, "erro": "Sem internet. Para conferir a versão é preciso conexão."}
         self._ultima_versao = time.monotonic()
         try:
-            eu = self.site.eu()
+            eu = self.site.eu(na_hora=True) if na_hora else self.site.eu()
         except SemInternet as exc:
             self._definir_online(False)
             return {"ok": False, "offline": True, "erro": str(exc)}
@@ -714,7 +720,7 @@ class Nucleo:
             elif a["fase"] in ("pronta", "erro"):
                 a.update(fase="erro", etapa="baixar")  # o arquivo sumiu: baixa de novo
         if pendente is None:
-            return self.conferir_versao(aplicar=True)
+            return self.conferir_versao(aplicar=True, na_hora=True)
         self.mudou()
         threading.Thread(target=self._aplicar, args=(pendente,), daemon=True, name="ls-atualizar").start()
         return {"ok": True}

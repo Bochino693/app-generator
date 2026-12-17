@@ -100,6 +100,14 @@ class TestSite(unittest.TestCase):
         self.assertEqual(self.pedidos[1].get_header("Authorization"), "Token tok123")
         self.assertEqual(self.pedidos[1].full_url, "https://exemplo.test/api/v1/gerador/eu/")
 
+    def test_conferir_agora_vai_marcado_para_o_site(self):
+        """`na_hora` (o botão "Conferir agora") pede ao site para perguntar de novo ao GitHub; o resto, não."""
+        site = self._site([{"versao_app": "2.1.2"}, {"versao_app": "2.1.3"}], token="t")
+        self.assertEqual(site.eu()["versao_app"], "2.1.2")
+        self.assertEqual(site.eu(na_hora=True)["versao_app"], "2.1.3")
+        self.assertEqual(self.pedidos[0].full_url, "https://exemplo.test/api/v1/gerador/eu/")
+        self.assertEqual(self.pedidos[1].full_url, "https://exemplo.test/api/v1/gerador/eu/?atualizar=1")
+
     def test_buscar_vai_na_query(self):
         site = self._site([{"serial": "X"}], token="t")
         site.buscar_licenca(" 0007 ")

@@ -199,6 +199,13 @@ Quando sai uma versão nova, o Gerador:
    automática; no meio do trabalho ele espera você clicar em **Reiniciar e
    atualizar** (ou troca na próxima vez que o programa for aberto).
 
+O Gerador confere a versão ao entrar e, aberto o dia todo, de meia em meia
+hora. O botão **Conferir agora** (página “Este PC”) pergunta **na hora**: o
+site não responde de memória, consulta de novo qual versão está publicada
+antes de responder. (Até a 2.1.2 o botão aceitava a resposta que o site
+lembrava, e uma versão recém-publicada podia levar até dez minutos para
+aparecer.)
+
 O arquivo continua no mesmo lugar e com o mesmo nome (o atalho não muda), e
 os jogos baixados, as ferramentas e o login ficam como estavam. Se a versão
 nova não abrir naquele PC, o Gerador **desfaz a troca** e continua na

@@ -105,7 +105,7 @@ class Servidor:
             "/api/escolher-pasta": lambda d: nucleo.escolher_pasta(),
             "/api/abrir-pasta": lambda d: nucleo.abrir_pasta(d.get("pasta", ""), d.get("selecionar", "")),
             "/api/versao-nova": lambda d: nucleo.baixar_versao_nova(),
-            "/api/atualizacao-conferir": lambda d: nucleo.conferir_versao(),
+            "/api/atualizacao-conferir": lambda d: nucleo.conferir_versao(na_hora=True),
             "/api/atualizacao-aplicar": lambda d: nucleo.aplicar_atualizacao(),
             "/api/atualizacao-depois": lambda d: nucleo.adiar_atualizacao(),
             "/api/diagrama-abrir": lambda d: nucleo.abrir_diagrama(d.get("id"), bool(d.get("pasta"))),

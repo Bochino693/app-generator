@@ -79,8 +79,9 @@ class NucleoFalso:
     def baixar_versao_nova(self):
         return {"ok": True}
 
-    def conferir_versao(self):
+    def conferir_versao(self, aplicar=False, na_hora=False):
         self.chamadas.append(("conferir_versao",))
+        self.conferiu_na_hora = na_hora
         return {"ok": True, "fase": "", "versao": "2.1.0", "sabe": True}
 
     def aplicar_atualizacao(self):
@@ -462,6 +463,12 @@ class TestVersaoDoGerador(CasoServidor):
             codigo, dados = self.json("POST", rota, {}, cabecalhos={"Origin": self.servidor.origem})
             self.assertEqual((codigo, dados["ok"]), (200, True), rota)
             self.assertEqual(self.nucleo.chamadas[-1], (chamada,))
+
+    def test_o_botao_conferir_agora_pede_a_resposta_na_hora(self):
+        """O botão é a pessoa perguntando AGORA: o site não pode responder de memória."""
+        codigo, dados = self.json("POST", "/api/atualizacao-conferir", {}, cabecalhos={"Origin": self.servidor.origem})
+        self.assertEqual((codigo, dados["ok"]), (200, True))
+        self.assertIs(self.nucleo.conferiu_na_hora, True)
 
     def test_atualizar_so_a_pedido_da_propria_janela(self):
         resposta, _ = self.pedir("POST", "/api/atualizacao-aplicar", {}, cookie=False)

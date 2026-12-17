@@ -60,8 +60,9 @@ class SiteDeTeste(SiteFalso):
     def alcancavel(self, timeout=5.0):
         return self.mundo["online"]
 
-    def eu(self):
+    def eu(self, na_hora=False):
         self._logado()
+        self.mundo.setdefault("eu_na_hora", []).append(bool(na_hora))   # True = pediu ao site para conferir agora
         return dict(self.mundo["eu"])
 
     def jogos(self):
