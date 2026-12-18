@@ -50,8 +50,13 @@ MAX_TENTATIVAS = 2
 #: Um .exe do Gerador tem dezenas de MB: menos que isto é página de erro; mais, é engano.
 TAMANHO_MINIMO = 1024 * 1024
 TAMANHO_MAXIMO = 400 * 1024 * 1024
-#: Quanto o programa em uso espera o novo dizer que abriu, e o novo espera o antigo fechar.
-ESPERA_DO_SINAL = 45.0
+#: Quanto o programa em uso espera o novo dizer que abriu. Eram 45 s, e passar disso DESFAZIA a
+#: troca -- mesmo de um programa novo que só estava demorando. E ele demora: a primeira abertura de
+#: um .exe que o Windows nunca viu é conferida pelo antivírus arquivo por arquivo, e num disco lento
+#: isso passa fácil de um minuto. Agora a espera é longa enquanto o novo está VIVO; se ele fechar
+#: sem dar o sinal, acaba na hora (_esperar_sinal). O limite sobra só para o que ficou travado.
+ESPERA_DO_SINAL = 180.0
+#: Quanto o novo espera o antigo fechar.
 ESPERA_DO_ANTIGO = 30.0
 
 _VERSAO = re.compile(r"^\d+(\.\d+){1,3}$")
@@ -423,15 +428,26 @@ def desfazer(alvo, antigo) -> bool:
     return True
 
 
-def _esperar_sinal(sinal: Path, processo, limite: float) -> bool:
+def _por_extenso(segundos: float) -> str:
+    segundos = max(1, int(round(segundos)))
+    return f"{segundos} s" if segundos < 90 else f"{round(segundos / 60)} min"
+
+
+def _esperar_sinal(sinal: Path, processo, limite: float) -> str:
+    """Espera o programa novo dizer que abriu. Devolve "" se disse; senão, o motivo (vai para a tela).
+
+    Os dois motivos são coisas diferentes, e a tela diz qual foi: "fechou sozinha" é o programa novo
+    que nem chegou a abrir (o antivírus fechou, faltou algo nele); "não respondeu" é o que ficou
+    vivo e mudo até o limite.
+    """
     fim = time.monotonic() + limite
     while time.monotonic() < fim:
         if sinal.exists():
-            return True
+            return ""
         if processo is not None and processo.poll() is not None:
-            return sinal.exists()  # o programa novo fechou sem dizer nada: não abriu
+            return "" if sinal.exists() else "ela fechou sozinha antes de abrir"
         time.sleep(0.15)
-    return sinal.exists()
+    return "" if sinal.exists() else f"ela não respondeu em {_por_extenso(limite)}"
 
 
 def trocar_e_abrir(alvo, novo, sha256: str = "", argv=None, de: str = VERSAO, executar=None,
@@ -445,14 +461,14 @@ def trocar_e_abrir(alvo, novo, sha256: str = "", argv=None, de: str = VERSAO, ex
     sinal = novo.parent / f"abriu-{os.getpid()}-{int(time.time() * 1000)}.sinal"
     _apagar(sinal)
     antigo = trocar(alvo, novo, sha256)
-    processo, motivo = None, "ela não respondeu"
+    processo = None
     try:
         processo = abrir(alvo, argumentos_de_reinicio(argv, de, os.getpid(), sinal), executar)
-        abriu = _esperar_sinal(sinal, processo, espera)
+        motivo = _esperar_sinal(sinal, processo, espera)
     except OSError as exc:
-        abriu, motivo = False, _motivo(exc)
+        motivo = f"o Windows não deixou abrir: {_motivo(exc)}"
     _apagar(sinal)
-    if abriu:
+    if not motivo:
         return
     _matar(processo)
     if desfazer(alvo, antigo):

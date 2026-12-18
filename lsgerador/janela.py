@@ -14,6 +14,7 @@ servidor no ar (testes e desenvolvimento).
 """
 from __future__ import annotations
 
+import importlib
 import os
 import shutil
 import subprocess
@@ -174,19 +175,97 @@ def achar_navegador_app() -> Path | None:
     return None
 
 
-def pasta_por_tk(inicial: str) -> str:
-    """O "escolher pasta" do Windows, sem depender da janela (usa o Tk que vem no Python)."""
-    import tkinter
-    from tkinter import filedialog
+TITULO_DA_PASTA = "Onde salvar os jogos montados"
 
+
+def pasta_do_windows(inicial: str = "", titulo: str = TITULO_DA_PASTA) -> str:
+    """O "escolher pasta" do próprio Windows, chamado direto: "" se a pessoa desistiu.
+
+    Este reserva usava o Tk que vem no Python. Por causa dele o .exe carregava o Tcl/Tk inteiro:
+    926 dos 1.046 arquivos que o programa desempacota numa pasta temporária A CADA ABERTURA.
+    Chamando o Windows direto, o programa abre mais leve -- e a versão nova de uma atualização
+    responde mais cedo a quem a abriu (atualizar.py espera esse sinal para concluir a troca).
+    """
+    import ctypes
+    from ctypes import wintypes
+
+    so_pastas, estilo_novo = 0x0001, 0x0040                 # BIF_RETURNONLYFSDIRS, BIF_NEWDIALOGSTYLE
+    abriu, selecionar = 1, 0x0400 + 103                     # BFFM_INITIALIZED, BFFM_SETSELECTIONW
+    retorno = ctypes.WINFUNCTYPE(ctypes.c_int, wintypes.HWND, wintypes.UINT, wintypes.LPARAM, wintypes.LPARAM)
+
+    class _Pedido(ctypes.Structure):                        # BROWSEINFOW
+        _fields_ = [("hwndOwner", wintypes.HWND), ("pidlRoot", ctypes.c_void_p),
+                    ("pszDisplayName", wintypes.LPWSTR), ("lpszTitle", wintypes.LPCWSTR),
+                    ("ulFlags", wintypes.UINT), ("lpfn", retorno), ("lParam", wintypes.LPARAM),
+                    ("iImage", ctypes.c_int)]
+
+    # bibliotecas abertas só para esta chamada: os tipos declarados aqui não mexem nos de mais ninguém
+    shell32, ole32, user32 = ctypes.WinDLL("shell32"), ctypes.WinDLL("ole32"), ctypes.WinDLL("user32")
+    shell32.SHBrowseForFolderW.argtypes = [ctypes.POINTER(_Pedido)]
+    shell32.SHBrowseForFolderW.restype = ctypes.c_void_p
+    shell32.SHGetPathFromIDListEx.argtypes = [ctypes.c_void_p, wintypes.LPWSTR, wintypes.DWORD, ctypes.c_int]
+    shell32.SHGetPathFromIDListEx.restype = wintypes.BOOL
+    ole32.OleInitialize.argtypes = [ctypes.c_void_p]
+    ole32.OleInitialize.restype = ctypes.c_long
+    ole32.OleUninitialize.argtypes = []
+    ole32.OleUninitialize.restype = None
+    ole32.CoTaskMemFree.argtypes = [ctypes.c_void_p]
+    ole32.CoTaskMemFree.restype = None
+    user32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    user32.SendMessageW.restype = wintypes.LPARAM
+    user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+
+    comeco = ctypes.create_unicode_buffer(str(inicial)) if inicial and os.path.isdir(inicial) else None
+
+    def _ao_abrir(alca, mensagem, _valor, _dados):
+        if mensagem == abriu:                               # a caixa acabou de abrir: já mostra a pasta em uso
+            if comeco is not None:
+                user32.SendMessageW(alca, selecionar, 1, ctypes.addressof(comeco))
+            user32.SetForegroundWindow(alca)
+        return 0
+
+    chamada = retorno(_ao_abrir)                            # tem de continuar viva enquanto a caixa está aberta
+    # a caixa no estilo novo (redimensionável, com "Nova pasta") só existe com o OLE ligado nesta
+    # thread; se ela já está em outro modo, vale a caixa no estilo antigo
+    com_ole = ole32.OleInitialize(None) in (0, 1)           # S_OK ou S_FALSE (já estava ligado aqui)
+    try:
+        nome = ctypes.create_unicode_buffer(260)
+        pedido = _Pedido(None, None, ctypes.cast(nome, wintypes.LPWSTR), str(titulo),
+                         so_pastas | (estilo_novo if com_ole else 0), chamada, 0, 0)
+        escolhida = shell32.SHBrowseForFolderW(ctypes.byref(pedido))
+        if not escolhida:
+            return ""
+        try:
+            caminho = ctypes.create_unicode_buffer(32768)
+            return caminho.value if shell32.SHGetPathFromIDListEx(escolhida, caminho, len(caminho), 0) else ""
+        finally:
+            ole32.CoTaskMemFree(escolhida)
+    finally:
+        if com_ole:
+            ole32.OleUninitialize()
+
+
+def _pasta_por_tk(inicial: str) -> str:
+    """(fora do Windows, no desenvolvimento) O "escolher pasta" do Tk que vem no Python."""
+    # o nome vai montado de propósito: escrito inteiro, o empacotador do .exe levaria o Tk junto
+    nome = "tk" + "inter"
+    tkinter = importlib.import_module(nome)
+    filedialog = importlib.import_module(nome + ".filedialog")
     raiz = tkinter.Tk()
     try:
         raiz.withdraw()
         raiz.attributes("-topmost", True)
         return filedialog.askdirectory(parent=raiz, initialdir=inicial or str(Path.home()),
-                                       title="Onde salvar os jogos montados") or ""
+                                       title=TITULO_DA_PASTA) or ""
     finally:
         raiz.destroy()
+
+
+def pasta_fora_da_janela(inicial: str) -> str:
+    """O "escolher pasta" do sistema, para quando a janela do programa não tem o dela (ou ele falhou)."""
+    if eh_windows():
+        return pasta_do_windows(inicial)
+    return _pasta_por_tk(inicial)
 
 
 def _esperar_tela_fechar(servidor, parar: threading.Event, folga=8.0, sem_tela_inicial=90.0):
@@ -242,7 +321,7 @@ def _abrir_webview(url, nucleo, servidor, log) -> bool:
         try:
             escolha = janela.create_file_dialog(webview.FOLDER_DIALOG, directory=inicial or "")
         except Exception:
-            return pasta_por_tk(inicial)
+            return pasta_fora_da_janela(inicial)
         if not escolha:
             return ""
         return str(escolha[0] if isinstance(escolha, (list, tuple)) else escolha)
@@ -295,7 +374,7 @@ def _abrir_modo_app(url, nucleo, servidor, log, pasta_perfil: Path) -> bool:
     except OSError as exc:
         log(f"Janela: não consegui abrir {navegador.name} ({exc}).")
         return False
-    nucleo.dialogo_pasta = pasta_por_tk
+    nucleo.dialogo_pasta = pasta_fora_da_janela
     parar = threading.Event()
 
     def _fechar():
@@ -326,7 +405,7 @@ def _abrir_navegador(url, nucleo, servidor, log) -> bool:
     except Exception as exc:
         log(f"Janela: não consegui abrir o navegador ({exc}).")
         return False
-    nucleo.dialogo_pasta = pasta_por_tk
+    nucleo.dialogo_pasta = pasta_fora_da_janela
     parar = threading.Event()
     servidor.ao_pedir_fechar = parar.set
     _esperar_tela_fechar(servidor, parar)

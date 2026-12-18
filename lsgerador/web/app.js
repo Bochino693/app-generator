@@ -404,7 +404,7 @@ function desenharVersao(semRede) {
     faixa = `${ico("brilho")}<span><b>A versão ${esc(a.versao)} do Gerador está pronta.</b> A troca leva alguns segundos e o programa reabre sozinho.${fimDaFrase}</span>${botao("aplicar", "Reiniciar e atualizar", true)}`;
   } else if (a.fase === "erro") {
     faixa = `${ico("alerta")}<span><b>${a.etapa === "trocar" ? "Não consegui trocar para a" : "Não consegui baixar a"} versão ${esc(a.versao)} do Gerador.</b> ${esc(a.erro)}${fimDaFrase}</span>` +
-      botao("aplicar", "Tentar de novo") + (a.etapa === "trocar" || a.obrigatoria ? botao("site", "Baixar pelo site") : "");
+      botao("aplicar", "Tentar de novo", true) + (a.etapa === "trocar" || a.obrigatoria ? botao("site", "Baixar pelo site") : "");
   } else if (a.fase === "manual") {
     faixa = `${ico("brilho")}<span><b>Saiu a versão ${esc(a.versao)} do Gerador.</b>${fimDaFrase}</span>${botao("site", "Baixar a nova", true)}`;
   } else if (a.fase === "baixando" && !a.ao_entrar && a.obrigatoria) {
@@ -458,7 +458,9 @@ function pintarDownloadDaVersao() {
   const barra = $("#vv-barra");
   barra.classList.toggle("indefinida", !(baixando && a.total));
   $("i", barra).style.width = baixando ? `${porcento(a)}%` : "";
-  $("#vv-conta").textContent = baixando && a.total ? `${megas(a.feito)} de ${megas(a.total)}` : "";
+  // na troca não há conta para mostrar: a espera é o Windows conferindo o programa novo (não é travamento)
+  $("#vv-conta").textContent = baixando && a.total ? `${megas(a.feito)} de ${megas(a.total)}`
+    : a.fase === "aplicando" ? "O Windows confere o programa novo antes de abrir. Pode levar um ou dois minutos." : "";
   if (baixando) {
     $("#ver-barra i").style.width = `${porcento(a)}%`;
     if (E.fase === "app") $("#ver-estado").textContent = textoDaVersao(a, false);

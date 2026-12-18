@@ -60,6 +60,7 @@ jobs:
           python -m pip install "pyinstaller>=6.10,<7" "pywebview>=5.4,<7"
           python ferramentas_dev/versao_exe.py "$env:RUNNER_TEMP/versao.txt"
           python -m PyInstaller --onefile --windowed --clean --noconfirm --name GeradorLazerSport `
+            --exclude-module tkinter --exclude-module _tkinter `
             --icon assets/icone.ico --version-file "$env:RUNNER_TEMP/versao.txt" `
             --add-data "lsgerador/web;lsgerador/web" --add-data "lsgerador/modelos;lsgerador/modelos" `
             GeradorLazerSport.py
@@ -133,6 +134,22 @@ jobs:
           if ($falhas) { throw ($falhas -join "; ") }
           "O .exe abriu e fechou certinho nos tres testes."
 
+      # O .exe é um arquivo só: a cada abertura ele desempacota tudo o que traz numa pasta temporária,
+      # e o antivírus olha arquivo por arquivo. Eram 1.046 arquivos (926 do Tcl/Tk, que só servia a uma
+      # caixa reserva de "escolher pasta"). Aqui o build confere que esse peso não voltou e mede quanto
+      # o programa leva para começar ("--help" sai logo depois de desempacotar e ligar o Python).
+      - name: O que o .exe desempacota a cada abertura
+        run: |
+          python ferramentas_dev/conteudo_do_exe.py dist/GeradorLazerSport.exe --maximo 250 --sem tcl --sem _tk_data --sem tk8
+          if ($LASTEXITCODE -ne 0) { throw "o .exe esta levando peso que nao devia" }
+          $exe = (Resolve-Path "dist/GeradorLazerSport.exe").Path
+          foreach ($vez in 1..3) {
+            $relogio = [Diagnostics.Stopwatch]::StartNew()
+            $p = Start-Process -FilePath $exe -ArgumentList "--help" -PassThru
+            if (-not $p.WaitForExit(120000)) { try { $p.Kill($true) } catch {}; throw "o programa nao saiu do --help" }
+            "Comecar (vez $vez): {0:N1} s" -f $relogio.Elapsed.TotalSeconds
+          }
+
       # A atualização automática, de verdade: o MESMO programa montado com um número de
       # versão menor faz o papel do "antigo instalado". Ele encontra um download pronto
       # na pasta do Gerador e tem de se trocar sozinho. Duas provas:
@@ -148,6 +165,7 @@ jobs:
           try {
             python ferramentas_dev/versao_exe.py "$env:RUNNER_TEMP/versao-antiga.txt"
             python -m PyInstaller --onefile --windowed --noconfirm --name GeradorAntigo --distpath build/antigo `
+              --exclude-module tkinter --exclude-module _tkinter `
               --icon assets/icone.ico --version-file "$env:RUNNER_TEMP/versao-antiga.txt" `
               --add-data "lsgerador/web;lsgerador/web" --add-data "lsgerador/modelos;lsgerador/modelos" `
               GeradorLazerSport.py
@@ -279,9 +297,15 @@ jobs:
   # foi publicado naquele dia) e o "novo" é o que está publicado AGORA na release "app",
   # baixado do GitHub pelo mesmo tipo de link que o site entrega. Só o site é de mentira
   # (tests/real/site_de_mentira.py). O programa é aberto sem opção nenhuma, como no atalho.
+  #
+  # Roda sozinho na main, DEPOIS de publicar: o instalado é o da execução anterior da main, ou
+  # seja, a versão que as pessoas têm no PC. Se ele não chegar sozinho à versão que acabou de
+  # sair, a execução fica vermelha -- no mesmo dia, e não quando alguém reclamar. E roda à mão
+  # ("troca_pela_tela" = o número da execução que montou o instalado), sem montar nada.
   troca-pela-tela:
     name: Troca pela tela (login salvo, baixa e troca)
-    if: ${{ inputs.troca_pela_tela }}
+    needs: exe
+    if: ${{ always() && (inputs.troca_pela_tela || (github.ref == 'refs/heads/main' && needs.exe.result == 'success')) }}
     runs-on: windows-latest
     timeout-minutes: 20
     permissions:
@@ -338,10 +362,25 @@ jobs:
           }
 
           "::group::O programa instalado e o publicado"
-          gh run download $env:EXECUCAO --repo $env:GITHUB_REPOSITORY --name GeradorLazerSport --dir (Join-Path $base "baixado")
-          if ($LASTEXITCODE -ne 0) { throw "nao consegui pegar o .exe da execucao $env:EXECUCAO" }
-          $origem = Get-ChildItem (Join-Path $base "baixado") -Recurse -Filter GeradorLazerSport.exe | Select-Object -First 1
-          if (-not $origem) { throw "a execucao $env:EXECUCAO nao guardou o GeradorLazerSport.exe" }
+          $pedida = "$env:EXECUCAO".Trim()
+          if ($pedida) { $candidatas = @($pedida) }
+          else {
+            # depois de publicar: as execucoes anteriores da main, da mais nova para a mais velha
+            $lista = gh run list --repo $env:GITHUB_REPOSITORY --workflow build.yml --branch main --status success --limit 8 --json databaseId | ConvertFrom-Json
+            $candidatas = @($lista | ForEach-Object { "$($_.databaseId)" } | Where-Object { $_ -ne "$env:GITHUB_RUN_ID" })
+          }
+          $origem = $null
+          foreach ($execucao in $candidatas) {
+            $pasta = Join-Path $base "baixado-$execucao"
+            gh run download $execucao --repo $env:GITHUB_REPOSITORY --name GeradorLazerSport --dir $pasta 2>&1 | Out-Host
+            $origem = Get-ChildItem $pasta -Recurse -Filter GeradorLazerSport.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($origem) { "O instalado vem da execucao $execucao"; break }
+          }
+          if (-not $origem) {
+            if ($pedida) { throw "a execucao $pedida nao guardou o GeradorLazerSport.exe" }
+            "::notice::Nao achei o .exe de uma execucao anterior da main: nao ha de onde trocar. Nada a provar."
+            exit 0
+          }
           Copy-Item $origem.FullName $exe
           $antes = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
           $versaoAntiga = (Get-Item $exe).VersionInfo.ProductVersion
@@ -352,7 +391,17 @@ jobs:
           $versaoNova = [regex]::Match("$($rel.name)", '\d+\.\d+\.\d+').Value
           "Publicado: versao $versaoNova, $($anexo.size) bytes, SHA-256 $shaNovo"
           if (-not $versaoNova -or $shaNovo.Length -ne 64) { throw "nao li a versao publicada" }
-          if ($antes -eq $shaNovo) { throw "o instalado ja e o publicado: escolha a execucao de uma versao anterior" }
+          if ($antes -eq $shaNovo -or "$versaoAntiga" -like "$versaoNova*") {
+            if ($pedida) { throw "o instalado ja e a versao publicada: escolha a execucao de uma versao anterior" }
+            "::notice::A execucao anterior da main ja era a versao $versaoNova (o numero nao mudou): nao ha troca a provar."
+            exit 0
+          }
+          foreach ($vez in 1..2) {
+            $relogio = [Diagnostics.Stopwatch]::StartNew()
+            $p = Start-Process -FilePath $exe -ArgumentList "--help" -PassThru
+            if (-not $p.WaitForExit(120000)) { try { $p.Kill($true) } catch {} }
+            "O instalado leva {0:N1} s para comecar (vez $vez)" -f $relogio.Elapsed.TotalSeconds
+          }
           "::endgroup::"
 
           "::group::O site de mentira e o login salvo"
@@ -399,7 +448,14 @@ jobs:
           if (Test-Path (Join-Path $baixados "pronto.json")) { Get-Content (Join-Path $baixados "pronto.json") -Raw -Encoding utf8 }
           "::endgroup::"
           "::group::Registro do programa"
-          Registro
+          $linhas = "$(Registro)"
+          $linhas
+          $pediu = [regex]::Match($linhas, '(\d\d:\d\d:\d\d)  Trocando o Gerador')
+          $abriu = [regex]::Match($linhas, '(\d\d:\d\d:\d\d)  A vers\S+ \S+ est\S+ no lugar e aberta')
+          if ($pediu.Success -and $abriu.Success) {
+            $demora = ([datetime]$abriu.Groups[1].Value - [datetime]$pediu.Groups[1].Value).TotalSeconds
+            "A versao nova levou {0:N0} s para dizer que abriu (o instalado espera ate desistir: 45 s ate a 2.1.7)." -f $demora
+          }
           "::endgroup::"
           "::group::Pedidos ao site de mentira"
           Get-Content $pedidos -Encoding utf8 -ErrorAction SilentlyContinue

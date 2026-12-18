@@ -371,11 +371,30 @@ class TestTrocarEAbrir(CasoAtualizar):
         self.assertEqual(opcoes["env"]["PYINSTALLER_RESET_ENVIRONMENT"], "1")
         self.assertEqual(list(atualizar.pasta_de(self.pastas).glob("*.sinal")), [])
 
+    def test_programa_novo_que_demora_a_abrir_nao_e_desfeito(self):
+        # PC com antivírus ou disco lento: o novo está vivo e só demora. Com o limite de 45 s a troca
+        # era desfeita e a tela mandava baixar pelo site; a espera agora é longa enquanto ele vive.
+        self.assertGreaterEqual(atualizar.ESPERA_DO_SINAL, 120)
+        novo = self.baixado()
+        vivo = Processo(vivo=True)
+
+        def demora(cmd, **opcoes):
+            sinal = next(c.split("=", 1)[1] for c in cmd if c.startswith("--sinal-de-vida="))
+            threading.Timer(1.2, lambda: Path(sinal).write_text("abri", encoding="utf-8")).start()
+            return vivo
+
+        inicio = time.monotonic()
+        atualizar.trocar_e_abrir(self.exe, novo, executar=demora, espera=30)
+        self.assertGreaterEqual(time.monotonic() - inicio, 1.0)
+        self.assertFalse(vivo.matou)                               # ninguém fechou o programa que só demorava
+        self.assertEqual(self.exe.read_bytes(), novo.read_bytes())
+
     def test_programa_novo_fechou_sem_responder_a_troca_e_desfeita(self):
         novo = self.baixado()
         antes = self.exe.read_bytes()
         inicio = time.monotonic()
-        with self.assertRaisesRegex(ErroGerador, "não abriu neste PC.*Continuo na versão atual"):
+        with self.assertRaisesRegex(ErroGerador, r"não abriu neste PC \(ela fechou sozinha antes de abrir\)\. "
+                                                 "Continuo na versão atual"):
             atualizar.trocar_e_abrir(self.exe, novo, executar=self.abre_e_morre, espera=30)
         self.assertLess(time.monotonic() - inicio, 10)  # não fica esperando quem já fechou
         self.assertEqual(self.exe.read_bytes(), antes)
@@ -385,7 +404,7 @@ class TestTrocarEAbrir(CasoAtualizar):
         novo = self.baixado()
         antes = self.exe.read_bytes()
         travado = Processo(vivo=True)
-        with self.assertRaisesRegex(ErroGerador, "ela não respondeu"):
+        with self.assertRaisesRegex(ErroGerador, r"ela não respondeu em 1 s\)"):
             atualizar.trocar_e_abrir(self.exe, novo, executar=lambda cmd, **o: travado, espera=0.5)
         self.assertTrue(travado.matou or atualizar.eh_windows())
         self.assertEqual(self.exe.read_bytes(), antes)
@@ -397,7 +416,7 @@ class TestTrocarEAbrir(CasoAtualizar):
         def barrado(cmd, **opcoes):
             raise PermissionError(13, "Acesso negado")
 
-        with self.assertRaisesRegex(ErroGerador, "sem permissão"):
+        with self.assertRaisesRegex(ErroGerador, "o Windows não deixou abrir: sem permissão"):
             atualizar.trocar_e_abrir(self.exe, novo, executar=barrado, espera=5)
         self.assertEqual(self.exe.read_bytes(), antes)
 
