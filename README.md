@@ -384,6 +384,12 @@ um endereço público. Para fechar sem quebrar nada, nesta ordem:
    Gerador**. Se o token não alcançar o repositório, o painel avisa na hora
    (pede acesso de leitura para o `GERADOR_GITHUB_TOKEN`) em vez de baixar.
 
+Os **motores prontos** do Godot (release `motores` deste repositório) seguem
+a mesma regra: com o repositório fechado o Gerador os baixa pelo link
+temporário que o site dá (com o mesmo token). Se o token não alcançar o
+repositório, o Gerador não acha o motor pronto e volta a **compilar no PC**
+(funciona, mas demora) — por isso o passo 1 vem antes do 2.
+
 Em repositório privado, os minutos das Actions (o build do `.exe` e o
 “validar-real”, que rodam em Windows) passam a contar na cota da conta do
 GitHub.
@@ -525,6 +531,10 @@ as cenas binárias compactadas do Godot 3 para procurar código embutido — o
 **Como o programa é feito** (pasta `lsgerador/`):
 
 - `nucleo.py` — faz o trabalho (login, sincronia, gerar, compilar), sem tela.
+- `motores.py` — o **motor pronto**: baixa o motor do Godot já compilado,
+  confere o sha256 e troca a chave de lugar pela chave da máquina.
+- `compilar.py` — compila o motor do Godot com a chave (é como o motor pronto
+  é feito nas Actions, e o plano B no PC de quem gera).
 - `servidor.py` — um servidor **local** (`127.0.0.1`, porta sorteada) que
   liga a tela ao núcleo. Só a janela do próprio Gerador fala com ele: o
   endereço de entrada vale uma vez só e entrega um cookie de sessão.
@@ -584,9 +594,46 @@ criptografado; no Windows o jogo abre direto) e depois monta de novo do
 jeito normal, provando que a trava voltou. Nos Kids confere também o modo
 quiosque dentro do APK (manifesto, código Java, alinhamento, assinatura e a
 marca de app de TV). A entrada `cache: nao` compila do zero, sem
-o cache de compilação, como no PC de quem usa o Gerador (demora bem mais).
-Use depois de mexer em `compilar.py`, `montar.py`, `verificar.py` ou nos
-modelos da trava.
+o cache de compilação (demora bem mais).
+Use depois de mexer em `compilar.py`, `montar.py`, `verificar.py`,
+`motores.py` ou nos modelos da trava.
+
+**Motor pronto.** O Godot só abre o código criptografado de um jogo se o
+motor que vai dentro do APK/EXE carrega a mesma chave — e dentro do motor a
+chave são 32 bytes seguidos. Por isso o motor é compilado **uma vez**, nas
+Actions, com uma **chave de lugar** conhecida (`motores.CHAVE_DE_LUGAR`: não
+protege nada e não é segredo; nenhum jogo é criptografado com ela), e o
+Gerador só escreve por cima dela a chave da máquina. O que garante que o
+arquivo baixado é o certo é o **sha256 fixado no programa**
+(`motores.PRONTOS`); depois da troca o motor passa pelas mesmas conferências
+do motor compilado (carrega a chave da máquina, não carrega a de lugar, é o
+blindado). Para publicar motores novos (mudou `compilar.py`, a blindagem ou
+a versão do Godot):
+
+1. rode o `validar-real.yml` com `motor_pronto = fazer` (o normal). Cada
+   alvo compila o motor com a chave de lugar, monta todos os jogos de teste
+   **trocando só a chave** (no Windows abre cada um e prova a trava; compara
+   também com o motor compilado do jeito antigo) e guarda o motor no
+   artefato `motor-pronto-…`. O trabalho “Criptografado” instala os APKs
+   criptografados num Android (emuladores 11 e 14), com o motor de 32 e o de
+   64 bits, e espera a marca que o **código do jogo** escreve — motor que
+   não abre o código criptografado não escreve —, e faz o roteiro do
+   quiosque com o Speed Kids criptografado;
+2. fixe no programa o que a validação fez, a partir dos logs dela:
+   `python ferramentas_dev/fixar_motores.py log-de-cada-alvo.txt …`
+   (regrava o bloco `PRONTOS` de `lsgerador/motores.py`);
+3. rode o `validar-real.yml` com `publicar_motores = <número daquela
+   execução>` e `alvos = nenhum`: o trabalho “Publicar os motores prontos”
+   põe na release `motores` **só** o arquivo que confere com o sha256
+   fixado, e confere o endereço público;
+4. rode o `validar-real.yml` com `motor_pronto = publicado`: nada é
+   compilado — o motor vem da release, como no PC de quem usa.
+
+O nome do arquivo leva o começo do sha256, então motor novo é arquivo novo e
+o Gerador de uma versão anterior continua achando o dele. A release
+`motores` não é a *latest* (essa é a `app`, com o `.exe`). O site tem
+`gerador/motor/`, que dá ao Gerador um link temporário do mesmo arquivo —
+é o que vale quando este repositório for privado.
 
 **O complemento do quiosque.** A peça Android do modo quiosque é Java, e
 mora em `ferramentas_dev/quiosque/src` (`Quiosque.java`, o que o jogo chama;

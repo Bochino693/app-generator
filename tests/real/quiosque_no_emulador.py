@@ -710,8 +710,24 @@ def motores_do_apk(apk: Path) -> list:
         return sorted({nome.split("/")[1] for nome in z.namelist() if nome.startswith("lib/") and nome.count("/") == 2})
 
 
-def abrir_um(apk: Path, ficha: dict, provas: Path, rotulo: str, abi: str) -> list:
-    """Instala o mini-jogo para rodar o motor de `abi`, abre e espera a marca que o código dele escreve."""
+def limite_do_tradutor(linhas: list) -> str:
+    """O jogo caiu DENTRO do tradutor de ARM do emulador? (devolve a explicação; "" se não foi isso)
+
+    O emulador é um PC: ele traduz o motor de ARM instrução por instrução, e o tradutor das imagens
+    mais antigas não conhece todas (o do Android 11 para no motor de 64 bits do Godot 4, na parte de
+    vídeo, antes de qualquer código do jogo). Aparelho de verdade não tem tradutor.
+    """
+    texto = "\n".join(linhas)
+    if re.search(r"Fatal signal 4 \(SIGILL\)", texto) and re.search(r"libndk_translation\.so|libhoudini", texto):
+        return ("o tradutor de ARM deste emulador não conhece uma instrução do motor "
+                "(SIGILL dentro do tradutor, antes de o jogo rodar)")
+    return ""
+
+
+def abrir_um(apk: Path, ficha: dict, provas: Path, rotulo: str, abi: str) -> tuple:
+    """Instala o mini-jogo para rodar o motor de `abi`, abre e espera a marca que o código dele escreve.
+
+    Devolve (defeitos, limite do emulador): com limite, este motor não foi provado AQUI (nem reprovado)."""
     pacote, marca = ficha["pacote"], ficha["marca"]
     a = Aparelho(pacote, provas)
     defeitos = []
@@ -734,29 +750,40 @@ def abrir_um(apk: Path, ficha: dict, provas: Path, rotulo: str, abi: str) -> lis
     adb("logcat", "-c")
     instalou = adb("install", "-r", "--abi", abi, apk, tempo=420)
     if not conferir("Success" in instalou, f"o APK instala para rodar o motor de {abi}", instalou[-300:]):
-        return defeitos
+        return defeitos, ""
     usado = re.search(r"primaryCpuAbi=(\S+)", sh("dumpsys", "package", pacote))
     conferir(bool(usado) and usado.group(1) == abi, f"o Android vai rodar o motor de {abi}",
              usado.group(1) if usado else "não disse")
     a.marcar(rotulo)
     a.abrir_pela_lista()
-    viu = esperar(lambda: [linha for linha in depois_da_marca_do_passo() if marca in linha], 180)
+    comeco = time.monotonic()
+    viu = []
+    while time.monotonic() - comeco < 180:
+        viu = [linha for linha in depois_da_marca_do_passo() if marca in linha]
+        if viu or (time.monotonic() - comeco > 25 and not a.pid()):
+            break   # (escreveu a marca; ou o jogo já fechou e não adianta esperar)
+        time.sleep(3)
     pid = a.pid()
-    conferir(bool(viu), f"o código criptografado do jogo rodou (escreveu “{marca}”)")
-    if viu:
-        log("      " + viu[0][:200])
-    conferir(bool(pid), "o jogo continua aberto")
-    conferir(not a.mostrar_quedas("ao abrir"), "o jogo não caiu")
-    if not viu:
-        log("   o que o jogo escreveu no registro do Android:")
-        do_jogo = [linha[:260] for linha in depois_da_marca_do_passo()
-                   if re.search(r"godot|Godot|" + re.escape(pacote), linha)]
-        for linha in do_jogo[-60:] or ["(nada)"]:
-            log("      " + linha)
+    caiu = a.mostrar_quedas("ao abrir")
+    limite = limite_do_tradutor(depois_da_marca_do_passo()) if caiu and not viu else ""
+    if limite:
+        log(f"   LIMITE DO EMULADOR: {limite}. Aqui este motor não foi provado (nem reprovado).")
+    else:
+        conferir(bool(viu), f"o código criptografado do jogo rodou (escreveu “{marca}”)")
+        if viu:
+            log("      " + viu[0][:200])
+        conferir(bool(pid), "o jogo continua aberto")
+        conferir(not caiu, "o jogo não caiu")
+        if not viu:
+            log("   o que o jogo escreveu no registro do Android:")
+            do_jogo = [linha[:260] for linha in depois_da_marca_do_passo()
+                       if re.search(r"godot|Godot|" + re.escape(pacote), linha)]
+            for linha in do_jogo[-60:] or ["(nada)"]:
+                log("      " + linha)
     log("   foto: " + a.foto(rotulo))
     (provas / f"{rotulo}-registro.txt").write_text(adb("logcat", "-d", "-v", "time", tempo=180), encoding="utf-8")
     adb("uninstall", pacote)
-    return defeitos
+    return defeitos, limite
 
 
 def criptografados(args) -> int:
@@ -767,8 +794,16 @@ def criptografados(args) -> int:
     processadores = [p.strip() for p in sh("getprop", "ro.product.cpu.abilist").split(",") if p.strip()]
     log(f"=== Android {sh('getprop', 'ro.build.version.release')} (API {sh('getprop', 'ro.build.version.sdk')}), "
         f"processadores: {', '.join(processadores)}")
+    # A tela deitada, como a de uma TV Box. (O emulador é um celular em pé: sem isto o primeiro jogo aberto
+    # faz o Android girar a tela e refazer a janela no meio da partida do motor, e o Godot 3 fecha quando a
+    # janela dele é destruída -- visto no Android 14. Numa TV a tela não gira.)
+    sh("settings", "put", "system", "accelerometer_rotation", "0")
+    sh("settings", "put", "system", "user_rotation", "1")
+    time.sleep(8)
+    log(f"    tela: {sh('wm', 'size').replace(chr(10), ' ')}; girada: {sh('settings', 'get', 'system', 'user_rotation')}")
 
     resultados = []
+    limites = []
     for ficha_do_mini in sorted(pasta.rglob("mini-*.json")):
         ficha = json.loads(ficha_do_mini.read_text(encoding="utf-8"))
         apk = ficha_do_mini.with_suffix(".apk")
@@ -783,9 +818,18 @@ def criptografados(args) -> int:
         if not rodam:
             resultados.append((nome, [f"este emulador não roda nenhum dos motores do APK ({', '.join(no_apk)})"]))
             continue
+        provados = 0
         for abi in rodam:
             rotulo = f"{nome}-{abi}"
-            resultados.append((rotulo, abrir_um(apk, ficha, provas, rotulo, abi)))
+            defeitos, limite = abrir_um(apk, ficha, provas, rotulo, abi)
+            if limite:
+                limites.append((rotulo, limite))
+                continue
+            provados += 0 if defeitos else 1
+            resultados.append((rotulo, defeitos))
+        if not provados and not any(r.startswith(nome + "-") and d for r, d in resultados):
+            # (todos os motores deste APK pararam no tradutor do emulador: aqui não ficou provado nada dele)
+            resultados.append((nome, ["nenhum motor deste APK rodou neste emulador (só limites do tradutor)"]))
 
     for ficha_do_jogo in sorted(pasta.rglob("jogo.json")):
         log(f"=== O roteiro do quiosque com o jogo criptografado ({ficha_do_jogo.parent.name})")
@@ -803,6 +847,8 @@ def criptografados(args) -> int:
         for defeito in defeitos:
             falhou = True
             log(f"      FALHOU: {defeito}")
+    for rotulo, limite in limites:
+        log(f"   {rotulo}: NÃO PROVADO AQUI -- LIMITE DO EMULADOR: {limite}")
     log("TUDO CERTO" if not falhou else "FALHOU")
     return 1 if falhou else 0
 

@@ -17,6 +17,7 @@ name: Validar compilação real (Godot)
 # usa. Os alvos de Android guardam também os APKs CRIPTOGRAFADOS montados
 # assim (mini-jogos e, no 3.6, o Speed Kids), e o trabalho "Criptografado" os
 # instala e abre num Android (emulador), com o motor de 32 e o de 64 bits.
+# ("apks_da_execucao" repete só essa parte com os APKs de outra execução.)
 # Com "publicado" nada é compilado: o motor vem da release, pelo sha256 que o
 # programa traz fixado -- é a prova do download de verdade.
 #
@@ -41,6 +42,10 @@ on:
         description: "Motor: fazer (compila o motor pronto e usa) | publicado (baixa o da release) | nao (só compila)"
         required: false
         default: "fazer"
+      apks_da_execucao:
+        description: "Só o emulador: abrir os APKs criptografados que a execução de número… montou (use com alvos = nenhum)"
+        required: false
+        default: ""
       publicar_motores:
         description: "PUBLICAR na release “motores” os motores feitos pela execução de número… (use com alvos = nenhum)"
         required: false
@@ -155,9 +160,12 @@ jobs:
   criptografado-emulador:
     name: Criptografado · Android ${{ matrix.android }} (emulador)
     needs: validar
-    if: ${{ !cancelled() && (github.event.inputs.alvos == '' || contains(format(',{0},', github.event.inputs.alvos), '-android,')) }}
+    if: ${{ !cancelled() && (github.event.inputs.alvos == '' || contains(format(',{0},', github.event.inputs.alvos), '-android,') || github.event.inputs.apks_da_execucao != '') }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    permissions:
+      contents: read
+      actions: read
     strategy:
       fail-fast: false
       matrix:
@@ -176,10 +184,13 @@ jobs:
       - name: Pillow (para o log dizer o que está na tela)
         run: python -m pip install "pillow>=10,<12"
 
+      # (os APKs desta execução; ou, para repetir só o emulador sem compilar de novo, os de outra)
       - uses: actions/download-artifact@v4
         with:
           pattern: apk-para-emulador-*
           path: apks
+          run-id: ${{ github.event.inputs.apks_da_execucao || github.run_id }}
+          github-token: ${{ github.token }}
 
       - name: Aceleração do emulador (KVM)
         run: |
