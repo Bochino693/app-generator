@@ -862,8 +862,8 @@ def experimento_da_abertura(apk: Path, ficha: dict, provas: Path, abi: str, nome
 
     No emulador de celular com Android 14 um mini-jogo do Godot 3 às vezes fecha meio segundo depois de aberto:
     o Android destrói a janela dele logo na partida, e o Godot 3 fecha o processo quando a janela é destruída.
-    Aqui as duas suspeitas são separadas: a tela GIRAR ao abrir (o que uma TV Box não faz) e o jogo ser aberto
-    no mesmo segundo em que foi INSTALADO (o que ninguém faz)."""
+    Aqui as duas suspeitas são separadas e depois juntadas: a tela GIRAR ao abrir (o que uma TV Box não faz) e
+    o jogo ser aberto no mesmo segundo em que foi INSTALADO (o que ninguém faz)."""
     pacote, marca = ficha["pacote"], ficha["marca"]
     a = Aparelho(pacote, provas)
     log(f"=== DIAGNÓSTICO (não conta como defeito): o que fecha o Godot 3 ao abrir neste emulador ({nome}, {abi})")
@@ -892,6 +892,8 @@ def experimento_da_abertura(apk: Path, ficha: dict, provas: Path, abi: str, nome
     time.sleep(ASSENTAR_DEPOIS_DE_INSTALAR)
     log(f"    tela solta: {'x'.join(str(n) for n in prender_a_tela(False))} com a lista de aplicativos na frente")
     rodada("solta", "tela SOLTA (gira ao abrir), jogo já instalado", 4, instalar_antes=False)
+    rodada("solta-instalado-agora", "tela SOLTA (gira ao abrir), jogo aberto no segundo seguinte à instalação", 4,
+           instalar_antes=True)
     log(f"    tela presa deitada: {'x'.join(str(n) for n in prender_a_tela(True))}")
     rodada("presa", "tela PRESA deitada, jogo aberto no segundo seguinte à instalação", 3, instalar_antes=True)
     a.fechar_a_forca()
