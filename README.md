@@ -205,6 +205,18 @@ montagem** do jogo (`MONTAGEM.md`, ou um `.txt`/`.md` de ligação) abrem
 **dentro do Gerador**, com as tabelas e os desenhos, sem depender de
 programa nenhum do Windows.
 
+O **código de cada placa** também abre dentro do Gerador: no cartão do
+programa (o `.ino` do Arduino ou do ESP32, o `code.py` da Pico), o botão
+**Ver o código** mostra o programa inteiro, com as linhas numeradas e as
+cores de editor. **Copiar o código** leva o texto do arquivo, letra por
+letra, para colar na IDE do Arduino; **Mostrar na pasta** abre a pasta do
+programa (a IDE abre o `.ino` direto dali; da Pico, é de onde se copia para
+o drive da placa). O que vai para a placa junto aparece em abas: o
+`boot.py` da Pico e os `.h`/`.cpp` da pasta do sketch. Os programas de
+teste de bancada ficam na mesma página, recolhidos. É sempre o código do
+jogo que o Gerador baixou: quando o jogo muda no GitHub, o programa da
+placa que aparece aqui muda junto.
+
 ### Modo quiosque: a TV Box abre direto no jogo
 
 Os jogos da linha Kids têm, nas configurações do operador, a opção
@@ -273,10 +285,22 @@ lembrava, e uma versão recém-publicada podia levar até dez minutos para
 aparecer.)
 
 O arquivo continua no mesmo lugar e com o mesmo nome (o atalho não muda), e
-os jogos baixados, as ferramentas e o login ficam como estavam. Se a versão
-nova não abrir naquele PC, o Gerador **desfaz a troca** e continua na
-versão que já funcionava; depois de duas tentativas ele para de insistir e
-deixa o botão **Baixar pelo site**.
+os jogos baixados, as ferramentas e o login ficam como estavam. Na troca, o
+Gerador espera a versão nova dizer que abriu — **até três minutos**, porque
+na primeira vez o Windows (ou o antivírus) confere o programa novo antes de
+deixá-lo abrir; a tela avisa que pode levar um ou dois minutos. (Até a
+2.1.7 a espera era de 45 segundos, e num PC lento a troca era desfeita à
+toa.) Se a versão nova não abrir naquele PC, o Gerador **desfaz a troca**,
+continua na versão que já funcionava e diz o motivo (*ela fechou sozinha
+antes de abrir*, *ela não respondeu em 3 min* ou *o Windows não deixou
+abrir*). Depois de duas tentativas ele para de insistir sozinho e mostra
+**Tentar de novo** (o botão principal) e **Baixar pelo site**.
+
+A partir da 2.1.8 o programa abre mais leve: saiu de dentro do `.exe` uma
+biblioteca de janelas (Tcl/Tk) que só servia de reserva para escolher uma
+pasta e fazia cada abertura desempacotar mais de mil arquivos. Agora são
+pouco mais de cem, o arquivo ficou com 13,8 MB (eram 16,7) e a caixa de
+escolher pasta de reserva é a do próprio Windows.
 
 Para funcionar, o programa precisa poder gravar na pasta onde está (Área de
 Trabalho, Documentos e Downloads funcionam; “Arquivos de Programas” não).
@@ -511,7 +535,8 @@ GitHub.
 | A tela de abertura fica em “Conferindo o seu login no site…” | O site estava parado e está acordando: a primeira resposta leva até um minuto. Se passar disso, confira a internet |
 | “A compilação do Godot falhou” / “O Gradle falhou…” | A mensagem já traz o motivo; o registro completo fica em `C:\LazerSport\gerador\logs\` (o nome do arquivo aparece no erro). Falta de espaço em disco é a causa mais comum |
 | “O Gerador não conseguiu abrir” | Os detalhes ficam em `C:\LazerSport\gerador\logs\erro-ao-abrir.log`. O programa usa o Microsoft Edge/WebView2, que já vem no Windows 10 e 11 |
-| “A versão nova não abriu neste PC” | O Gerador já voltou sozinho para a versão anterior e continua funcionando. Clique em **Tentar de novo**; se repetir, use **Baixar pelo site** e troque o arquivo à mão |
+| “A versão nova não abriu neste PC (…)” | O Gerador já voltou sozinho para a versão anterior e continua funcionando; o motivo vem entre parênteses. *Ela não respondeu em…*: o Windows ou o antivírus demorou para liberar o programa novo — clique em **Tentar de novo** (da segunda vez costuma ser rápido). *Ela fechou sozinha antes de abrir* ou *o Windows não deixou abrir*: o antivírus barrou o arquivo — libere o `GeradorLazerSport.exe` nele e clique em **Tentar de novo**. Se repetir, use **Baixar pelo site** e troque o arquivo à mão, e mande o `C:\LazerSport\gerador\logs\gerador.log` |
+| O Gerador avisa da versão nova e não troca sozinho (o botão abre o site) | Abra **Este PC** e clique em **Conferir agora**: o cartão da versão diz o que aconteceu. Se for a 2.1.7 ou mais antiga num PC em que o programa demora a abrir, baixe a nova **uma vez** pelo site (a espera maior só existe da 2.1.8 em diante); daí para a frente ela troca sozinha |
 | “Não consegui gravar a versão nova em…” / “O Windows não deixou trocar o programa…” | O Gerador está numa pasta onde não pode gravar (ou o antivírus segurou o arquivo). Mova o `GeradorLazerSport.exe` para a Área de Trabalho (ou Documentos) e abra de novo |
 | O programa pede versão nova e não atualiza sozinho | É a 2.0.1 (ou mais antiga), que ainda não sabia se atualizar: baixe a nova uma vez pelo painel, em “Baixar” |
 
@@ -540,7 +565,9 @@ as cenas binárias compactadas do Godot 3 para procurar código embutido — o
   endereço de entrada vale uma vez só e entrega um cookie de sessão.
 - `atualizar.py` — a troca do próprio `.exe` pela versão nova (e o desfazer).
 - `diagramas.py` e `desenho.py` — os diagramas de montagem, lidos do código
-  dos jogos, e as pranchas desenhadas no padrão da casa.
+  dos jogos, as pranchas desenhadas no padrão da casa e o programa de cada
+  placa para ler na tela (só o que a varredura reconheceu como programa de
+  placa sai como código; o script do jogo não).
 - `capas.py` — a foto de cada jogo na tela, tirada do código já baixado.
 - `quiosque.py` e `axml.py` — o modo quiosque no APK: as entradas no
   `AndroidManifest.xml` binário (lido e regravado em Python puro), o
@@ -548,7 +575,8 @@ as cenas binárias compactadas do Godot 3 para procurar código embutido — o
   alinhamento e a assinatura de novo.
 - `web/` — a tela (HTML/CSS/JS, com as fontes e imagens junto).
 - `janela.py` — mostra a tela numa janela própria (WebView2; se não houver,
-  o Edge em modo aplicativo).
+  o Edge em modo aplicativo). A caixa de escolher pasta de reserva é a do
+  Windows (`SHBrowseForFolderW`, por `ctypes`): o programa não leva o Tk.
 
 **Ver a tela sem site e sem gerar nada** (dados de exemplo):
 
@@ -563,11 +591,25 @@ pegam a versão mais nova. Antes de publicar, o próprio workflow **abre o
 `.exe`** (janela nativa e modo Edge), confere que a tela carrega e **testa a
 atualização automática de verdade**: monta um `.exe` “antigo”, deixa o novo
 baixado e confere que ele se troca sozinho (e que desfaz a troca quando o
-novo não abre). Para montar na mão (no Windows):
+novo não abre). Confere também **o peso da abertura**: lista o que o `.exe`
+desempacota cada vez que abre (`ferramentas_dev/conteudo_do_exe.py`) e
+reprova se passar de 250 arquivos ou se o Tcl/Tk voltar para dentro.
+
+**Depois de publicar**, o trabalho `troca-pela-tela` faz a prova pelo
+caminho de quem usa: pega o `.exe` da publicação **anterior** (o
+“instalado”), põe numa pasta como a Área de Trabalho, com um login salvo e
+um site de mentira (`tests/real/site_de_mentira.py`) que anuncia a versão
+recém-publicada e entrega o link do GitHub como o site de verdade, e abre o
+programa sem argumento nenhum. Passa se o instalado avisar, baixar, trocar
+e reabrir sozinho na versão nova, com a janela aberta e sem sobras ao lado
+do arquivo. Para repetir à mão com qualquer instalado, rode o workflow com
+`troca_pela_tela` = número da execução que montou aquele `.exe`.
+
+Para montar na mão (no Windows):
 
 ```bash
 pip install "pyinstaller>=6.10,<7" "pywebview>=5.4,<7"
-pyinstaller --onefile --windowed --name GeradorLazerSport --icon assets/icone.ico --add-data "lsgerador/web;lsgerador/web" --add-data "lsgerador/modelos;lsgerador/modelos" GeradorLazerSport.py
+pyinstaller --onefile --windowed --name GeradorLazerSport --icon assets/icone.ico --exclude-module tkinter --exclude-module _tkinter --add-data "lsgerador/web;lsgerador/web" --add-data "lsgerador/modelos;lsgerador/modelos" GeradorLazerSport.py
 ```
 
 **Como os Geradores instalados ficam sabendo da versão nova.** O workflow
