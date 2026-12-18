@@ -44,11 +44,14 @@ TAG = "motores"
 ENDERECO = "https://github.com/Bochino693/app-generator/releases/download/{tag}/{arquivo}"
 
 #: Os motores publicados. O nome do arquivo leva o começo do sha256 dele: motor novo é arquivo novo, e o
-#: Gerador de uma versão anterior continua achando o dele. Quem preenche é a validação real
-#: (tests/real/validar_real.py --guardar-motor), que só guarda o motor depois de montar e ABRIR jogos
-#: com ele; ferramentas_dev/fixar_motores.py escreve aqui o que ela guardou.
+#: Gerador de uma versão anterior continua achando o dele. Quem faz o motor é a validação real
+#: (tests/real/validar_real.py --motor-pronto fazer, nas Actions), que só o guarda depois de montar e
+#: ABRIR jogos com ele; ferramentas_dev/fixar_motores.py escreve aqui o que ela guardou, e o trabalho
+#: "Publicar os motores prontos" (do mesmo workflow) só põe na release o arquivo que confere com isto.
+# --- motores fixados (escrito por ferramentas_dev/fixar_motores.py) ---
 PRONTOS = {
 }
+# --- fim dos motores fixados ---
 
 EXTENSAO = {"android": ".apk", "windows": ".exe"}
 

@@ -16,9 +16,17 @@ Os outros testes conferem o ARQUIVO. Este instala o APK e faz o que o operador f
             - saída de emergência: jogo que não fica aberto não prende o aparelho;
             - aberto de novo, o quiosque volta a se oferecer.
 
+  criptografados
+          com um emulador ligado e os APKs que a validação real (validar_real.py
+          --apk-para-emulador) montou COM criptografia: instala cada mini-jogo com cada motor
+          de ARM que o emulador traduz (o de 32 e o de 64 bits), abre e espera a marca que o
+          CÓDIGO do jogo escreve -- motor que não abre o código criptografado não escreve nada.
+          Depois faz o roteiro do "provar" com o Speed Kids criptografado, se ele veio junto.
+
 Uso:
   python tests/real/quiosque_no_emulador.py montar --raiz DIR --godot GODOT --modelo android_release.apk --saida DIR
   python tests/real/quiosque_no_emulador.py provar --pasta DIR_DOS_APKS --saida DIR_DAS_PROVAS
+  python tests/real/quiosque_no_emulador.py criptografados --pasta DIR_DOS_APKS --saida DIR_DAS_PROVAS
 """
 from __future__ import annotations
 
@@ -658,12 +666,19 @@ def provar(args) -> int:
     log(f"=== Android {sh('getprop', 'ro.build.version.release')} (API {sh('getprop', 'ro.build.version.sdk')}), "
         f"{sh('getprop', 'ro.build.characteristics')}, processadores: {processadores}")
     log(f"=== {jogo['titulo']} ({pacote}), commit {jogo['commit'][:7]}, montado como {jogo['arquivo']}")
+    if "criptografado" in jogo:   # (o APK que veio da validação real: diz com que motor foi montado)
+        log(f"=== criptografado: {'sim' if jogo['criptografado'] else 'NÃO'}; motor: {jogo.get('motor', '?')}")
 
     tentativas = []
     if "arm64-v8a" in processadores or "armeabi-v7a" in processadores:
         # este emulador traduz ARM: dá para rodar o APK exatamente como o Gerador entrega
         tentativas.append((pasta / "jogo.apk", "como-o-Gerador-entrega"))
-    tentativas.append((pasta / "jogo-emulador.apk", "com-motor-x86"))
+    if (pasta / "jogo-emulador.apk").exists():
+        tentativas.append((pasta / "jogo-emulador.apk", "com-motor-x86"))
+    if not tentativas:
+        # (o APK criptografado só existe com o motor ARM: o motor x86 não carrega a chave da máquina)
+        log("FALHOU: este emulador não roda APK de ARM e não há cópia com motor x86 para ele: nada foi provado")
+        return 1
 
     resultados = []
     for apk, rotulo in tentativas:
@@ -688,6 +703,110 @@ def provar(args) -> int:
     return 1 if final else 0
 
 
+# ====================================================================== criptografados
+def motores_do_apk(apk: Path) -> list:
+    """Os processadores para os quais o APK traz motor (as pastas de lib/)."""
+    with zipfile.ZipFile(apk) as z:
+        return sorted({nome.split("/")[1] for nome in z.namelist() if nome.startswith("lib/") and nome.count("/") == 2})
+
+
+def abrir_um(apk: Path, ficha: dict, provas: Path, rotulo: str, abi: str) -> list:
+    """Instala o mini-jogo para rodar o motor de `abi`, abre e espera a marca que o código dele escreve."""
+    pacote, marca = ficha["pacote"], ficha["marca"]
+    a = Aparelho(pacote, provas)
+    defeitos = []
+
+    def conferir(certo, frase, detalhe=""):
+        log(f"   {'✔' if certo else '✘'} {frase}" + (f"  [{detalhe}]" if detalhe and not certo else ""))
+        if not certo:
+            defeitos.append(f"{rotulo}: {frase}" + (f" [{detalhe}]" if detalhe else ""))
+        return bool(certo)
+
+    def depois_da_marca_do_passo() -> list:
+        linhas = adb("logcat", "-d", "-v", "brief", tempo=120).splitlines()
+        for i in range(len(linhas) - 1, -1, -1):
+            if "LSPROVA" in linhas[i] and linhas[i].rstrip().endswith(rotulo):
+                return linhas[i + 1:]
+        return linhas
+
+    log(f"--- {rotulo}: {apk.name} ({apk.stat().st_size / 1e6:.1f} MB), motor de {abi}")
+    adb("uninstall", pacote)
+    adb("logcat", "-c")
+    instalou = adb("install", "-r", "--abi", abi, apk, tempo=420)
+    if not conferir("Success" in instalou, f"o APK instala para rodar o motor de {abi}", instalou[-300:]):
+        return defeitos
+    usado = re.search(r"primaryCpuAbi=(\S+)", sh("dumpsys", "package", pacote))
+    conferir(bool(usado) and usado.group(1) == abi, f"o Android vai rodar o motor de {abi}",
+             usado.group(1) if usado else "não disse")
+    a.marcar(rotulo)
+    a.abrir_pela_lista()
+    viu = esperar(lambda: [linha for linha in depois_da_marca_do_passo() if marca in linha], 180)
+    pid = a.pid()
+    conferir(bool(viu), f"o código criptografado do jogo rodou (escreveu “{marca}”)")
+    if viu:
+        log("      " + viu[0][:200])
+    conferir(bool(pid), "o jogo continua aberto")
+    conferir(not a.mostrar_quedas("ao abrir"), "o jogo não caiu")
+    if not viu:
+        log("   o que o jogo escreveu no registro do Android:")
+        do_jogo = [linha[:260] for linha in depois_da_marca_do_passo()
+                   if re.search(r"godot|Godot|" + re.escape(pacote), linha)]
+        for linha in do_jogo[-60:] or ["(nada)"]:
+            log("      " + linha)
+    log("   foto: " + a.foto(rotulo))
+    (provas / f"{rotulo}-registro.txt").write_text(adb("logcat", "-d", "-v", "time", tempo=180), encoding="utf-8")
+    adb("uninstall", pacote)
+    return defeitos
+
+
+def criptografados(args) -> int:
+    pasta = Path(args.pasta)
+    provas = Path(args.saida)
+    provas.mkdir(parents=True, exist_ok=True)
+    adb("wait-for-device", tempo=300)
+    processadores = [p.strip() for p in sh("getprop", "ro.product.cpu.abilist").split(",") if p.strip()]
+    log(f"=== Android {sh('getprop', 'ro.build.version.release')} (API {sh('getprop', 'ro.build.version.sdk')}), "
+        f"processadores: {', '.join(processadores)}")
+
+    resultados = []
+    for ficha_do_mini in sorted(pasta.rglob("mini-*.json")):
+        ficha = json.loads(ficha_do_mini.read_text(encoding="utf-8"))
+        apk = ficha_do_mini.with_suffix(".apk")
+        nome = f"{ficha_do_mini.stem}-godot-{ficha.get('godot', '?')}"
+        log(f"=== {ficha.get('titulo', nome)}, Godot {ficha.get('godot', '?')}: montado como {ficha.get('arquivo')}; "
+            f"criptografado: {'sim' if ficha.get('criptografado') else 'NÃO'}; motor: {ficha.get('motor', '?')}")
+        no_apk = motores_do_apk(apk)
+        rodam = [abi for abi in no_apk if abi in processadores]
+        if not ficha.get("criptografado"):
+            resultados.append((nome, ["o APK chegou SEM criptografia: abrir não provaria o motor"]))
+            continue
+        if not rodam:
+            resultados.append((nome, [f"este emulador não roda nenhum dos motores do APK ({', '.join(no_apk)})"]))
+            continue
+        for abi in rodam:
+            rotulo = f"{nome}-{abi}"
+            resultados.append((rotulo, abrir_um(apk, ficha, provas, rotulo, abi)))
+
+    for ficha_do_jogo in sorted(pasta.rglob("jogo.json")):
+        log(f"=== O roteiro do quiosque com o jogo criptografado ({ficha_do_jogo.parent.name})")
+        codigo = provar(argparse.Namespace(pasta=str(ficha_do_jogo.parent), saida=str(provas)))
+        resultados.append((f"quiosque-{ficha_do_jogo.parent.name}",
+                           [] if codigo == 0 else ["o roteiro do quiosque não passou (está contado acima)"]))
+
+    log("=== RESUMO DOS CRIPTOGRAFADOS")
+    if not resultados:
+        log("FALHOU: não chegou nenhum APK criptografado para abrir")
+        return 1
+    falhou = False
+    for rotulo, defeitos in resultados:
+        log(f"   {rotulo}: " + ("TUDO CERTO" if not defeitos else f"{len(defeitos)} defeito(s)"))
+        for defeito in defeitos:
+            falhou = True
+            log(f"      FALHOU: {defeito}")
+    log("TUDO CERTO" if not falhou else "FALHOU")
+    return 1 if falhou else 0
+
+
 def main() -> int:
     for fluxo in (sys.stdout, sys.stderr):
         try:
@@ -705,8 +824,11 @@ def main() -> int:
     p = sub.add_parser("provar")
     p.add_argument("--pasta", required=True)
     p.add_argument("--saida", required=True)
+    c = sub.add_parser("criptografados")
+    c.add_argument("--pasta", required=True)
+    c.add_argument("--saida", required=True)
     args = ap.parse_args()
-    return montar(args) if args.o_que == "montar" else provar(args)
+    return {"montar": montar, "provar": provar, "criptografados": criptografados}[args.o_que](args)
 
 
 if __name__ == "__main__":

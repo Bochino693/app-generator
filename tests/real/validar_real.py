@@ -3,8 +3,16 @@
 Os outros testes usam um Godot de mentira. Este faz o que o PC do dono faz:
 
   1. prepara o PC (Java, Android SDK, Godot, chave de assinatura);
-  2. compila o POOL de criptografia do Godot com uma chave de TESTE
-     (a primeira chave compila tudo; a segunda só religa -- mede os dois);
+  2. o motor criptografado do Godot, de um de três jeitos (--motor-pronto):
+       fazer      compila o motor UMA vez com a CHAVE DE LUGAR, guarda como MOTOR
+                  PRONTO (é o arquivo que vai para a release "motores") e instala
+                  as chaves de TESTE do pool trocando a chave nele (segundos). Compila
+                  também uma chave do jeito antigo e compara os dois motores;
+       publicado  baixa o motor pronto que ESTE programa traz fixado (motores.PRONTOS),
+                  como o PC de quem usa o Gerador, e instala as chaves por troca;
+       nao        o caminho antigo inteiro: compila o POOL com a chave de TESTE
+                  (a primeira chave compila tudo; a segunda só religa);
+     daqui para a frente todos os jogos são montados com o motor que saiu daí;
   3. monta um mini-jogo com serial (o mesmo caminho do botão GERAR). Este
      mini-jogo vem com uma trava COM ATALHO no repositório e com um preset
      que se diz "editor": o arquivo tem que sair com a trava padrão do Gerador;
@@ -24,7 +32,16 @@ Os outros testes usam um Godot de mentira. Este faz o que o PC do dono faz:
   8. monta os dois mini-jogos SEM TRAVA (a opção avançada, pedida de propósito):
      nada é criado no "site", o arquivo sai sem nenhum pedaço da trava e com o
      código criptografado, e (Windows) abre direto, sem serial. Depois monta de
-     novo do jeito normal e confere que a trava voltou -- "sem trava" não gruda.
+     novo do jeito normal e confere que a trava voltou -- "sem trava" não gruda;
+  9. a blindagem do motor (override.cfg e linha de comando não tiram a trava);
+ 10. (com motor pronto) uma máquina com CHAVE ÚNICA: a chave dela entra no motor
+     pronto na hora, e (Windows) o jogo abre e a trava funciona.
+
+Com --apk-para-emulador DIR (alvos android) os APKs montados aqui -- criptografados,
+com o motor deste caminho -- ficam em DIR para um Android de verdade (emulador)
+instalar e ABRIR (tests/real/quiosque_no_emulador.py criptografados): os mini-jogos
+(chave do pool e chave única), que escrevem uma marca quando o código deles roda,
+e (3.6) o Speed Kids com a trava e o quiosque.
 
 Uso:  python tests/real/validar_real.py --motor 3.6 --plataforma android
 A pasta de trabalho vem de LSGERADOR_RAIZ (curta e sem acento).
@@ -33,8 +50,10 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import os
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -50,8 +69,11 @@ sys.path.insert(0, str(RAIZ))
 sys.path.insert(0, str(RAIZ / "tests"))
 
 from ajuda import CHAVE, FIXTURES, SiteFalso, ler_dex, zip_github  # noqa: E402
-from lsgerador.chaves import pool_de  # noqa: E402
-from lsgerador.compilar import compilar_pool  # noqa: E402
+from lsgerador import motores  # noqa: E402
+from lsgerador.axml import Axml  # noqa: E402
+from lsgerador.chaves import chave_do_serial, chave_pool, digital_da_chave, pool_de  # noqa: E402
+from lsgerador.compilar import compilar_pool, compilar_template  # noqa: E402
+from lsgerador.util import sha256_arquivo  # noqa: E402
 from lsgerador.verificar import QUIOSQUE_OK, motor_blindado, motor_tem_a_chave  # noqa: E402
 from lsgerador import quiosque as modulo_quiosque  # noqa: E402
 from lsgerador.config import Config, Pastas, pasta_raiz  # noqa: E402
@@ -667,6 +689,88 @@ def baixar_do_github(repo: str, destino: Path) -> str:
         return (z.comment or b"").decode("ascii", "replace")[:40]
 
 
+#: O que o mini-jogo escreve quando o código dele roda (no Android vai para o registro do aparelho).
+MARCA_DO_MINI_JOGO = "validacao no ar"
+
+
+def guardar_para_emulador(log, destino: str, apk: Path, nome: str, **ficha) -> None:
+    """Deixa um APK montado aqui, com a ficha dele, para o emulador de Android instalar e abrir."""
+    pasta = Path(destino)
+    pasta.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(apk, pasta / f"{nome}.apk")
+    with zipfile.ZipFile(apk) as zf:
+        manifesto = Axml(zf.read("AndroidManifest.xml"))
+        pacote = manifesto.atributo(manifesto.raiz(), "package", android=False)
+    (pasta / f"{nome}.json").write_text(json.dumps({"pacote": pacote, "arquivo": apk.name, **ficha}),
+                                        encoding="utf-8")
+    log(f"   guardado para o emulador: {nome}.apk (pacote {pacote})")
+
+
+def fazer_motor_pronto(fer, pastas, motor: str, plataforma: str) -> tuple:
+    """Compila o motor com a CHAVE DE LUGAR e o guarda como motor pronto (o que vai para a release).
+
+    Devolve (ficha, arquivo guardado, minutos). Daqui em diante `motores.garantir` acha este
+    arquivo como se o programa o trouxesse fixado e já o tivesse baixado."""
+    lugar = motores.CHAVE_DE_LUGAR
+    t0 = time.monotonic()
+    compilar_template(fer, motor, plataforma, lugar)
+    minutos = (time.monotonic() - t0) / 60
+    feito = fer.template_por_digital(motor, plataforma, digital_da_chave(lugar))
+    sha = sha256_arquivo(feito)
+    ficha = {"arquivo": motores.nome_publicado(motor, plataforma, sha), "sha256": sha,
+             "tamanho": feito.stat().st_size}
+    guardado = pastas.raiz / "motor-pronto" / ficha["arquivo"]
+    guardado.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(feito, guardado)
+    (guardado.parent / f"motor-{motor}-{plataforma}.json").write_text(
+        json.dumps({"motor": motor, "plataforma": plataforma, **ficha}, indent=2), encoding="utf-8")
+    no_pc = motores.pasta(fer) / ficha["arquivo"]
+    no_pc.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(feito, no_pc)
+    motores.PRONTOS[(motor, plataforma)] = ficha
+    # a chave de lugar não é chave de máquina nenhuma: o motor dela não fica entre os do PC
+    shutil.rmtree(feito.parent, ignore_errors=True)
+    return ficha, guardado, minutos
+
+
+def comparar_motores(log, compilado: Path, trocado: Path) -> None:
+    """Quanto o motor COMPILADO com uma chave difere do motor pronto com a chave TROCADA para ela.
+
+    É só informação (o que prova a troca é o jogo abrir, mais adiante): fora a hora da compilação
+    e a identificação que o ligador calcula do próprio arquivo, os dois deveriam ser iguais."""
+    def pedacos(arquivo):
+        if zipfile.is_zipfile(arquivo):
+            with zipfile.ZipFile(arquivo) as z:
+                return {n: z.read(n) for n in z.namelist() if n.startswith("lib/") and n.endswith(".so")}
+        return {arquivo.name: arquivo.read_bytes()}
+
+    a, b = pedacos(compilado), pedacos(trocado)
+    for nome in sorted(set(a) | set(b)):
+        x, y = a.get(nome), b.get(nome)
+        if x is None or y is None:
+            log(f"   {nome}: só existe em um dos dois")
+        elif len(x) != len(y):
+            log(f"   {nome}: tamanhos diferentes ({len(x)} e {len(y)} bytes)")
+        elif x == y:
+            log(f"   {nome}: {len(x) / 1e6:.1f} MB -- IGUAIS, byte a byte")
+        else:
+            trechos = []          # [início, fim] de cada pedaço diferente (vizinhos a menos de 16 bytes contam junto)
+            bloco = 1 << 16
+            for base in range(0, len(x), bloco):
+                if x[base:base + bloco] == y[base:base + bloco]:
+                    continue
+                for i in range(base, min(base + bloco, len(x))):
+                    if x[i] != y[i]:
+                        if trechos and i - trechos[-1][1] <= 16:
+                            trechos[-1][1] = i
+                        else:
+                            trechos.append([i, i])
+            total = sum(fim - ini + 1 for ini, fim in trechos)
+            onde = ", ".join(f"{ini:#x}+{fim - ini + 1}" for ini, fim in trechos[:6])
+            log(f"   {nome}: {len(x) / 1e6:.1f} MB, diferentes em {len(trechos)} trecho(s), "
+                f"{total} byte(s) ao todo: {onde}")
+
+
 def main() -> int:
     for fluxo in (sys.stdout, sys.stderr):
         try:
@@ -677,8 +781,15 @@ def main() -> int:
     ap.add_argument("--motor", required=True, choices=["3.6", "4.6.1"])
     ap.add_argument("--plataforma", required=True, choices=["android", "windows"])
     ap.add_argument("--pool", type=int, default=2, help="quantas chaves do pool compilar (2 mede a religação)")
+    ap.add_argument("--motor-pronto", dest="motor_pronto", default="fazer", choices=["fazer", "publicado", "nao"],
+                    help="fazer = compila o motor pronto e usa; publicado = baixa o fixado no programa; nao = só compila")
+    ap.add_argument("--apk-para-emulador", dest="apk_para_emulador", default="",
+                    help="pasta onde deixar os APKs montados (alvos android) para o emulador abrir")
     args = ap.parse_args()
     motor, plataforma = args.motor, args.plataforma
+    usar = motores if args.motor_pronto != "nao" else None     # o que o Montador recebe, como no programa
+    para_emulador = args.apk_para_emulador if plataforma == "android" else ""
+    origem_do_motor = "motor pronto com a chave trocada" if usar is not None else "compilado com a chave"
 
     inicio = time.monotonic()
 
@@ -701,29 +812,81 @@ def main() -> int:
     conf["tamanho_pool"] = args.pool
     fer = Ferramentas(pastas, conf, log=log, progresso=progresso)
 
-    log(f"=== 1/9 Preparar o PC ({pastas.raiz})")
+    log(f"=== 1/10 Preparar o PC ({pastas.raiz})")
     fer.preparar_para_montar()
     falta = fer.pronto_para_montar(motor, plataforma)
     if falta:
         log(f"FALHOU: depois de preparar ainda falta {falta}")
         return 1
 
-    log(f"=== 2/9 Compilar o pool de criptografia (Godot {motor}, {plataforma}, {args.pool} chave(s))")
-    tempos = []
-    for n in range(1, args.pool + 1):
-        t0 = time.monotonic()
-        compilar_pool(fer, motor, plataforma, CHAVE, n)   # n=1 compila a 1ª; n=2 só a que falta
-        tempos.append((time.monotonic() - t0) / 60)
-        log(f"chave {n} do pool pronta em {tempos[-1]:.1f} min")
+    def fim_do_log_da_compilacao():
         for registro in sorted(pastas.logs.glob("compilar-*.log"), key=lambda a: a.stat().st_mtime)[-1:]:
             linhas = registro.read_text(encoding="utf-8", errors="replace").splitlines()
             log(f"   {registro.name}: {len(linhas)} linhas" + ("" if len(linhas) <= 120 else " (as últimas 25)"))
             for linha in (linhas if len(linhas) <= 120 else linhas[-25:]):
                 log("      | " + linha[:260])
+
+    defeitos = []
+    tempos = []
+    pronto = None
+    if args.motor_pronto == "fazer":
+        log(f"=== 2/10 Fazer o MOTOR PRONTO (Godot {motor}, {plataforma}): compilar uma vez com a chave de lugar")
+        ficha, guardado, minutos_do_motor = fazer_motor_pronto(fer, pastas, motor, plataforma)
+        fim_do_log_da_compilacao()
+        log(f"motor pronto compilado em {minutos_do_motor:.1f} min: {guardado.name} "
+            f"({ficha['tamanho'] / 1e6:.1f} MB)")
+        print("MOTOR PRONTO: " + json.dumps({"motor": motor, "plataforma": plataforma, **ficha}), flush=True)
+        if motor_tem_a_chave(guardado, motores.CHAVE_DE_LUGAR) is not True or motor_blindado(guardado) is not True:
+            defeitos.append("o motor pronto não saiu com a chave de lugar ou não saiu blindado")
+        # o caminho antigo continua valendo (plano B): uma chave compilada de verdade, e a comparação
+        primeira = chave_pool(CHAVE, 0)
+        t0 = time.monotonic()
+        compilar_template(fer, motor, plataforma, primeira)
+        compilado = fer.template_por_digital(motor, plataforma, digital_da_chave(primeira))
+        log(f"a mesma chave pelo caminho antigo (compilando) levou {(time.monotonic() - t0) / 60:.1f} min")
+        trocado = pastas.raiz / "motor-pronto" / ("trocado" + compilado.suffix)
+        t0 = time.monotonic()
+        motores.trocar_chave(guardado, trocado, motores.CHAVE_DE_LUGAR, primeira)
+        log(f"e trocando a chave no motor pronto, {time.monotonic() - t0:.1f} s. Compilado x trocado:")
+        comparar_motores(log, compilado, trocado)
+        trocado.unlink(missing_ok=True)
+        shutil.rmtree(compilado.parent, ignore_errors=True)   # daqui em diante, só motor que veio da troca
+    elif args.motor_pronto == "publicado":
+        log(f"=== 2/10 Baixar o MOTOR PRONTO publicado (Godot {motor}, {plataforma}), como o PC de quem usa")
+        ficha = motores.publicado(motor, plataforma)
+        if ficha is None:
+            log("FALHOU: este programa não traz motor pronto fixado para esta combinação (motores.PRONTOS)")
+            return 1
+        log(f"   fixado no programa: {ficha['arquivo']} ({int(ficha['tamanho']) / 1e6:.1f} MB), sha256 {ficha['sha256']}")
+    else:
+        log(f"=== 2/10 Compilar o pool de criptografia (Godot {motor}, {plataforma}, {args.pool} chave(s))")
+
+    if usar is not None:
+        t0 = time.monotonic()
+        pronto = motores.garantir(fer, motor, plataforma)
+        if pronto is None:
+            log("FALHOU: o motor pronto não veio (não está publicado, ou não confere com o sha256 do programa)")
+            return 1
+        if args.motor_pronto == "publicado":
+            log(f"   baixado e conferido em {time.monotonic() - t0:.1f} s")
+
+        def instalar(chave):
+            motores.instalar(fer, motor, plataforma, chave, pronto)
+            return True
+    else:
+        instalar = None
+    for n in range(1, args.pool + 1):
+        t0 = time.monotonic()
+        compilar_pool(fer, motor, plataforma, CHAVE, n, instalar_fn=instalar)   # n=1 faz a 1ª; n=2 só a que falta
+        tempos.append((time.monotonic() - t0) / 60)
+        if usar is not None:
+            log(f"chave {n} do pool pronta em {tempos[-1] * 60:.1f} s (troca da chave no motor pronto)")
+        else:
+            log(f"chave {n} do pool pronta em {tempos[-1]:.1f} min")
+            fim_do_log_da_compilacao()
     log("digitais compiladas: " + ", ".join(fer.digitais_compiladas(motor, plataforma)))
 
-    # cada motor compilado tem que carregar a chave DELE (e só ela): é com ela que o jogo abre
-    defeitos = []
+    # cada motor tem que carregar a chave DELE (e só ela): é com ela que o jogo abre
     pool = pool_de(CHAVE, args.pool)
     for indice, chave, digital in pool:
         modelo = fer.template_por_digital(motor, plataforma, digital)
@@ -734,6 +897,8 @@ def main() -> int:
             defeitos.append(f"o motor compilado para a chave {indice + 1} do pool NÃO carrega essa chave")
         if any(v for j, v in tem.items() if j != indice):
             defeitos.append(f"o motor compilado para a chave {indice + 1} do pool carrega a chave de outra")
+        if usar is not None and motor_tem_a_chave(modelo, motores.CHAVE_DE_LUGAR) is not False:
+            defeitos.append(f"o motor da chave {indice + 1} do pool ainda carrega a chave de lugar")
         blindado = motor_blindado(modelo)
         log(f"   motor da chave {indice + 1}: blindado={'sim' if blindado else 'NÃO' if blindado is False else '?'}")
         if blindado is not True:
@@ -749,7 +914,7 @@ def main() -> int:
 
     modulo_montar.novo_sal = sal_anotado
 
-    log("=== 3/9 Montar o mini-jogo com serial (o caminho do botão GERAR)")
+    log("=== 3/10 Montar o mini-jogo com serial (o caminho do botão GERAR)")
     log("    (o repositório dele traz uma trava com atalho, um preset que se diz “editor”, desvios do")
     log("     registro da trava para o jogo exportado e um script vazio)")
     zip_jogo = mini_jogo(pastas.raiz / "mini-jogo.zip", motor, plataforma)
@@ -757,25 +922,29 @@ def main() -> int:
     variante = {"id": f"validacao-{plataforma}", "nome": "Validação", "repo": "Bochino693/jogo", "ref": "main",
                 "pasta": "", "motor": motor, "preset": VARIANTES[(motor, plataforma)]["preset"],
                 "plataforma": plataforma}
-    montador = Montador(site, fer, pastas, conf, log=log, progresso=progresso)
+    montador = Montador(site, fer, pastas, conf, log=log, progresso=progresso, motores=usar)
     resultado = montador.montar(Pedido(variante=variante, jogo="validacao", nova=True, estabelecimento="CI",
                                        criptografar=True, modo_chave="pool"))
     sal_do_primeiro = sais[-1]
 
-    log("=== 4/9 Conferência")
+    log("=== 4/10 Conferência")
     print(resultado.relatorio, flush=True)
     for aviso in resultado.avisos:
         log(f"aviso: {aviso}")
     log(f"ARQUIVO: {resultado.arquivo} ({resultado.arquivo.stat().st_size / 1e6:.1f} MB)")
+    if para_emulador:
+        guardar_para_emulador(log, para_emulador, resultado.arquivo, "mini-pool", titulo="Mini-jogo (chave do pool)",
+                              marca=MARCA_DO_MINI_JOGO, godot=motor, criptografado=bool(resultado.criptografado),
+                              motor=origem_do_motor)
     log("TEMPOS do pool (min): " + ", ".join(f"{t:.1f}" for t in tempos))
     defeitos += defeitos_do_relatorio(resultado.relatorio, resultado.avisos, motor, plataforma)
 
-    log("=== 5/9 Jogo NOVO: sem trava e sem preset (o Gerador põe os dois)")
+    log("=== 5/10 Jogo NOVO: sem trava e sem preset (o Gerador põe os dois)")
     zip_novo = mini_jogo_novo(pastas.raiz / "mini-jogo-novo.zip", motor)
     site_novo = SiteFalso(zip_novo, chave=CHAVE, numero=8, serial="STUV-WXYZ-2345-6789", jogo="validacao-nova")
     variante_nova = {"id": f"validacao-nova-{plataforma}", "nome": "Validação Nova", "repo": "Bochino693/jogo-novo",
                      "ref": "main", "pasta": "", "motor": motor, "preset": "", "plataforma": plataforma}
-    montador_novo = Montador(site_novo, fer, pastas, conf, log=log, progresso=progresso)
+    montador_novo = Montador(site_novo, fer, pastas, conf, log=log, progresso=progresso, motores=usar)
     novo = montador_novo.montar(Pedido(variante=variante_nova, jogo="validacao-nova", titulo="Validação Nova",
                                        nova=True, estabelecimento="CI", criptografar=True, modo_chave="pool"))
     sal_do_novo = sais[-1]
@@ -787,7 +956,7 @@ def main() -> int:
         defeitos.append("o jogo novo saiu sem criptografia")
     defeitos += defeitos_do_relatorio(novo.relatorio, novo.avisos, motor, plataforma)
 
-    log("=== 6/9 A trava funcionando no jogo montado")
+    log("=== 6/10 A trava funcionando no jogo montado")
     if plataforma != "windows":
         log("   (APK não abre neste computador: fica a conferência do arquivo, feita acima)")
     else:
@@ -796,7 +965,7 @@ def main() -> int:
         log(f"   {novo.arquivo.name} -- jogo novo, trava posta pelo Gerador:")
         defeitos += provar_a_trava(log, novo.arquivo, motor, site_novo.serial, sal_do_novo, True)
 
-    log("=== 7/9 Os quatro jogos da linha Kids, direto do GitHub")
+    log("=== 7/10 Os quatro jogos da linha Kids, direto do GitHub")
     if not motor.startswith("3."):
         log("   (são jogos do Godot 3.6: ficam para os alvos 3.6)")
     else:
@@ -807,7 +976,7 @@ def main() -> int:
             site_kids = SiteFalso(fonte, chave=CHAVE, numero=numero, serial="KIDS-2345-6789-ABCD", jogo=slug)
             variante_kids = {"id": f"{slug}-{plataforma}", "nome": titulo, "repo": repo, "ref": "main", "pasta": "",
                              "motor": motor, "preset": "", "plataforma": plataforma}
-            kids = Montador(site_kids, fer, pastas, conf, log=log, progresso=progresso).montar(
+            kids = Montador(site_kids, fer, pastas, conf, log=log, progresso=progresso, motores=usar).montar(
                 Pedido(variante=variante_kids, jogo=slug, titulo=titulo, nova=True, estabelecimento="CI",
                        criptografar=True, modo_chave="pool"))
             print(kids.relatorio, flush=True)
@@ -817,6 +986,11 @@ def main() -> int:
             defeitos += [f"{titulo}: {d}" for d in defeitos_do_relatorio(kids.relatorio, kids.avisos, motor, plataforma)]
             defeitos += [f"{titulo}: {d}" for d in defeitos_do_quiosque(
                 log, fer, kids.arquivo, kids.relatorio, codigo_pede_quiosque(fonte), plataforma)]
+            if para_emulador and slug == "speed-kids":
+                # este APK -- criptografado, com o motor deste caminho -- vai ser ABERTO num Android de verdade
+                guardar_para_emulador(log, para_emulador, kids.arquivo, "jogo", titulo=titulo, commit=commit,
+                                      serial=site_kids.serial, criptografado=bool(kids.criptografado),
+                                      motor=origem_do_motor)
             if plataforma == "windows":
                 # o jogo de verdade não deixa os sinais do mini-jogo; aqui vale ele abrir sem cair
                 a = abrir_o_jogo(kids.arquivo, motor, espera_rodando=5.0, espera_pronto=15.0)
@@ -824,12 +998,12 @@ def main() -> int:
                 if a["saiu"] is not None:
                     defeitos.append(f"{titulo}: o jogo montado fechou sozinho (código {a['saiu']})")
 
-    log("=== 8/9 SEM TRAVA (opção avançada, pedida de propósito) -- e a volta ao normal")
+    log("=== 8/10 SEM TRAVA (opção avançada, pedida de propósito) -- e a volta ao normal")
     casos = [("repositório com trava própria", site, variante, "validacao", "Validação"),
              ("jogo novo", site_novo, variante_nova, "validacao-nova", "Validação Nova")]
     for rotulo, site_do_caso, variante_do_caso, slug, titulo in casos:
         antes = (len(site_do_caso.criadas), len(site_do_caso.buscas), len(site_do_caso.registrados))
-        livre = Montador(site_do_caso, fer, pastas, conf, log=log, progresso=progresso).montar(
+        livre = Montador(site_do_caso, fer, pastas, conf, log=log, progresso=progresso, motores=usar).montar(
             Pedido(variante=variante_do_caso, jogo=slug, titulo=titulo, criptografar=True, sem_trava=True))
         print(livre.relatorio, flush=True)
         log(f"ARQUIVO (sem trava, {rotulo}): {livre.arquivo.name} ({livre.arquivo.stat().st_size / 1e6:.1f} MB)")
@@ -846,7 +1020,7 @@ def main() -> int:
             elif not a["rodando"]:
                 defeitos.append(f"sem trava ({rotulo}): o jogo ficou congelado (sobrou trava?)")
     # "sem trava" não gruda: a montagem seguinte, sem dizer nada, sai COM a trava
-    de_volta = Montador(site, fer, pastas, conf, log=log, progresso=progresso).montar(
+    de_volta = Montador(site, fer, pastas, conf, log=log, progresso=progresso, motores=usar).montar(
         Pedido(variante=variante, jogo="validacao", nova=False, busca=site.serial, criptografar=True))
     sal_de_volta = sais[-1]
     print(de_volta.relatorio, flush=True)
@@ -859,12 +1033,40 @@ def main() -> int:
         log(f"   {de_volta.arquivo.name} -- montado depois do sem trava:")
         defeitos += provar_a_trava(log, de_volta.arquivo, motor, site.serial, sal_de_volta, True)
 
-    log("=== 9/9 Blindagem do motor: override.cfg e linha de comando não tiram a trava")
+    log("=== 9/10 Blindagem do motor: override.cfg e linha de comando não tiram a trava")
     if plataforma != "windows":
         log("   (APK não abre neste computador; nele não existe “ao lado do arquivo” nem linha de comando)")
     else:
         log(f"   {de_volta.arquivo.name}:")
         defeitos += provar_a_blindagem(log, de_volta.arquivo, motor)
+
+    log("=== 10/10 Máquina com CHAVE ÚNICA: a chave dela entra no motor pronto na hora")
+    if usar is None:
+        log("   (sem motor pronto a chave única compila o motor de novo: fica de fora desta validação)")
+    else:
+        t0 = time.monotonic()
+        unica = Montador(site_novo, fer, pastas, conf, log=log, progresso=progresso, motores=usar).montar(
+            Pedido(variante=variante_nova, jogo="validacao-nova", titulo="Validação Nova", nova=False,
+                   busca=site_novo.serial, criptografar=True, modo_chave="unica"))
+        sal_da_unica = sais[-1]
+        print(unica.relatorio, flush=True)
+        log(f"ARQUIVO (chave única): {unica.arquivo.name}, montado em {(time.monotonic() - t0) / 60:.1f} min")
+        chave_unica = chave_do_serial(CHAVE, site_novo.serial)
+        outras = [motores.CHAVE_DE_LUGAR, *[c for _i, c, _d in pool]]
+        if chave_unica in outras:
+            defeitos.append("a chave única caiu igual a uma chave do pool (o teste não prova nada)")
+        if motor_tem_a_chave(unica.arquivo, chave_unica) is not True:
+            defeitos.append("o arquivo da chave única não saiu com o motor da chave dela")
+        if any(motor_tem_a_chave(unica.arquivo, c) for c in outras):
+            defeitos.append("o arquivo da chave única carrega outra chave (de lugar ou do pool)")
+        defeitos += [f"chave única: {d}" for d in
+                     defeitos_do_relatorio(unica.relatorio, unica.avisos, motor, plataforma)]
+        if plataforma == "windows":
+            defeitos += provar_a_trava(log, unica.arquivo, motor, site_novo.serial, sal_da_unica, True)
+        if para_emulador:
+            guardar_para_emulador(log, para_emulador, unica.arquivo, "mini-unica", titulo="Mini-jogo (chave única)",
+                                  marca=MARCA_DO_MINI_JOGO, godot=motor, criptografado=bool(unica.criptografado),
+                                  motor=origem_do_motor)
 
     if defeitos:
         for defeito in defeitos:

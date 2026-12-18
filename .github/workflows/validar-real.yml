@@ -9,6 +9,23 @@ name: Validar compilação real (Godot)
 # quiosque, instala num Android de verdade (emulador) e faz o que o operador
 # faz na TV Box -- abre o jogo, escolhe como tela inicial, aperta Home e
 # Voltar, RELIGA o aparelho -- e prova a saída de emergência.
+#
+# MOTOR PRONTO. Com "motor_pronto = fazer" (o normal) cada alvo compila o motor
+# UMA vez com a chave de lugar, guarda o arquivo como artefato "motor-pronto-…"
+# (é o que o trabalho "Publicar os motores prontos" põe na release "motores") e
+# monta todos os jogos trocando só a chave, como o Gerador faz no PC de quem
+# usa. Os alvos de Android guardam também os APKs CRIPTOGRAFADOS montados
+# assim (mini-jogos e, no 3.6, o Speed Kids), e o trabalho "Criptografado" os
+# instala e abre num Android (emulador), com o motor de 32 e o de 64 bits.
+# Com "publicado" nada é compilado: o motor vem da release, pelo sha256 que o
+# programa traz fixado -- é a prova do download de verdade.
+#
+# PUBLICAR OS MOTORES. Com "publicar_motores" = o número de uma execução deste
+# workflow que fez os motores (e "alvos" = nenhum, para não validar de novo), o
+# último trabalho pega os arquivos dela e põe na release "motores" -- mas só o
+# arquivo que confere, byte a byte, com o sha256 fixado no programa DESTA
+# branch (lsgerador/motores.py, PRONTOS). A release "motores" não é a "latest"
+# (essa é a "app", com o .exe do Gerador).
 on:
   workflow_dispatch:
     inputs:
@@ -20,6 +37,14 @@ on:
         description: "Usar o cache de compilação? (nao = compila do zero, como no PC de quem usa o Gerador)"
         required: false
         default: "sim"
+      motor_pronto:
+        description: "Motor: fazer (compila o motor pronto e usa) | publicado (baixa o da release) | nao (só compila)"
+        required: false
+        default: "fazer"
+      publicar_motores:
+        description: "PUBLICAR na release “motores” os motores feitos pela execução de número… (use com alvos = nenhum)"
+        required: false
+        default: ""
 
 jobs:
   validar:
@@ -41,6 +66,7 @@ jobs:
       SCONS_CACHE_LIMIT: ${{ github.event.inputs.cache != 'nao' && '6144' || '' }}
       PYTHONUTF8: "1"
       ALVO: ${{ matrix.motor }}-${{ matrix.plataforma }}
+      MOTOR_PRONTO: ${{ github.event.inputs.motor_pronto || 'fazer' }}
     steps:
       - name: Este alvo foi pedido?
         id: alvo
@@ -62,7 +88,7 @@ jobs:
           python-version: "3.12"
 
       - name: Cache do SCons (recompilar depois de um conserto fica rápido)
-        if: steps.alvo.outputs.rodar == 'sim' && github.event.inputs.cache != 'nao'
+        if: steps.alvo.outputs.rodar == 'sim' && github.event.inputs.cache != 'nao' && env.MOTOR_PRONTO != 'publicado'
         uses: actions/cache/restore@v4
         with:
           path: C:\scons-cache
@@ -77,10 +103,13 @@ jobs:
 
       - name: Preparar, compilar, montar e conferir
         if: steps.alvo.outputs.rodar == 'sim'
-        run: python tests/real/validar_real.py --motor "${{ matrix.motor }}" --plataforma ${{ matrix.plataforma }}
+        run: >
+          python tests/real/validar_real.py --motor "${{ matrix.motor }}" --plataforma ${{ matrix.plataforma }}
+          --motor-pronto "${{ env.MOTOR_PRONTO }}"
+          ${{ matrix.plataforma == 'android' && '--apk-para-emulador C:\lsg\para-emulador' || '' }}
 
       - name: Guardar o cache do SCons
-        if: always() && steps.alvo.outputs.rodar == 'sim' && github.event.inputs.cache != 'nao'
+        if: always() && steps.alvo.outputs.rodar == 'sim' && github.event.inputs.cache != 'nao' && env.MOTOR_PRONTO != 'publicado'
         uses: actions/cache/save@v4
         with:
           path: C:\scons-cache
@@ -94,6 +123,88 @@ jobs:
           path: |
             C:\lsg\logs
             C:\lsg\saida
+          if-no-files-found: ignore
+          retention-days: 7
+
+      # O motor compilado com a chave de lugar. Só é guardado se TUDO acima passou (jogos montados e,
+      # no Windows, abertos com ele): é daqui que o workflow "Publicar os motores prontos" tira o arquivo.
+      - name: O motor pronto (para publicar)
+        if: success() && steps.alvo.outputs.rodar == 'sim' && env.MOTOR_PRONTO == 'fazer'
+        uses: actions/upload-artifact@v4
+        with:
+          name: motor-pronto-${{ env.ALVO }}
+          path: C:\lsg\motor-pronto
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Os APKs criptografados (para o emulador abrir)
+        if: always() && steps.alvo.outputs.rodar == 'sim' && matrix.plataforma == 'android'
+        uses: actions/upload-artifact@v4
+        with:
+          name: apk-para-emulador-${{ env.ALVO }}
+          path: C:\lsg\para-emulador
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # ------------------------------------------------------------------ o jogo CRIPTOGRAFADO num Android
+  # Os testes do quiosque (mais abaixo) usam um APK sem criptografia, com o motor oficial. Este instala
+  # os APKs como o Gerador entrega -- criptografados, com o motor da chave da máquina -- e ABRE cada um:
+  # o mini-jogo escreve uma marca quando o código dele roda (motor que não abre o código criptografado
+  # não escreve), com o motor de 32 e com o de 64 bits; o Speed Kids faz o roteiro inteiro do quiosque.
+  # Só nos emuladores que traduzem ARM (Android 11 e 14): o motor criptografado é o de TV Box, não o de PC.
+  criptografado-emulador:
+    name: Criptografado · Android ${{ matrix.android }} (emulador)
+    needs: validar
+    if: ${{ !cancelled() && (github.event.inputs.alvos == '' || contains(format(',{0},', github.event.inputs.alvos), '-android,')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { android: "11", api: 30, target: google_apis, arch: x86_64 }
+          - { android: "14", api: 34, target: google_apis, arch: x86_64 }
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Pillow (para o log dizer o que está na tela)
+        run: python -m pip install "pillow>=10,<12"
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: apk-para-emulador-*
+          path: apks
+
+      - name: Aceleração do emulador (KVM)
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Instalar e abrir os APKs criptografados; o roteiro do quiosque com o Speed Kids
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: ${{ matrix.target }}
+          arch: ${{ matrix.arch }}
+          ram-size: 3072M
+          disk-size: 4096M
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none
+          script: python tests/real/quiosque_no_emulador.py criptografados --pasta apks --saida provas
+
+      - name: Fotos da tela e registro do Android
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: criptografado-provas-android-${{ matrix.api }}
+          path: provas
           if-no-files-found: ignore
           retention-days: 7
 
@@ -210,3 +321,96 @@ jobs:
           path: provas
           if-no-files-found: ignore
           retention-days: 7
+
+  # ------------------------------------------------------------------ publicar os motores prontos
+  publicar-motores:
+    name: Publicar os motores prontos
+    if: github.event.inputs.publicar_motores != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      actions: read
+    env:
+      PYTHONUTF8: "1"
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Os motores que a validação real guardou
+        uses: actions/download-artifact@v4
+        with:
+          pattern: motor-pronto-*
+          path: motores-baixados
+          run-id: ${{ github.event.inputs.publicar_motores }}
+          github-token: ${{ github.token }}
+
+      - name: Conferir com o que o programa traz fixado
+        run: |
+          ls -lR motores-baixados
+          python ferramentas_dev/fixar_motores.py --conferir motores-baixados
+
+      - name: Publicar na release "motores" (sem tirar a "latest" da release do Gerador)
+        run: |
+          set -euo pipefail
+          if ! gh release view motores >/dev/null 2>&1; then
+            gh release create motores --target "$GITHUB_SHA" --latest=false \
+              --title "Motores prontos do Godot (para o Gerador)" \
+              --notes "Arquivos que o Gerador Lazer & Sport baixa sozinho: o motor do Godot já compilado, em que ele só troca a chave de cada máquina. Não é para baixar à mão. O programa para instalar está na release “Gerador Lazer & Sport”."
+          fi
+          ja=$(gh release view motores --json assets --jq '.assets[].name')
+          python - <<'PY' > a-publicar.txt
+          import sys
+          from pathlib import Path
+          sys.path.insert(0, ".")
+          from lsgerador import motores
+          for ficha in motores.PRONTOS.values():
+              print(next(Path("motores-baixados").rglob(ficha["arquivo"])))
+          PY
+          while read -r arquivo; do
+            nome=$(basename "$arquivo")
+            if echo "$ja" | grep -qxF "$nome"; then
+              echo "já está na release: $nome"
+            else
+              echo "publicando: $nome"
+              gh release upload motores "$arquivo"
+            fi
+          done < a-publicar.txt
+          gh release edit motores --latest=false
+          gh release view motores --json assets --jq '.assets[] | "\(.name)  \(.size) bytes"'
+
+      - name: O endereço público entrega o mesmo arquivo?
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import hashlib, sys, time, urllib.request
+          sys.path.insert(0, ".")
+          from lsgerador import motores
+          ruins = 0
+          for par, ficha in motores.PRONTOS.items():
+              endereco = motores.ENDERECO.format(tag=motores.TAG, arquivo=ficha["arquivo"])
+              for tentativa in range(5):
+                  try:
+                      resumo, tamanho = hashlib.sha256(), 0
+                      with urllib.request.urlopen(endereco, timeout=120) as resposta:
+                          for pedaco in iter(lambda: resposta.read(1 << 20), b""):
+                              resumo.update(pedaco)
+                              tamanho += len(pedaco)
+                      break
+                  except OSError as exc:
+                      print(f"   (tentativa {tentativa + 1}: {exc})")
+                      time.sleep(15)
+              else:
+                  print(f"FALHOU: {par}: o endereço público não respondeu: {endereco}")
+                  ruins += 1
+                  continue
+              certo = resumo.hexdigest() == ficha["sha256"] and tamanho == int(ficha["tamanho"])
+              print(f"{'   ' if certo else 'FALHOU: '}{par}: {ficha['arquivo']}, {tamanho / 1e6:.1f} MB, "
+                    f"sha256 {'confere' if certo else 'NÃO confere'}")
+              ruins += 0 if certo else 1
+          sys.exit(1 if ruins else 0)
+          PY
