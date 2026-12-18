@@ -616,7 +616,7 @@ class TestDiagramas(CasoServidor):
         self.assertIn('POST("/api/diagrama-codigo", { id })', script)
         self.assertIn('<symbol id="i-codigo"', pagina)
         leitor = pagina[pagina.index('id="leitor"'):]
-        leitor = leitor[:leitor.index("</div>\n</div>")]
+        leitor = leitor[:re.search(r"</div>\s*</div>", leitor).start()]     # até o fim do leitor (com qualquer quebra de linha)
         for pedaco in ('id="leitor-copiar" hidden', "Copiar o código", 'id="leitor-pasta"', 'id="leitor-abas" hidden'):
             self.assertIn(pedaco, leitor)
         # o que vai para a área de transferência é o texto do arquivo, não o que a tela coloriu
