@@ -742,7 +742,7 @@ def comparar_motores(log, compilado: Path, trocado: Path) -> None:
         if zipfile.is_zipfile(arquivo):
             with zipfile.ZipFile(arquivo) as z:
                 return {n: z.read(n) for n in z.namelist() if n.startswith("lib/") and n.endswith(".so")}
-        return {arquivo.name: arquivo.read_bytes()}
+        return {"o executável": arquivo.read_bytes()}
 
     a, b = pedacos(compilado), pedacos(trocado)
     for nome in sorted(set(a) | set(b)):

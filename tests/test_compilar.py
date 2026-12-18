@@ -5,6 +5,7 @@ import stat
 import subprocess
 import sys
 import unittest
+from pathlib import Path
 
 from ajuda import CHAVE, OUTRA_CHAVE, CasoComPasta, instalar_template_falso
 
@@ -16,6 +17,7 @@ from lsgerador.ferramentas import GODOT, Ferramentas
 from lsgerador.util import ErroGerador
 
 POSIX = os.name == "posix"
+RAIZ = Path(__file__).resolve().parents[1]
 
 
 def _script(caminho, texto):
@@ -385,6 +387,75 @@ exit 1
         self.assertIn("Sem espaço em disco", texto)
         self.assertIn("pasta “logs”", texto)
         self.assertFalse(self.fer.tem_template("3.6", "android", digital_da_chave(CHAVE)))
+
+
+class TestTirarSimbolos(CasoComPasta):
+    """O motor de Windows do Godot 3 sai do compilador com a tabela de símbolos: ~250 MB em vez de ~40."""
+
+    def setUp(self):
+        super().setUp()
+        self.fer = FerramentasDeTeste(self.pastas, self.conf, log=self.log)
+        self.llvm = self.tmp / "llvm-mingw"
+        (self.llvm / "bin").mkdir(parents=True)
+        self.exe = self.tmp / "bin" / "godot.windows.opt.64.exe"
+        self.exe.parent.mkdir()
+        self.motor = b"MZ" + b"codigo" * 400_000          # o que o jogo usa
+        self.exe.write_bytes(self.motor + b"simbolos" * 900_000)
+        self.chamadas = []
+
+    def ferramenta(self, nome="x86_64-w64-mingw32-strip"):
+        caminho = self.llvm / "bin" / (nome + (".exe" if os.name == "nt" else ""))
+        caminho.write_bytes(b"")
+        return caminho
+
+    def strip_falso(self, codigo=0, deixa=None):
+        def rodar_fn(cmd, **kw):
+            self.chamadas.append(cmd)
+            if deixa is not None:
+                Path(cmd[-1]).write_bytes(deixa)
+            return codigo
+        return rodar_fn
+
+    def test_tira_os_simbolos_com_a_ferramenta_do_compilador(self):
+        from lsgerador.compilar import tirar_simbolos
+        ferramenta = self.ferramenta()
+        self.assertTrue(tirar_simbolos(self.fer, self.llvm, self.exe, rodar_fn=self.strip_falso(deixa=self.motor)))
+        self.assertEqual(self.chamadas, [[str(ferramenta), "--strip-all", str(self.exe)]])
+        self.assertEqual(self.exe.read_bytes(), self.motor)
+        self.assertEqual([a.name for a in self.exe.parent.iterdir()], [self.exe.name])    # sem cópia sobrando
+        self.assertTrue(any("sem a tabela de símbolos" in linha and "→" in linha for linha in self.logs), self.logs)
+
+    def test_aceita_o_outro_nome_da_ferramenta(self):
+        from lsgerador.compilar import tirar_simbolos
+        ferramenta = self.ferramenta("llvm-strip")
+        self.assertTrue(tirar_simbolos(self.fer, self.llvm, self.exe, rodar_fn=self.strip_falso(deixa=self.motor)))
+        self.assertEqual(self.chamadas[0][0], str(ferramenta))
+
+    def test_sem_a_ferramenta_o_motor_fica_como_saiu(self):
+        from lsgerador.compilar import tirar_simbolos
+        antes = self.exe.read_bytes()
+        self.assertFalse(tirar_simbolos(self.fer, self.llvm, self.exe, rodar_fn=self.strip_falso()))
+        self.assertEqual(self.chamadas, [])
+        self.assertEqual(self.exe.read_bytes(), antes)
+
+    def test_se_a_ferramenta_falha_ou_estraga_o_motor_volta_o_original(self):
+        from lsgerador.compilar import tirar_simbolos
+        self.ferramenta()
+        antes = self.exe.read_bytes()
+        for nome, falso in (("código de erro", self.strip_falso(codigo=1, deixa=b"pela metade" * 200_000)),
+                            ("arquivo minúsculo", self.strip_falso(deixa=b"MZ")),
+                            ("arquivo maior", self.strip_falso(deixa=antes + b"x")),
+                            ("não mexeu e deu erro", self.strip_falso(codigo=3))):
+            with self.subTest(nome):
+                self.assertFalse(tirar_simbolos(self.fer, self.llvm, self.exe, rodar_fn=falso))
+                self.assertEqual(self.exe.read_bytes(), antes)
+                self.assertEqual([a.name for a in self.exe.parent.iterdir()], [self.exe.name])
+
+    def test_so_o_godot_3_de_windows_passa_por_aqui(self):
+        codigo = (RAIZ / "lsgerador" / "compilar.py").read_text(encoding="utf-8")
+        self.assertEqual(codigo.count("tirar_simbolos(fer, llvm, saida, log_arquivo)"), 1)
+        trecho = codigo[codigo.index('"godot.windows.opt.64*.exe"'):codigo.index('"godot.windows.template_release')]
+        self.assertIn("tirar_simbolos(", trecho)
 
 
 if __name__ == "__main__":

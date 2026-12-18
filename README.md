@@ -65,36 +65,45 @@ o andamento na tela:
 
 1. **Baixa as ferramentas** que faltam — Java 17, Android SDK e o Godot do
    jogo (~1,2 GB no total, uma vez só).
-2. **Prepara a criptografia** daquele motor: compila o Godot com uma chave
-   derivada da chave-mestra do site (a mestra nunca fica no código). Isso
-   leva de **30 a 60 minutos e acontece uma vez só** por motor (Godot 3.6 e
-   4.6.1, cada um para APK e EXE) e precisa de ~15 GB livres. Só depois
-   disso o serial da máquina é criado — se você cancelar no meio, nenhum
-   serial é gasto.
+2. **Prepara a criptografia** daquele motor: **baixa o motor do Godot já
+   pronto** (um arquivo por motor — Godot 3.6 e 4.6.1, cada um para APK e
+   EXE —, uma vez só por PC, com a barra de download na tela) e escreve
+   nele a chave desta máquina, o que leva segundos. A chave é derivada da
+   chave-mestra do site (a mestra nunca fica no código). Só depois disso o
+   serial da máquina é criado — se você cancelar no meio, nenhum serial é
+   gasto.
 
 Da segunda vez em diante a montagem leva poucos minutos.
+
+> **Até a 2.1.5 este passo compilava o Godot inteiro no PC** — de 30
+> minutos a mais de 1 hora na primeira vez de cada motor, ~15 GB de disco e
+> a tela parada em “carregando”. Da 2.1.6 em diante o motor é compilado uma
+> vez só, nas Actions deste repositório, e o Gerador baixa o arquivo pronto
+> (veja “Motor pronto”, em “Para quem mexe no código”). Compilar no PC
+> virou **plano B**: só acontece se o motor pronto não puder ser baixado
+> (por exemplo, não está publicado para aquela combinação), e a tela avisa
+> antes que vai demorar.
 
 ### Adiantar o serviço (opcional): página “Este PC”
 
 - **Ferramentas → “Baixar tudo agora”** baixa de uma vez o que falta.
-- **Chaves de criptografia → “Completar as marcadas”** compila as outras
+- **Chaves de criptografia → “Completar as marcadas”** prepara as outras
   chaves do conjunto. Cada motor tem um **conjunto de chaves** (padrão 8;
-  `tamanho_pool` no `config.json`) e cada máquina usa uma delas — quem
-  extrair a chave de uma máquina não abre o código das outras. A primeira
-  chave o Gerador prepara sozinho; as demais são compiladas quando uma
-  máquina precisar ou quando você adiantar por aqui (deixe rodando numa
-  noite). Se um dia a chave-mestra do site mudar, o Gerador percebe e
-  compila de novo.
+  `tamanho_pool` no `config.json`) e cada máquina usa a dela — quem
+  extrair a chave de uma máquina não abre o código das outras. O Gerador
+  prepara sozinho a chave de que a máquina precisa (com o motor pronto,
+  segundos); por aqui dá para adiantar as demais. Se um dia a chave-mestra
+  do site mudar, o Gerador percebe e prepara de novo.
 - **Detalhes técnicos** mostra, linha a linha, o que o Gerador está fazendo,
   e **“Pasta de logs”** abre os registros completos.
 
 ### Chave única por máquina (mais segurança)
 
 Em **Gerar → Opções avançadas**, ligue **“Chave única desta máquina”**. O
-motor do Godot é recompilado **só para aquela máquina**, com uma chave
-exclusiva dela (derivada do serial). É o máximo de proteção, mas a montagem
-demora bem mais por causa da recompilação. A chave é a mesma toda vez que
-você remonta a MESMA máquina, então remontar não recompila de novo.
+motor do Godot sai **só para aquela máquina**, com uma chave exclusiva dela
+(derivada do serial). É o máximo de proteção. Com o motor pronto custa os
+mesmos segundos de qualquer outra chave (até a 2.1.5 era uma recompilação
+inteira). A chave é a mesma toda vez que você remonta a MESMA máquina.
 
 ### Gerar sem a trava do serial (só para demonstração)
 
@@ -491,6 +500,9 @@ GitHub.
 | “O jogo pede o MODO QUIOSQUE, mas ele NÃO está inteiro dentro do APK” (arquivo `REPROVADO`) | O passo do quiosque não ficou completo no APK. Gere de novo; se repetir, mande o log da pasta `logs` |
 | Na TV Box, a tecla Home não leva ao jogo | O jogo ainda não foi escolhido como tela inicial (veja “Modo quiosque”), o QUIOSQUE está em NÃO nas configurações do jogo, ou a caixa é um Android TV “de fábrica”, que não deixa trocar a tela inicial |
 | Aviso de que o site está sem o token do GitHub | Configure `GERADOR_GITHUB_TOKEN` no site (veja acima) |
+| O Gerador fica muito tempo “carregando” ao gerar | Na 2.1.5 e anteriores a primeira montagem de cada motor compilava o Godot inteiro no PC (30 min a mais de 1 h, com trechos sem avanço na tela). Atualize para a 2.1.6 ou mais nova: ela baixa o motor pronto e mostra a barra do download. Se mesmo assim a tela disser que vai **compilar** o motor, é o plano B (o motor pronto não pôde ser baixado): confira a internet e tente de novo |
+| “O programa não está respondendo. Feche o Gerador e abra de novo.” | A tela perdeu o contato com o programa (ele travou ou foi fechado pelo Windows/antivírus). Feche a janela e abra de novo; se repetir, mande o arquivo mais novo da pasta `C:\LazerSport\gerador\logs\` |
+| A tela de abertura fica em “Conferindo o seu login no site…” | O site estava parado e está acordando: a primeira resposta leva até um minuto. Se passar disso, confira a internet |
 | “A compilação do Godot falhou” / “O Gradle falhou…” | A mensagem já traz o motivo; o registro completo fica em `C:\LazerSport\gerador\logs\` (o nome do arquivo aparece no erro). Falta de espaço em disco é a causa mais comum |
 | “O Gerador não conseguiu abrir” | Os detalhes ficam em `C:\LazerSport\gerador\logs\erro-ao-abrir.log`. O programa usa o Microsoft Edge/WebView2, que já vem no Windows 10 e 11 |
 | “A versão nova não abriu neste PC” | O Gerador já voltou sozinho para a versão anterior e continua funcionando. Clique em **Tentar de novo**; se repetir, use **Baixar pelo site** e troque o arquivo à mão |
