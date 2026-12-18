@@ -724,8 +724,76 @@ def limite_do_tradutor(linhas: list) -> str:
     return ""
 
 
+def tela_agora() -> tuple:
+    """(largura, altura) da tela como o Android a mostra AGORA, já contada a rotação ((0, 0) se ele não disse)."""
+    achado = re.search(r"\bcur=(\d+)x(\d+)", sh("dumpsys", "window", "displays"))
+    return (int(achado.group(1)), int(achado.group(2))) if achado else (0, 0)
+
+
+def prender_a_tela(presa: bool) -> tuple:
+    """Prende a tela DEITADA, como a de uma TV Box (ou solta: o Android volta a girá-la para cada tela aberta).
+
+    O emulador é um celular em pé: a lista de aplicativos dele pede a tela em pé e o jogo pede deitada, então
+    cada jogo aberto gira a tela. Numa TV Box a tela não gira nunca. Devolve o tamanho da tela depois."""
+    for comando in ("fixed-to-user-rotation", "set-fix-to-user-rotation"):   # (do Android 12 em diante / até o 11)
+        sh("wm", comando, "enabled" if presa else "default")
+    sh("settings", "put", "system", "accelerometer_rotation", "0")
+    sh("settings", "put", "system", "user_rotation", "1")
+    if presa:
+        esperar(lambda: tela_agora()[0] > tela_agora()[1], 30, 2)
+    else:
+        time.sleep(6)
+    return tela_agora()
+
+
+def desde_a_marca(passo: str) -> list:
+    """O registro do Android desde a marca `passo` (inteiro, se a marca não estiver nele)."""
+    linhas = adb("logcat", "-d", "-v", "brief", tempo=120).splitlines()
+    for i in range(len(linhas) - 1, -1, -1):
+        if "LSPROVA" in linhas[i] and linhas[i].rstrip().endswith(passo):
+            return linhas[i + 1:]
+    return linhas
+
+
+def abrir_e_esperar(a: "Aparelho", marca: str, passo: str, limite: int = 180) -> tuple:
+    """Abre o jogo pela lista de aplicativos e espera o código dele escrever `marca`.
+
+    Devolve (as linhas com a marca, o processo do jogo, se a tela girou durante a abertura)."""
+    antes = tela_agora()
+    a.marcar(passo)
+    a.abrir_pela_lista()
+    comeco = time.monotonic()
+    viu = []
+    while time.monotonic() - comeco < limite:
+        viu = [linha for linha in desde_a_marca(passo) if marca in linha]
+        if viu or (time.monotonic() - comeco > 25 and not a.pid()):
+            break   # (escreveu a marca; ou o jogo já fechou e não adianta esperar)
+        time.sleep(3)
+    return viu, a.pid(), antes != tela_agora()
+
+
+def mostrar_o_fechamento(a: "Aparelho", passo: str, maximo: int = 90) -> None:
+    """Põe no log TUDO o que o Android escreveu entre o jogo nascer e morrer (para ver quem fechou o jogo)."""
+    linhas = desde_a_marca(passo)
+    nasceu = next((i for i, linha in enumerate(linhas) if "Start proc" in linha and a.pacote in linha), 0)
+    morreu = next((i for i, linha in enumerate(linhas) if i > nasceu and "has died" in linha and a.pacote in linha),
+                  len(linhas) - 1)
+    trecho = linhas[max(0, nasceu - 6):morreu + 4]
+    log(f"   o registro inteiro do Android entre o jogo nascer e fechar ({len(trecho)} linhas"
+        + (f", as últimas {maximo}" if len(trecho) > maximo else "") + "):")
+    for linha in trecho[-maximo:]:
+        log("      : " + linha[:240])
+
+
+# Quanto esperar depois de instalar: o Android ainda passa alguns segundos avisando os outros programas do
+# aplicativo novo. Ninguém abre um jogo no mesmo segundo em que o instalou.
+ASSENTAR_DEPOIS_DE_INSTALAR = 12
+ABERTURAS_POR_APK = 3
+
+
 def abrir_um(apk: Path, ficha: dict, provas: Path, rotulo: str, abi: str) -> tuple:
-    """Instala o mini-jogo para rodar o motor de `abi`, abre e espera a marca que o código dele escreve.
+    """Instala o mini-jogo para rodar o motor de `abi`, abre e espera a marca que o código dele escreve;
+    depois fecha e abre de novo (ABERTURAS_POR_APK ao todo).
 
     Devolve (defeitos, limite do emulador): com limite, este motor não foi provado AQUI (nem reprovado)."""
     pacote, marca = ficha["pacote"], ficha["marca"]
@@ -738,12 +806,13 @@ def abrir_um(apk: Path, ficha: dict, provas: Path, rotulo: str, abi: str) -> tup
             defeitos.append(f"{rotulo}: {frase}" + (f" [{detalhe}]" if detalhe else ""))
         return bool(certo)
 
-    def depois_da_marca_do_passo() -> list:
-        linhas = adb("logcat", "-d", "-v", "brief", tempo=120).splitlines()
-        for i in range(len(linhas) - 1, -1, -1):
-            if "LSPROVA" in linhas[i] and linhas[i].rstrip().endswith(rotulo):
-                return linhas[i + 1:]
-        return linhas
+    def o_que_escreveu(passo: str) -> None:
+        log("   o que o jogo escreveu no registro do Android:")
+        do_jogo = [linha[:260] for linha in desde_a_marca(passo)
+                   if re.search(r"godot|Godot|" + re.escape(pacote), linha)]
+        for linha in do_jogo[-40:] or ["(nada)"]:
+            log("      " + linha)
+        mostrar_o_fechamento(a, passo)
 
     log(f"--- {rotulo}: {apk.name} ({apk.stat().st_size / 1e6:.1f} MB), motor de {abi}")
     adb("uninstall", pacote)
@@ -754,18 +823,10 @@ def abrir_um(apk: Path, ficha: dict, provas: Path, rotulo: str, abi: str) -> tup
     usado = re.search(r"primaryCpuAbi=(\S+)", sh("dumpsys", "package", pacote))
     conferir(bool(usado) and usado.group(1) == abi, f"o Android vai rodar o motor de {abi}",
              usado.group(1) if usado else "não disse")
-    a.marcar(rotulo)
-    a.abrir_pela_lista()
-    comeco = time.monotonic()
-    viu = []
-    while time.monotonic() - comeco < 180:
-        viu = [linha for linha in depois_da_marca_do_passo() if marca in linha]
-        if viu or (time.monotonic() - comeco > 25 and not a.pid()):
-            break   # (escreveu a marca; ou o jogo já fechou e não adianta esperar)
-        time.sleep(3)
-    pid = a.pid()
+    time.sleep(ASSENTAR_DEPOIS_DE_INSTALAR)
+    viu, pid, girou = abrir_e_esperar(a, marca, rotulo)
     caiu = a.mostrar_quedas("ao abrir")
-    limite = limite_do_tradutor(depois_da_marca_do_passo()) if caiu and not viu else ""
+    limite = limite_do_tradutor(desde_a_marca(rotulo)) if caiu and not viu else ""
     if limite:
         log(f"   LIMITE DO EMULADOR: {limite}. Aqui este motor não foi provado (nem reprovado).")
     else:
@@ -774,16 +835,67 @@ def abrir_um(apk: Path, ficha: dict, provas: Path, rotulo: str, abi: str) -> tup
             log("      " + viu[0][:200])
         conferir(bool(pid), "o jogo continua aberto")
         conferir(not caiu, "o jogo não caiu")
+        if girou:
+            log("      (a tela girou durante a abertura)")
         if not viu:
-            log("   o que o jogo escreveu no registro do Android:")
-            do_jogo = [linha[:260] for linha in depois_da_marca_do_passo()
-                       if re.search(r"godot|Godot|" + re.escape(pacote), linha)]
-            for linha in do_jogo[-60:] or ["(nada)"]:
-                log("      " + linha)
+            o_que_escreveu(rotulo)
     log("   foto: " + a.foto(rotulo))
+    for vez in range(2, ABERTURAS_POR_APK + 1):
+        if limite or defeitos:
+            break
+        a.fechar_a_forca()
+        time.sleep(3)
+        passo = f"{rotulo}-vez-{vez}"
+        viu, pid, girou = abrir_e_esperar(a, marca, passo)
+        caiu = a.mostrar_quedas(f"ao abrir pela {vez}ª vez")
+        if not conferir(bool(viu) and bool(pid) and not caiu,
+                        f"fechado e aberto de novo ({vez}ª vez), o código criptografado rodou e o jogo ficou aberto",
+                        "a tela girou durante a abertura" if girou else ""):
+            o_que_escreveu(passo)
     (provas / f"{rotulo}-registro.txt").write_text(adb("logcat", "-d", "-v", "time", tempo=180), encoding="utf-8")
     adb("uninstall", pacote)
     return defeitos, limite
+
+
+def experimento_da_abertura(apk: Path, ficha: dict, provas: Path, abi: str, nome: str) -> None:
+    """DIAGNÓSTICO (não conta como defeito): o que faz um jogo do Godot 3 fechar ao abrir neste emulador?
+
+    No emulador de celular com Android 14 um mini-jogo do Godot 3 às vezes fecha meio segundo depois de aberto:
+    o Android destrói a janela dele logo na partida, e o Godot 3 fecha o processo quando a janela é destruída.
+    Aqui as duas suspeitas são separadas: a tela GIRAR ao abrir (o que uma TV Box não faz) e o jogo ser aberto
+    no mesmo segundo em que foi INSTALADO (o que ninguém faz)."""
+    pacote, marca = ficha["pacote"], ficha["marca"]
+    a = Aparelho(pacote, provas)
+    log(f"=== DIAGNÓSTICO (não conta como defeito): o que fecha o Godot 3 ao abrir neste emulador ({nome}, {abi})")
+
+    def rodada(sigla: str, titulo: str, vezes: int, instalar_antes: bool) -> None:
+        fecharam, giros, mostrou = 0, 0, False
+        for vez in range(1, vezes + 1):
+            if instalar_antes:
+                adb("uninstall", pacote)
+                adb("install", "-r", "--abi", abi, apk, tempo=420)
+            else:
+                a.fechar_a_forca()
+                time.sleep(3)
+            passo = f"experimento-{sigla}-{vez}"
+            viu, pid, girou = abrir_e_esperar(a, marca, passo, limite=60)
+            giros += 1 if girou else 0
+            if not (viu and pid):
+                fecharam += 1
+                if not mostrou:
+                    mostrou = True
+                    mostrar_o_fechamento(a, passo)
+        log(f"    {titulo}: {vezes} aberturas, {fecharam} fecharam (a tela girou em {giros})")
+
+    adb("uninstall", pacote)
+    adb("install", "-r", "--abi", abi, apk, tempo=420)
+    time.sleep(ASSENTAR_DEPOIS_DE_INSTALAR)
+    log(f"    tela solta: {'x'.join(str(n) for n in prender_a_tela(False))} com a lista de aplicativos na frente")
+    rodada("solta", "tela SOLTA (gira ao abrir), jogo já instalado", 4, instalar_antes=False)
+    log(f"    tela presa deitada: {'x'.join(str(n) for n in prender_a_tela(True))}")
+    rodada("presa", "tela PRESA deitada, jogo aberto no segundo seguinte à instalação", 3, instalar_antes=True)
+    a.fechar_a_forca()
+    adb("uninstall", pacote)
 
 
 def criptografados(args) -> int:
@@ -794,13 +906,10 @@ def criptografados(args) -> int:
     processadores = [p.strip() for p in sh("getprop", "ro.product.cpu.abilist").split(",") if p.strip()]
     log(f"=== Android {sh('getprop', 'ro.build.version.release')} (API {sh('getprop', 'ro.build.version.sdk')}), "
         f"processadores: {', '.join(processadores)}")
-    # A tela deitada, como a de uma TV Box. (O emulador é um celular em pé: sem isto o primeiro jogo aberto
-    # faz o Android girar a tela e refazer a janela no meio da partida do motor, e o Godot 3 fecha quando a
-    # janela dele é destruída -- visto no Android 14. Numa TV a tela não gira.)
-    sh("settings", "put", "system", "accelerometer_rotation", "0")
-    sh("settings", "put", "system", "user_rotation", "1")
-    time.sleep(8)
-    log(f"    tela: {sh('wm', 'size').replace(chr(10), ' ')}; girada: {sh('settings', 'get', 'system', 'user_rotation')}")
+    # A tela presa deitada, como a de uma TV Box: lá ela não gira nunca. (O emulador é um celular em pé.)
+    largura, altura = prender_a_tela(True)
+    log(f"    tela: {sh('wm', 'size').replace(chr(10), ' ')}; como o Android a mostra agora: {largura}x{altura}"
+        + ("" if largura > altura else "  -- ATENÇÃO: o emulador não deixou a tela deitada"))
 
     resultados = []
     limites = []
@@ -831,11 +940,25 @@ def criptografados(args) -> int:
             # (todos os motores deste APK pararam no tradutor do emulador: aqui não ficou provado nada dele)
             resultados.append((nome, ["nenhum motor deste APK rodou neste emulador (só limites do tradutor)"]))
 
+    # O roteiro do quiosque roda com a tela SOLTA, como um celular: é a condição mais dura (a tela gira a cada
+    # abertura do jogo) e é a mesma das provas anteriores.
+    prender_a_tela(False)
     for ficha_do_jogo in sorted(pasta.rglob("jogo.json")):
         log(f"=== O roteiro do quiosque com o jogo criptografado ({ficha_do_jogo.parent.name})")
         codigo = provar(argparse.Namespace(pasta=str(ficha_do_jogo.parent), saida=str(provas)))
         resultados.append((f"quiosque-{ficha_do_jogo.parent.name}",
                            [] if codigo == 0 else ["o roteiro do quiosque não passou (está contado acima)"]))
+
+    for ficha_do_mini in sorted(pasta.rglob("mini-*.json")):
+        ficha = json.loads(ficha_do_mini.read_text(encoding="utf-8"))
+        apk = ficha_do_mini.with_suffix(".apk")
+        rodam = [abi for abi in motores_do_apk(apk) if abi in processadores]
+        if str(ficha.get("godot", "")).startswith("3.") and ficha.get("criptografado") and rodam:
+            try:
+                experimento_da_abertura(apk, ficha, provas, rodam[0], ficha_do_mini.stem)
+            except Exception as exc:   # (é só diagnóstico: nunca derruba a prova)
+                log(f"    o diagnóstico parou: {type(exc).__name__}: {exc}")
+            break
 
     log("=== RESUMO DOS CRIPTOGRAFADOS")
     if not resultados:
