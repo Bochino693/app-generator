@@ -1163,11 +1163,12 @@ function sketchHtml(k, i) {
     <div class="diag-sketch-topo">
       <span class="cartao-ico">${ico("chip")}</span>
       <div><h4 data-dica="${esc(k.nome)}" data-so-cortado>${esc(k.nome)}</h4><p data-dica="${esc((k.local ? k.local + "/" : "") + k.arquivo)}" data-so-cortado>${esc((k.local ? k.local + "/" : "") + k.arquivo)}</p></div>
-      <button class="btn btn-fantasma btn-pequeno" data-acao="pasta" data-id="${esc(k.id)}" data-dica="${python ? "Mostra o arquivo para copiar para a placa (o drive que ela abre no USB)" : "Mostra o arquivo para abrir na IDE do Arduino e gravar na placa"}">${ico("pasta")}Mostrar na pasta</button>
+      <button class="btn btn-primario btn-pequeno" data-acao="codigo" data-id="${esc(k.id)}" data-dica="${python ? "Abre o programa da placa aqui mesmo, para ler e copiar" : "Abre o programa do Arduino aqui mesmo, para ler e copiar para a IDE"}">${ico("codigo")}Ver o código</button>
+      <button class="btn btn-fantasma btn-pequeno btn-so-icone" data-acao="pasta" data-id="${esc(k.id)}" aria-label="Mostrar na pasta" data-dica="${python ? "Mostrar na pasta: o arquivo para copiar para a placa (o drive que ela abre no USB)" : "Mostrar na pasta: o arquivo para abrir na IDE do Arduino e gravar na placa"}">${ico("pasta")}</button>
     </div>
     <div class="diag-chips">${chips.join("")}</div>
     ${k.pinos.length ? `<div class="diag-pinos">${k.pinos.map(pinoHtml).join("")}</div>`
-                     : `<p class="diag-nada">Este programa não declara os pinos com nome; veja o desenho ou abra o arquivo.</p>`}
+                     : `<p class="diag-nada">Este programa não declara os pinos com nome; veja o desenho ou o código.</p>`}
     ${junto}
   </article>`;
 }
@@ -1303,6 +1304,7 @@ $("#diag-conteudo").addEventListener("click", (e) => {
   if (!b) return;
   if (b.dataset.acao === "ver") return void abrirVisor(Number(b.dataset.indice));
   if (b.dataset.acao === "ler") return void abrirLeitor(Number(b.dataset.indice));
+  if (b.dataset.acao === "codigo") return void abrirCodigo(b.dataset.id);
   if (b.dataset.acao === "modulo") {
     if (b.dataset.modulo) diag.modulo[diag.jogo] = b.dataset.modulo; else delete diag.modulo[diag.jogo];
     return void desenharJogoDoDiagrama();
@@ -1437,13 +1439,22 @@ function mdParaHtml(texto, imagens) {
   return saida.join("");
 }
 
-const leitor = { id: "" };
+const leitor = { id: "", texto: "", programa: null };
+function leitorDeTexto() {      // o leitor volta a ser de instruções (sem as coisas do código)
+  $("#leitor").classList.remove("codigo");
+  $("#leitor-copiar").hidden = true;
+  $("#leitor-abas").hidden = true;
+  $("#leitor-abas").innerHTML = "";
+  leitor.texto = "";
+  leitor.programa = null;
+}
 async function abrirLeitor(indice) {
   const jogo = (diag.dados?.jogos || []).find((x) => x.slug === diag.jogo);
   const o = jogo && jogo.outros[indice];
   if (!o) return;
   const r = await POST("/api/diagrama-texto", { id: o.id });
   if (!r.ok) return void toast(r.erro || "Não consegui abrir as instruções.", "ruim");
+  leitorDeTexto();
   leitor.id = o.id;
   $("#leitor-titulo").textContent = o.titulo;
   $("#leitor-sub").textContent = `${jogo.titulo} · ${(o.local ? o.local + "/" : "") + o.arquivo}`;
@@ -1452,7 +1463,94 @@ async function abrirLeitor(indice) {
   $("#leitor").hidden = false;
   $("#leitor-palco").scrollTop = 0;
 }
-function fecharLeitor() { $("#leitor").hidden = true; $("#leitor-folha").innerHTML = ""; leitor.id = ""; }
+
+// ---- o programa da placa (o .ino do Arduino, o code.py da Pico), lido aqui dentro
+const PALAVRAS_DO_CODIGO = {
+  arduino: new Set(("void int long short char float double bool boolean byte word unsigned signed const static volatile " +
+    "struct enum class union typedef if else for while do switch case default break continue return true false " +
+    "HIGH LOW INPUT OUTPUT INPUT_PULLUP INPUT_PULLDOWN uint8_t uint16_t uint32_t uint64_t int8_t int16_t int32_t int64_t " +
+    "size_t String sizeof new delete nullptr NULL public private protected this namespace using inline extern auto goto").split(" ")),
+  python: new Set(("def class import from as if elif else for while try except finally with return yield pass break continue " +
+    "lambda and or not in is None True False global nonlocal raise assert del async await").split(" ")),
+};
+const DA_PLACA = {
+  arduino: new Set(("setup loop pinMode digitalWrite digitalRead analogRead analogWrite delay delayMicroseconds millis micros " +
+    "attachInterrupt detachInterrupt Serial tone noTone map constrain random randomSeed pulseIn shiftIn shiftOut").split(" ")),
+  python: new Set("board digitalio analogio pwmio busio usb_hid usb_cdc machine Pin ADC PWM time".split(" ")),
+};
+// 1 comentário · 2 texto entre aspas · 3 diretiva (#define, @decorador) · 4 número · 5 nome
+const PEDACOS_DO_CODIGO = {
+  arduino: /(\/\/[^\n]*|\/\*[\s\S]*?\*\/)|("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*')|(^[ \t]*#[ \t]*[A-Za-z_]+)|(\b(?:0[xX][0-9a-fA-F]+|0[bB][01]+|\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)[uUlLfF]*\b)|([A-Za-z_]\w*)/gm,
+  python: /(#[^\n]*)|("""[\s\S]*?"""|'''[\s\S]*?'''|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*')|(^[ \t]*@[\w.]+)|(\b(?:0[xX][0-9a-fA-F_]+|0[bB][01_]+|\d[\d_]*(?:\.\d+)?(?:[eE][+-]?\d+)?)\b)|([A-Za-z_]\w*)/gm,
+};
+const LIMITE_DAS_CORES = 600000;   // programa maior que isto aparece sem cor (não trava a tela)
+
+function colorirCodigo(texto, linguagem) {
+  const pedacos = PEDACOS_DO_CODIGO[linguagem];
+  if (!pedacos || texto.length > LIMITE_DAS_CORES) return esc(texto);
+  const palavras = PALAVRAS_DO_CODIGO[linguagem], placa = DA_PLACA[linguagem];
+  const re = new RegExp(pedacos.source, pedacos.flags);
+  let saida = "", fim = 0, m;
+  while ((m = re.exec(texto))) {
+    const t = m[0];
+    if (!t) { re.lastIndex++; continue; }
+    if (m.index > fim) saida += esc(texto.slice(fim, m.index));
+    const tipo = m[1] ? "c" : m[2] ? "s" : m[3] ? "d" : m[4] ? "n" : palavras.has(t) ? "k" : placa.has(t) ? "f" : "";
+    saida += tipo ? `<span class="tk-${tipo}">${esc(t)}</span>` : esc(t);
+    fim = m.index + t.length;
+  }
+  return saida + esc(texto.slice(fim));
+}
+
+function codigoHtml(texto, linguagem) {
+  const corpo = texto.replace(/\n+$/, "");
+  const linhas = corpo.split("\n").length;
+  let numeros = "";
+  for (let n = 1; n <= linhas; n++) numeros += n + "\n";
+  // o navegador joga fora uma quebra de linha logo depois de <pre>: a de sobra garante que um programa
+  // que começa com linha em branco não suba uma linha em relação à régua dos números
+  return `<div class="codigo-area"><pre class="codigo-num" aria-hidden="true">\n${numeros}</pre><pre class="codigo-txt">\n${colorirCodigo(corpo, linguagem)}\n</pre></div>`;
+}
+
+async function abrirCodigo(id) {
+  const jogo = (diag.dados?.jogos || []).find((x) => x.slug === diag.jogo);
+  const k = jogo && jogo.sketches.find((s) => s.id === id);
+  if (!k) return;
+  const partes = k.partes && k.partes.length ? k.partes : [{ id: k.id, arquivo: k.arquivo }];
+  await mostrarCodigo({ nome: k.nome, jogo: jogo.titulo, local: k.local || "", python: !!k.linguagem, partes }, partes[0].id);
+}
+
+async function mostrarCodigo(programa, id) {
+  const r = await POST("/api/diagrama-codigo", { id });
+  if (!r.ok) return void toast(r.erro || "Não consegui abrir o programa.", "ruim");
+  leitor.id = id;
+  leitor.texto = r.texto;
+  leitor.programa = programa;
+  $("#leitor").classList.add("codigo");
+  $("#leitor-titulo").textContent = programa.nome;
+  $("#leitor-sub").textContent = `${programa.jogo} · ${(programa.local ? programa.local + "/" : "") + r.arquivo} · ${plural(r.linhas, "linha", "linhas")}`;
+  const abas = $("#leitor-abas");
+  abas.hidden = programa.partes.length < 2;
+  abas.innerHTML = abas.hidden ? "" : programa.partes.map((p) =>
+    `<button class="leitor-aba${p.id === id ? " ativa" : ""}" data-id="${esc(p.id)}">${ico("documento")}${esc(p.arquivo)}</button>`).join("");
+  $("#leitor-copiar").hidden = false;
+  const folha = $("#leitor-folha");
+  folha.innerHTML = codigoHtml(r.texto, r.linguagem);
+  $("#leitor").hidden = false;
+  folha.scrollTop = 0;
+  folha.scrollLeft = 0;
+}
+$("#leitor-abas").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-id]");
+  if (b && leitor.programa && b.dataset.id !== leitor.id) mostrarCodigo(leitor.programa, b.dataset.id);
+});
+$("#leitor-copiar").addEventListener("click", () => {
+  if (!leitor.texto) return;
+  copiar(leitor.texto, leitor.programa && leitor.programa.python
+    ? "Código copiado." : "Código copiado. Cole na IDE do Arduino.");
+});
+
+function fecharLeitor() { $("#leitor").hidden = true; $("#leitor-folha").innerHTML = ""; leitor.id = ""; leitorDeTexto(); }
 $("#leitor-fechar").addEventListener("click", fecharLeitor);
 $("#leitor-pasta").addEventListener("click", () => { if (leitor.id) abrirDiagrama(leitor.id, true); });
 $("#leitor-palco").addEventListener("click", (e) => { if (e.target.id === "leitor-palco") fecharLeitor(); });

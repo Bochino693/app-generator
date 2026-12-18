@@ -8,10 +8,12 @@ import time
 import unittest
 import xml.dom.minidom
 from pathlib import Path
+from unittest import mock
 
 from ajuda import CasoComPasta
 
 from lsgerador import desenho
+from lsgerador import diagramas as modulo_diagramas
 from lsgerador.config import Pastas
 from lsgerador.diagramas import (CREDITO, LIVRE, Diagramas, eh_programa_python, ler_controles, ler_programa_python,
                                  ler_sketch, tem_cancela, titulo_legivel, varrer)
@@ -954,6 +956,121 @@ class TestTexto(CasoDiagramas):
         self.assertEqual(self.d.texto(novo["id"])["texto"], "# Montagem nova")
         self.assertIsNone(self.d.texto(ident))
         self.assertIsNone(self.d.imagem(figura))
+
+
+class TestCodigo(CasoDiagramas):
+    """O programa da placa (o .ino do Arduino, o code.py da Pico) lido dentro do Gerador."""
+
+    SKETCH = ("// Mesa do jogo\n#include <Servo.h>\n#define PINO_SENSOR 4   // sensor da bola\n\n"
+              "void setup() {\n  Serial.begin(9600);\n  if (a < b && c > d) Serial.println(\"<ok>\");\n}\n")
+
+    def arduino(self, extra=None):
+        self.pasta = self.obra("bochino693-jogo", "a" * 12, {
+            "arduino/ligacao.png": PNG, "arduino/LEIA-ME.txt": "como ligar", "autoload/ArcadeControls.gd": BOTOES,
+            "arduino/mesa/mesa.ino": self.SKETCH, **(extra or {})})
+        return self.d.montar([self.jogo()])["jogos"][0]
+
+    def kids(self):
+        self.pasta = self.obra("bochino693-jogo", "a" * 12, KIDS)
+        return self.d.montar([self.jogo()])["jogos"][0]
+
+    def test_programa_do_arduino_sai_inteiro_como_esta_no_arquivo(self):
+        j = self.arduino()
+        s = j["sketches"][0]
+        self.assertEqual(s["partes"], [{"id": s["id"], "arquivo": "mesa.ino"}])
+        r = self.d.codigo(s["id"])
+        self.assertEqual(r, {"arquivo": "mesa.ino", "linguagem": "arduino", "texto": self.SKETCH, "linhas": 8})
+        self.assertNotIn(str(self.tmp), repr(r))
+        self.assertNotIn(str(self.tmp), repr(j))                     # a página não recebe caminho do disco
+
+    def test_pico_traz_o_programa_e_o_que_vai_para_a_placa_com_ele(self):
+        j = self.kids()
+        s = j["sketches"][0]
+        self.assertEqual([p["arquivo"] for p in s["partes"]], ["code.py", "boot.py"])
+        self.assertEqual(s["partes"][0]["id"], s["id"])
+        principal, junto = (self.d.codigo(p["id"]) for p in s["partes"])
+        self.assertEqual((principal["arquivo"], principal["linguagem"], principal["texto"]), ("code.py", "python", PICO))
+        self.assertEqual((junto["arquivo"], junto["linguagem"], junto["texto"], junto["linhas"]),
+                         ("boot.py", "python", "import usb_hid\n", 1))
+        # a ferramenta em Python do jogo (tools/main.py) não é programa de placa: não tem id nenhum
+        self.assertEqual([c.name for c in self.d._arquivos.values() if c.suffix == ".py"], ["code.py", "boot.py"])
+
+    def test_abas_do_sketch_vem_junto(self):
+        """O .h e o .cpp da pasta do sketch: sem eles o programa não compila na IDE do Arduino."""
+        j = self.arduino({"arduino/mesa/pinos.h": "#define PINO_LED 6\n", "arduino/mesa/Motor.cpp": "void girar() {}\n",
+                          "arduino/mesa/vazio.h": "", "arduino/mesa/notas.txt": "lembrar", "arduino/mesa/foto.png": PNG,
+                          "arduino/outro.h": "// de outra pasta\n"})
+        s = j["sketches"][0]
+        self.assertEqual([p["arquivo"] for p in s["partes"]], ["mesa.ino", "Motor.cpp", "pinos.h"])
+        r = self.d.codigo(s["partes"][2]["id"])
+        self.assertEqual((r["arquivo"], r["linguagem"], r["texto"]), ("pinos.h", "arduino", "#define PINO_LED 6\n"))
+
+    def test_so_programa_de_placa_sai_como_codigo(self):
+        """Nem o script do jogo (de onde saiu a tabela dos botões), nem desenho, nem instrução."""
+        j = self.arduino({"arduino/esquema.pdf": b"%PDF-1.4"})
+        tabela = j["portas"][0]
+        self.assertEqual(self.d.caminho(tabela["id"]).name, "ArcadeControls.gd")     # o id existe (Mostrar na pasta)
+        pdf = next(o for o in j["outros"] if o["tipo"] == "PDF")
+        texto = next(o for o in j["outros"] if o["tipo"] == "Texto")
+        for ident in (tabela["id"], j["desenhos"][0]["id"], pdf["id"], texto["id"], "0" * 24, "", None, 7,
+                      "../arduino/mesa/mesa.ino", str(self.pasta / "arduino/mesa/mesa.ino"), str(self.pastas.config)):
+            self.assertIsNone(self.d.codigo(ident), ident)
+        self.assertIsNone(self.d.texto(j["sketches"][0]["id"]))       # e o programa não sai como instrução
+
+    def test_arquivo_salvo_no_windows_e_em_ansi(self):
+        j = self.arduino()
+        (self.pasta / "arduino/mesa/mesa.ino").write_bytes("// ligação do botão\r\n#define PINO 2\r\n".encode("cp1252"))
+        r = self.d.codigo(j["sketches"][0]["id"])
+        self.assertEqual((r["texto"], r["linhas"]), ("// ligação do botão\n#define PINO 2\n", 2))
+        (self.pasta / "arduino/mesa/mesa.ino").write_bytes(b"\xef\xbb\xbf// in\xc3\xadcio\nint a;")   # sem quebra no fim
+        r = self.d.codigo(j["sketches"][0]["id"])
+        self.assertEqual((r["texto"], r["linhas"]), ("// início\nint a;", 2))
+
+    def test_programa_que_sumiu_ficou_em_branco_ou_grande_demais(self):
+        j = self.arduino()
+        ident = j["sketches"][0]["id"]
+        with mock.patch.object(modulo_diagramas, "LIMITE_SKETCH", 20):
+            self.assertIsNone(self.d.codigo(ident))
+        self.assertEqual(self.d.codigo(ident)["arquivo"], "mesa.ino")
+        (self.pasta / "arduino/mesa/mesa.ino").write_text(" \n\n", encoding="utf-8")
+        self.assertIsNone(self.d.codigo(ident))
+        (self.pasta / "arduino/mesa/mesa.ino").unlink()
+        self.assertIsNone(self.d.codigo(ident))
+
+    def test_programa_maior_que_as_instrucoes_ainda_abre(self):
+        """O limite é o do programa de placa (2 MB), não o das instruções (512 KB)."""
+        grande = "// linha de comentário para encher\n" * 20000          # ~700 KB
+        j = self.arduino({"arduino/mesa/mesa.ino": "#define PINO_SENSOR 4\n" + grande})
+        r = self.d.codigo(j["sketches"][0]["id"])
+        self.assertEqual((r["linhas"], len(r["texto"]) > modulo_diagramas.LIMITE_TEXTO), (20001, True))
+
+    def test_atalho_que_aponta_para_fora_nao_e_lido(self):
+        j = self.arduino()
+        segredo = self.tmp / "segredo.ino"
+        segredo.write_text("// a senha", encoding="utf-8")
+        alvo = self.pasta / "arduino/mesa/mesa.ino"
+        alvo.unlink()
+        try:
+            alvo.symlink_to(segredo)
+        except (OSError, NotImplementedError):
+            self.skipTest("este sistema não deixa criar atalho")
+        self.assertIsNone(self.d.codigo(j["sketches"][0]["id"]))
+
+    def test_codigo_novo_aposenta_o_programa_antigo(self):
+        j = self.arduino()
+        antigo = j["sketches"][0]["id"]
+        self.obra("bochino693-jogo", "b" * 12, {"arduino/mesa/mesa.ino": "#define PINO_SENSOR 7\n"})
+        novo = self.d.montar([self.jogo()])["jogos"][0]["sketches"][0]
+        self.assertEqual(self.d.codigo(novo["id"])["texto"], "#define PINO_SENSOR 7\n")
+        self.assertIsNone(self.d.codigo(antigo))
+        self.assertEqual(self.d._programas, {novo["id"]})                # a memória não guarda o que saiu
+
+    def test_outro_gerador_aberto_so_conhece_o_que_ele_mesmo_listou(self):
+        j = self.arduino()
+        outro = Diagramas(self.pastas)
+        self.assertIsNone(outro.codigo(j["sketches"][0]["id"]))
+        outro.montar([self.jogo()])
+        self.assertEqual(outro.codigo(j["sketches"][0]["id"])["arquivo"], "mesa.ino")
 
 
 if __name__ == "__main__":

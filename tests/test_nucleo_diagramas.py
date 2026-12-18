@@ -29,6 +29,7 @@ class TestDiagramasNoNucleo(CasoNucleo):
         self.assertIsNone(n.imagem_de_diagrama("a" * 24))
         self.assertEqual(n.abrir_diagrama("a" * 24), {"ok": False, "erro": "Entre na sua conta."})
         self.assertEqual(n.texto_do_diagrama("a" * 24), {"ok": False, "erro": "Entre na sua conta."})
+        self.assertEqual(n.codigo_do_diagrama("a" * 24), {"ok": False, "erro": "Entre na sua conta."})
 
     def test_lista_o_que_o_codigo_baixado_traz(self):
         n, jogo = self.com_placa()
@@ -110,6 +111,33 @@ class TestDiagramasNoNucleo(CasoNucleo):
         with mock.patch.object(n._diagramas, "texto", side_effect=RuntimeError("disco ruim")):
             r = n.texto_do_diagrama("a" * 24)
         self.assertEqual((r["ok"], "Não achei mais este arquivo" in r["erro"]), (False, True))
+
+    def test_programa_da_placa_lido_dentro_do_gerador(self):
+        n, jogo = self.com_placa()
+        programa = jogo["sketches"][0]
+        self.assertEqual(programa["partes"], [{"id": programa["id"], "arquivo": "mesa.ino"}])
+        r = n.codigo_do_diagrama(programa["id"])
+        self.assertEqual(r, {"ok": True, "arquivo": "mesa.ino", "linguagem": "arduino",
+                             "texto": "#define PINO_SENSOR 4\n", "linhas": 1})
+        self.assertNotIn(str(self.tmp), repr(r))
+
+    def test_codigo_so_com_login_e_so_do_que_e_programa_de_placa(self):
+        n, jogo = self.com_placa()
+        pdf = jogo["desenhos"][0]["extras"][0]["id"]
+        for chute in (jogo["desenhos"][0]["id"], pdf, "0" * 24, "", None, "../config.json"):
+            r = n.codigo_do_diagrama(chute)
+            self.assertFalse(r["ok"], chute)
+            self.assertIn("Não achei mais este programa", r["erro"])
+        ident = jogo["sketches"][0]["id"]
+        self.assertTrue(n.sair()["ok"])
+        self.assertEqual(n.codigo_do_diagrama(ident), {"ok": False, "erro": "Entre na sua conta."})
+
+    def test_programa_que_nao_da_para_ler_vira_aviso_e_nao_derruba_a_tela(self):
+        n, jogo = self.com_placa()
+        with mock.patch.object(n._diagramas, "codigo", side_effect=RuntimeError("disco ruim")):
+            r = n.codigo_do_diagrama(jogo["sketches"][0]["id"])
+        self.assertEqual((r["ok"], "Não achei mais este programa" in r["erro"]), (False, True))
+        self.assertTrue(any("programa da placa" in linha for linha in n.linhas_do_log()))
 
     def test_sistema_que_nao_consegue_abrir(self):
         n, jogo = self.com_placa()

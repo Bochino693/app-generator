@@ -164,6 +164,7 @@ body.fase-app #tela-app{display:flex;animation:surgir .45s var(--suavidade) both
 .btn-perigo-fantasma:hover{background:rgba(255,90,106,.18)}
 .btn-pequeno{height:2.125rem;padding:0 0.8125rem;font-size:0.7812rem;border-radius:0.6875rem}
 .btn-pequeno svg{width:0.9375rem;height:0.9375rem}
+.btn-so-icone{width:2.125rem;padding:0;flex:none}
 .btn-grande{width:100%;height:3.375rem;font-size:0.9688rem;border-radius:1rem;margin-top:1.125rem}
 .btn-seta{transition:transform .2s var(--suavidade)}
 .btn-primario:hover .btn-seta{transform:translateX(0.25rem)}
@@ -764,3 +765,26 @@ tr:hover .acoes-linha{opacity:1}
 .veu-versao small{display:block;margin-top:0.5rem;min-height:1.2em;font-size:0.75rem;color:var(--apagado);font-family:var(--mono)}
 .veu-versao .btn{margin-top:0.875rem}
 .btn.rodando svg{animation:girar .8s linear infinite}
+
+/* ---- o programa da placa (.ino do Arduino, code.py da Pico), lido dentro do Gerador ---- */
+.leitor.codigo .leitor-palco{display:flex;flex-direction:column;overflow:hidden;padding-bottom:1.25rem}
+.leitor.codigo .leitor-folha{flex:1;min-height:0;width:100%;max-width:82rem;padding:0;overflow:auto;line-height:1.6}
+.leitor-abas{flex:none;display:flex;gap:0.375rem;width:100%;max-width:84.5rem;margin:0 auto;padding:0 1.25rem 0.5rem;overflow-x:auto}
+.leitor-aba{display:inline-flex;align-items:center;gap:0.375rem;padding:0.375rem 0.75rem;border-radius:0.625rem;border:1px solid var(--borda);
+  font-family:var(--mono);font-size:0.75rem;font-weight:500;color:var(--suave);white-space:nowrap;transition:background .15s,color .15s,border-color .15s}
+.leitor-aba svg{width:0.875rem;height:0.875rem}
+.leitor-aba:hover{color:var(--texto);border-color:var(--borda-forte)}
+.leitor-aba.ativa{color:#fff;background:rgba(47,139,255,.22);border-color:rgba(63,208,255,.55)}
+/* sem ligaduras: != e <= aparecem como estão no arquivo (a fonte juntaria num símbolo só) */
+.codigo-area{display:grid;grid-template-columns:auto 1fr;min-width:max-content;min-height:100%;font-family:var(--mono);font-size:0.75rem;
+  font-variant-ligatures:none;font-feature-settings:"liga" 0,"calt" 0}
+.leitor-folha pre.codigo-num,.leitor-folha pre.codigo-txt{margin:0;border:0;border-radius:0;overflow:visible;font-size:inherit;line-height:1.6;white-space:pre}
+.leitor-folha pre.codigo-num{position:sticky;left:0;z-index:1;padding:0.875rem 0.75rem 1rem 1rem;text-align:right;color:var(--apagado);
+  background:#0a1430;border-right:1px solid var(--borda);user-select:none}
+.leitor-folha pre.codigo-txt{padding:0.875rem 1.5rem 1rem 1rem;background:none;color:#dce8ff;tab-size:4}
+.tk-c{color:#8497bf;font-style:italic}
+.tk-s{color:#86e8bb}
+.tk-d{color:#ff9fb2}
+.tk-n{color:#ffd98a}
+.tk-k{color:#6fd3ff}
+.tk-f{color:#c9b6ff}

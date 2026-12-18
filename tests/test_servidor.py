@@ -110,6 +110,10 @@ class NucleoFalso:
         self.chamadas.append(("texto_do_diagrama", ident))
         return {"ok": True, "arquivo": "MONTAGEM.md", "markdown": True, "texto": "# Montagem", "imagens": {}}
 
+    def codigo_do_diagrama(self, ident):
+        self.chamadas.append(("codigo_do_diagrama", ident))
+        return {"ok": True, "arquivo": "mesa.ino", "linguagem": "arduino", "texto": "#define PINO 4\n", "linhas": 1}
+
     def capa_do_jogo(self, slug):
         self.chamadas.append(("capa", slug))
         if slug == "quebra":
@@ -584,6 +588,49 @@ class TestDiagramas(CasoServidor):
         self.assertEqual((codigo, dados["ok"], dados["texto"]), (200, True, "# Montagem"))
         self.json("POST", "/api/diagrama-texto", {})
         self.assertEqual(self.nucleo.chamadas, [("texto_do_diagrama", "a" * 24), ("texto_do_diagrama", None)])
+
+    def test_programa_da_placa_para_ler_na_tela_passa_so_o_id(self):
+        codigo, dados = self.json("POST", "/api/diagrama-codigo", {"id": "a" * 24, "caminho": "C:/jogo/main.gd"})
+        self.assertEqual((codigo, dados["ok"], dados["arquivo"], dados["texto"]), (200, True, "mesa.ino", "#define PINO 4\n"))
+        self.json("POST", "/api/diagrama-codigo", {})
+        self.assertEqual(self.nucleo.chamadas, [("codigo_do_diagrama", "a" * 24), ("codigo_do_diagrama", None)])
+
+    def test_programa_da_placa_so_para_a_propria_janela(self):
+        resposta, _ = self.pedir("POST", "/api/diagrama-codigo", corpo={"id": "a" * 24}, cookie=False)
+        self.assertEqual(resposta.status, 403)
+        resposta, _ = self.pedir("GET", "/api/diagrama-codigo")              # só por pedido da tela (POST)
+        self.assertIn(resposta.status, (404, 405))
+        self.assertEqual(self.nucleo.chamadas, [])
+
+    def test_cada_programa_de_placa_tem_o_botao_de_ver_o_codigo(self):
+        """O cartão do programa abre o código aqui dentro; o leitor tem o Copiar e continua mostrando na pasta."""
+        import re
+        _, pagina = self.pedir("GET", "/")
+        _, script = self.pedir("GET", "/app.js")
+        _, estilo = self.pedir("GET", "/app.css")
+        pagina, script, estilo = pagina.decode("utf-8"), script.decode("utf-8"), estilo.decode("utf-8")
+        cartao = script[script.index("function sketchHtml("):script.index("const classeDaEtiqueta")]
+        self.assertRegex(cartao, r'data-acao="codigo" data-id="\$\{esc\(k\.id\)\}"[^>]*>\$\{ico\("codigo"\)\}Ver o código</button>')
+        self.assertIn('data-acao="pasta" data-id="${esc(k.id)}" aria-label="Mostrar na pasta"', cartao)
+        self.assertIn('if (b.dataset.acao === "codigo") return void abrirCodigo(b.dataset.id);', script)
+        self.assertIn('POST("/api/diagrama-codigo", { id })', script)
+        self.assertIn('<symbol id="i-codigo"', pagina)
+        leitor = pagina[pagina.index('id="leitor"'):]
+        leitor = leitor[:leitor.index("</div>\n</div>")]
+        for pedaco in ('id="leitor-copiar" hidden', "Copiar o código", 'id="leitor-pasta"', 'id="leitor-abas" hidden'):
+            self.assertIn(pedaco, leitor)
+        # o que vai para a área de transferência é o texto do arquivo, não o que a tela coloriu
+        self.assertRegex(script, r"leitor\.texto = r\.texto;")
+        self.assertRegex(script, r"copiar\(leitor\.texto,")
+        # o código aparece letra por letra: a fonte não junta != e <= num símbolo só
+        self.assertRegex(estilo, r"\.codigo-area\{[^}]*font-variant-ligatures:none")
+        # e o texto do programa entra na página sempre escapado
+        colorir = script[script.index("function colorirCodigo("):script.index("function codigoHtml(")]
+        for pedaco in ("return esc(texto);", "return saida + esc(texto.slice(fim));"):
+            self.assertIn(pedaco, colorir)
+        # programa que começa com linha em branco: a linha não some (o navegador come uma quebra depois de <pre>)
+        self.assertIn('<pre class="codigo-txt">\\n${colorirCodigo(corpo, linguagem)}', script)
+        self.assertEqual(re.findall(r"saida \+= (?!esc\()(?!tipo \? `<span class=\"tk-\$\{tipo\}\">\$\{esc\(t\)\}</span>` : esc\(t\))[^;]*;", colorir), [])
 
     def test_instrucoes_so_para_a_propria_janela(self):
         resposta, _ = self.pedir("POST", "/api/diagrama-texto", corpo={"id": "a" * 24}, cookie=False)

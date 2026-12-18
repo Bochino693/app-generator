@@ -55,6 +55,10 @@ _NOME_DE_DESENHO = re.compile(r"(?i)ligac|ligaç|diagrama|montagem|esquema|pinag
 TEXTOS = {".md", ".txt"}
 #: O programa que uma placa com Python roda sozinha ao ligar (CircuitPython: code.py; MicroPython: main.py).
 PROGRAMAS_PYTHON = {"code.py", "main.py"}
+# o que a tela pode mostrar como código de placa: o programa e as abas dele
+CODIGOS = {".ino": "arduino", ".h": "arduino", ".hpp": "arduino", ".cpp": "arduino", ".c": "arduino",
+           ".py": "python"}
+ABAS_DO_SKETCH = {".h", ".hpp", ".cpp", ".c"}     # a IDE do Arduino compila junto com o .ino da pasta
 
 LIMITE_ARQUIVOS = 80_000          # repositório maior que isto: para de procurar (não trava a tela)
 LIMITE_IMAGEM = 40 * 1024 * 1024
@@ -468,10 +472,10 @@ def _pular_pasta(nome: str, pai: str) -> bool:
             or (baixo == "build" and pai.lower() == "android"))
 
 
-def _ler_texto(caminho: Path) -> str:
+def _ler_texto(caminho: Path, limite: int = LIMITE_TEXTO) -> str:
     """O texto de um arquivo de instruções ("" se não deu). Bloco de notas antigo grava em ANSI."""
     try:
-        if caminho.stat().st_size > LIMITE_TEXTO:
+        if caminho.stat().st_size > limite:
             return ""
         bruto = caminho.read_bytes()
     except OSError:
@@ -501,6 +505,8 @@ def varrer(raiz: Path) -> dict:
       sketches: [{"nome", "local", "arquivo": Path, "teste": bool, "modulo", + o que ler_sketch devolve}]
                 (o programa em Python de uma Pico entra aqui também, com "linguagem" e "junto":
                  os outros .py da pasta, que vão para a placa com ele)
+                "partes": [Path] é o código para ler na tela: o programa e o que vai com ele
+                (os outros .py da Pico; as abas .h/.cpp do sketch do Arduino)
       outros:   [{"titulo", "local", "tipo", "arquivo": Path, "modulo"}]
       portas:   [{"arquivo": Path, "local", "itens": [o que ler_controles devolve]}]  (nenhuma ou uma)
       modulos:  [{"chave", "titulo", "tipo": "placa", "raiz"}]  (um por programa principal)
@@ -599,11 +605,19 @@ def varrer(raiz: Path) -> dict:
             em_teste = rel.parent.as_posix() + "/"
             dados.update({"nome": "Programa da Pico" if dados["placa"] == PLACA_PICO else "Programa da placa",
                           "junto": junto, "teste": bool(re.search(r"(?i)teste|test_|_test|exemplo|demo", em_teste))})
+            com_ele = [caminho.parent / nome for nome in junto]
         else:
             dados = ler_sketch(texto, rel.as_posix())
             dados.update({"nome": titulo_legivel(caminho.stem),
                           "teste": bool(re.search(r"(?i)teste|test_|_test|exemplo|demo", caminho.stem))})
-        dados.update({"local": "" if local == "." else local, "arquivo": caminho})
+            try:                # as abas do sketch: sem elas o .ino não compila
+                com_ele = sorted((x for x in caminho.parent.iterdir()
+                                  if x.is_file() and x.suffix.lower() in ABAS_DO_SKETCH),
+                                 key=lambda x: x.name.lower())[:8]
+            except OSError:
+                com_ele = []
+        partes = [caminho] + [x for x in com_ele if 0 < tamanho(x) <= LIMITE_SKETCH]
+        dados.update({"local": "" if local == "." else local, "arquivo": caminho, "partes": partes})
         lidos.append(dados)
     lidos.sort(key=lambda s: (s["teste"], _ordem_natural(s["local"] + "/" + s["nome"])))
 
@@ -700,6 +714,7 @@ class Diagramas:
         self._trava = threading.Lock()
         self._varridas = {}    # (pasta em obras/, escopo) -> resultado de varrer(), com id em cada arquivo
         self._arquivos = {}    # id -> Path: a lista FECHADA do que a tela pode pedir
+        self._programas = set()   # os ids que são programa de placa: só estes saem como código
         self._pranchas = {}    # receita da prancha -> (id, Path)
 
     # ---------------------------------------------------------------- pastas
@@ -822,6 +837,24 @@ class Diagramas:
                         imagens[alvo] = self._id_conhecido(real) or self._registrar(real)
         return {"arquivo": caminho.name, "markdown": markdown, "texto": texto, "imagens": imagens}
 
+    def codigo(self, ident: str):
+        """O programa de uma placa (o .ino do Arduino, o code.py da Pico) para ler DENTRO do Gerador.
+
+        Devolve {"arquivo", "linguagem": "arduino" | "python", "texto", "linhas"}; None para o resto.
+        Só vale para o que a varredura listou como programa de placa (e o que vai com ele):
+        o código do jogo em si nunca sai por aqui.
+        """
+        with self._trava:
+            de_placa = str(ident or "") in self._programas
+        caminho = self.caminho(ident) if de_placa else None
+        if caminho is None or caminho.suffix.lower() not in CODIGOS:
+            return None
+        texto = _ler_texto(caminho, LIMITE_SKETCH)
+        if not texto.strip():
+            return None
+        return {"arquivo": caminho.name, "linguagem": CODIGOS[caminho.suffix.lower()], "texto": texto,
+                "linhas": len(texto.rstrip("\n").split("\n"))}
+
     # ---------------------------------------------------------------- varredura (com memória)
     def _da_obra(self, obra: Path, escopo: str) -> dict:
         chave = (obra.name, escopo)
@@ -838,9 +871,12 @@ class Diagramas:
                 "modulo": d["modulo"], "de_teste": d["de_teste"], "digital": _digital(d["imagem"]),
                 "extras": [{"id": self._registrar(c), "rotulo": r} for r, c in d["extras"]]})
         for s in bruto["sketches"]:
-            item = {k: v for k, v in s.items() if k != "arquivo"}
-            item.update({"id": self._registrar(s["arquivo"]), "arquivo": s["arquivo"].name,
-                         "digital": _digital(s["arquivo"])})
+            item = {k: v for k, v in s.items() if k not in ("arquivo", "partes")}
+            partes = [{"id": self._registrar(parte), "arquivo": parte.name}
+                      for parte in s.get("partes") or [s["arquivo"]]]
+            self._programas.update(parte["id"] for parte in partes)
+            item.update({"id": partes[0]["id"], "arquivo": s["arquivo"].name,
+                         "digital": _digital(s["arquivo"]), "partes": partes})
             resultado["sketches"].append(item)
         for o in bruto["outros"]:
             resultado["outros"].append({"id": self._registrar(o["arquivo"]), "titulo": o["titulo"],
@@ -871,6 +907,7 @@ class Diagramas:
             if not any(pasta in caminho.parents for pasta in vivas) and not any(
                     pasta in caminho.resolve().parents for pasta in vivas):
                 del self._arquivos[ident]
+        self._programas.intersection_update(self._arquivos)
         try:   # prancha de código que mudou: o arquivo antigo sai da pasta
             for velho in self.desenhos.glob("*-[0-9a-f]*.svg"):
                 if velho not in pranchas_em_uso and re.search(r"-[0-9a-f]{10}\.svg$", velho.name):

@@ -1274,6 +1274,19 @@ class Nucleo:
             return {"ok": False, "erro": "Não achei mais este arquivo. Atualize os jogos e tente de novo."}
         return {"ok": True, **dados}
 
+    def codigo_do_diagrama(self, ident) -> dict:
+        """O programa de uma placa (o .ino do Arduino, o code.py da Pico), para ler e copiar dentro do Gerador."""
+        if self.fase != "app":
+            return {"ok": False, "erro": "Entre na sua conta."}
+        try:
+            dados = self._diagramas.codigo(ident)
+        except Exception as exc:
+            self.log(f"Não consegui ler o programa da placa: {exc!r}")
+            dados = None
+        if dados is None:
+            return {"ok": False, "erro": "Não achei mais este programa. Atualize os jogos e tente de novo."}
+        return {"ok": True, **dados}
+
     def abrir_diagrama(self, ident, pasta=False) -> dict:
         """Abre um arquivo de diagrama no programa padrão do Windows, ou mostra onde ele está."""
         if self.fase != "app":
