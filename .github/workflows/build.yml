@@ -19,6 +19,10 @@ on:
         description: "Imprimir no log a foto da janela aberta (para conferir de longe)"
         type: boolean
         default: false
+      troca_pela_tela:
+        description: "SÓ a prova da troca pela tela: número da execução deste workflow cujo .exe faz o papel do programa instalado (ele se troca pelo PUBLICADO)"
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -29,6 +33,7 @@ concurrency:
 
 jobs:
   exe:
+    if: ${{ !inputs.troca_pela_tela }}
     runs-on: windows-latest
     timeout-minutes: 30
     defaults:
@@ -266,3 +271,157 @@ jobs:
           gh release edit app --title $titulo --latest
           if ($LASTEXITCODE -ne 0) { throw "nao consegui gravar a versao no titulo da release" }
           "Publicado: $titulo (commit ${{ github.sha }})."
+
+  # A TROCA PELA TELA, com os programas de verdade. O teste de cima planta o download pronto e
+  # confere a troca AO ABRIR. Quem usa passa por outro caminho: abre o programa com o login
+  # salvo, o site diz que saiu versão nova, ele baixa com a janela aberta, troca e reabre.
+  # Aqui o "instalado" é o .exe que OUTRA execução deste workflow montou (o mesmo arquivo que
+  # foi publicado naquele dia) e o "novo" é o que está publicado AGORA na release "app",
+  # baixado do GitHub pelo mesmo tipo de link que o site entrega. Só o site é de mentira
+  # (tests/real/site_de_mentira.py). O programa é aberto sem opção nenhuma, como no atalho.
+  troca-pela-tela:
+    name: Troca pela tela (login salvo, baixa e troca)
+    if: ${{ inputs.troca_pela_tela }}
+    runs-on: windows-latest
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: read
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: O instalado se troca sozinho pelo publicado
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXECUCAO: ${{ inputs.troca_pela_tela }}
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $base = (New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/tela").FullName
+          $raiz = (New-Item -ItemType Directory -Force (Join-Path $base "raiz")).FullName
+          $instalado = (New-Item -ItemType Directory -Force (Join-Path $base "Area de Trabalho")).FullName
+          $exe = Join-Path $instalado "GeradorLazerSport.exe"
+          $registro = Join-Path $raiz "logs/gerador.log"
+          $baixados = Join-Path $raiz "downloads/atualizacao"
+          $tela = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $falhas = @()
+
+          function Fotografar($nome) {
+            try {
+              $bmp = New-Object System.Drawing.Bitmap $tela.Width, $tela.Height
+              $g = [System.Drawing.Graphics]::FromImage($bmp)
+              $g.CopyFromScreen($tela.Location, [System.Drawing.Point]::Empty, $tela.Size)
+              $bmp.Save((Join-Path $base "$nome.jpg"), [System.Drawing.Imaging.ImageFormat]::Jpeg)
+              $g.Dispose(); $bmp.Dispose()
+            } catch { "Nao consegui fotografar a tela: $_" }
+          }
+          function Mostrar-Foto($nome) {
+            $arq = Join-Path $base "$nome.jpg"
+            if (-not (Test-Path $arq)) { return }
+            $b64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes($arq))
+            "=====FOTO $nome INICIO====="
+            for ($i = 0; $i -lt $b64.Length; $i += 4000) { $b64.Substring($i, [Math]::Min(4000, $b64.Length - $i)) }
+            "=====FOTO $nome FIM====="
+          }
+          function Registro { if (Test-Path $registro) { Get-Content $registro -Raw -Encoding utf8 } else { "" } }
+          function Geradores {
+            Get-Process GeradorLazerSport -ErrorAction SilentlyContinue | ForEach-Object {
+              $versao = ""; try { $versao = $_.MainModule.FileVersionInfo.ProductVersion } catch {}
+              [pscustomobject]@{ Pid = $_.Id; Aberto = $_.StartTime.ToString("HH:mm:ss"); Janela = $_.MainWindowTitle; Versao = $versao }
+            }
+          }
+
+          "::group::O programa instalado e o publicado"
+          gh run download $env:EXECUCAO --repo $env:GITHUB_REPOSITORY --name GeradorLazerSport --dir (Join-Path $base "baixado")
+          if ($LASTEXITCODE -ne 0) { throw "nao consegui pegar o .exe da execucao $env:EXECUCAO" }
+          $origem = Get-ChildItem (Join-Path $base "baixado") -Recurse -Filter GeradorLazerSport.exe | Select-Object -First 1
+          if (-not $origem) { throw "a execucao $env:EXECUCAO nao guardou o GeradorLazerSport.exe" }
+          Copy-Item $origem.FullName $exe
+          $antes = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
+          $versaoAntiga = (Get-Item $exe).VersionInfo.ProductVersion
+          "Instalado: versao $versaoAntiga, SHA-256 $antes"
+          $rel = gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/app" | ConvertFrom-Json
+          $anexo = $rel.assets | Where-Object { $_.name -eq "GeradorLazerSport.exe" }
+          $shaNovo = "$($anexo.digest)" -replace '^sha256:', ''
+          $versaoNova = [regex]::Match("$($rel.name)", '\d+\.\d+\.\d+').Value
+          "Publicado: versao $versaoNova, $($anexo.size) bytes, SHA-256 $shaNovo"
+          if (-not $versaoNova -or $shaNovo.Length -ne 64) { throw "nao li a versao publicada" }
+          if ($antes -eq $shaNovo) { throw "o instalado ja e o publicado: escolha a execucao de uma versao anterior" }
+          "::endgroup::"
+
+          "::group::O site de mentira e o login salvo"
+          $portaEm = Join-Path $base "porta.txt"; $pedidos = Join-Path $base "pedidos.log"
+          $site = Start-Process python -PassThru -WindowStyle Hidden -ArgumentList @(
+            "tests/real/site_de_mentira.py", "--porta-em", $portaEm, "--registro", $pedidos, "--release", "$($env:GITHUB_REPOSITORY):app")
+          $porta = ""
+          $fim = (Get-Date).AddSeconds(60)
+          while (-not $porta -and -not $site.HasExited -and (Get-Date) -lt $fim) {
+            Start-Sleep -Milliseconds 300
+            if (Test-Path $portaEm) { $porta = "$(Get-Content $portaEm -Raw)".Trim() }
+          }
+          if (-not $porta) { throw "o site de mentira nao subiu" }
+          $conf = @{ site = "http://127.0.0.1:$porta"; usuario = "teste"; token = "token-de-teste" } | ConvertTo-Json
+          [IO.File]::WriteAllText((Join-Path $raiz "config.json"), $conf)
+          "Site de mentira na porta $porta; login salvo em $raiz"
+          "::endgroup::"
+
+          "::group::Abrindo o instalado, sem opcao nenhuma (como no atalho)"
+          $env:LSGERADOR_RAIZ = $raiz
+          $marca = [string][char]0x2716
+          $inicio = Get-Date
+          Start-Process -FilePath $exe | Out-Null
+          $estado = "nada"; $viuAviso = $false
+          $fim = $inicio.AddSeconds(300)
+          while ((Get-Date) -lt $fim) {
+            Start-Sleep -Milliseconds 500
+            $t = "$(Registro)"
+            if (-not $viuAviso -and $t -match "Saiu a vers") { $viuAviso = $true; Fotografar "baixando" }
+            if ($t -match "Gerador atualizado: da vers") { $estado = "trocou"; break }
+            if ($t -match "$marca .*(vers|trocar)") { $estado = "erro"; break }
+          }
+          "Estado depois de {0:N0} s: {1}" -f ((Get-Date) - $inicio).TotalSeconds, $estado
+          Start-Sleep -Seconds 6
+          Fotografar "logo-depois"
+          Start-Sleep -Seconds 30   # o antigo fecha, o novo apaga o que sobrou
+          Fotografar "assentado"
+          "::endgroup::"
+
+          "::group::Como ficou"
+          "Programas abertos:"; Geradores | Format-Table -AutoSize | Out-String -Width 200
+          "Ao lado do programa:"; Get-ChildItem $instalado | ForEach-Object { "  {0}  ({1} bytes)" -f $_.Name, $_.Length }
+          "Pasta do download:"; Get-ChildItem $baixados -ErrorAction SilentlyContinue | ForEach-Object { "  {0}  ({1} bytes)" -f $_.Name, $_.Length }
+          if (Test-Path (Join-Path $baixados "pronto.json")) { Get-Content (Join-Path $baixados "pronto.json") -Raw -Encoding utf8 }
+          "::endgroup::"
+          "::group::Registro do programa"
+          Registro
+          "::endgroup::"
+          "::group::Pedidos ao site de mentira"
+          Get-Content $pedidos -Encoding utf8 -ErrorAction SilentlyContinue
+          "::endgroup::"
+
+          if ($estado -ne "trocou") { $falhas += "a troca nao aconteceu (estado: $estado)" }
+          if ((Get-FileHash $exe -Algorithm SHA256).Hash.ToLower() -ne $shaNovo) { $falhas += "o programa no lugar nao e o publicado" }
+          $abertos = @(Geradores)
+          if (-not $abertos) { $falhas += "nenhum Gerador ficou aberto" }
+          elseif (-not ($abertos | Where-Object { $_.Janela })) { $falhas += "o Gerador ficou aberto sem janela" }
+          elseif ($abertos | Where-Object { $_.Versao -and $_.Versao -notlike "$versaoNova*" }) { $falhas += "ficou aberto um Gerador que nao e o $versaoNova" }
+          $restos = @(Get-ChildItem $instalado | Where-Object { $_.Name -ne "GeradorLazerSport.exe" } | ForEach-Object { $_.Name })
+          if ($restos) { $falhas += "sobrou ao lado do programa: $($restos -join ', ')" }
+          $sobras = @(Get-ChildItem $baixados -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
+          if ($sobras) { $falhas += "o download ja instalado nao foi apagado: $($sobras -join ', ')" }
+
+          "::group::Fotos da tela"
+          Mostrar-Foto "baixando"; Mostrar-Foto "logo-depois"; Mostrar-Foto "assentado"
+          "::endgroup::"
+
+          Get-Process GeradorLazerSport -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          Get-Process msedge, msedgewebview2 -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          try { $site.Kill($true) } catch {}
+          if ($falhas) { throw ($falhas -join "; ") }
+          "A troca pela tela funcionou: o $versaoAntiga abriu, baixou o $versaoNova, trocou e reabriu sozinho."
