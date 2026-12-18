@@ -431,9 +431,10 @@ class TestTrocarEAbrir(CasoAtualizar):
         """Sem dublê: o 'programa novo' é um script executável que dá o sinal e continua rodando."""
         novo = atualizar.pasta_de(self.pastas) / atualizar.nome_do_arquivo(NOVA)
         novo.parent.mkdir(parents=True, exist_ok=True)
-        novo.write_text('#!/bin/sh\nfor a in "$@"; do case "$a" in --sinal-de-vida=*) echo ok > "${a#*=}";; esac; done\n'
-                        'echo "$PYINSTALLER_RESET_ENVIRONMENT $*" > "$(dirname "$0")/abriu.txt"\nsleep 2\n',
-                        encoding="utf-8")
+        # o recado é escrito ANTES do sinal: quem espera o sinal já encontra o recado pronto
+        novo.write_text('#!/bin/sh\necho "$PYINSTALLER_RESET_ENVIRONMENT $*" > "$(dirname "$0")/abriu.txt"\n'
+                        'for a in "$@"; do case "$a" in --sinal-de-vida=*) echo ok > "${a#*=}";; esac; done\n'
+                        'sleep 2\n', encoding="utf-8")
         novo.chmod(novo.stat().st_mode | stat.S_IXUSR)
         self.exe.chmod(self.exe.stat().st_mode | stat.S_IXUSR)
         abertos = []
