@@ -70,6 +70,7 @@
     <div class="pulso"><img src="img/icone-256.png" alt=""></div>
     <p class="abrindo-nome">Gerador <span>Lazer &amp; Sport</span></p>
     <p class="abrindo-texto">Conectando…</p>
+    <p class="abrindo-nota" id="abrindo-nota" hidden></p>
   </div>
 </section>
 
@@ -212,7 +213,7 @@
           <details class="avancado" id="avancado">
             <summary><svg><use href="#i-ajustes"/></svg>Opções avançadas<svg class="seta"><use href="#i-seta-baixo"/></svg></summary>
             <div class="linha-opcao">
-              <span class="opcao-texto"><b>Chave única desta máquina</b><small>Recompila o motor só para ela. Mais seguro, bem mais demorado.</small></span>
+              <span class="opcao-texto"><b>Chave única desta máquina</b><small id="unica-info">Recompila o motor só para ela. Mais seguro, bem mais demorado.</small></span>
               <label class="chave"><input type="checkbox" id="g-unica"><i></i></label>
             </div>
             <div class="linha-opcao" id="linha-semtrava">
@@ -389,7 +390,7 @@
 
         <div class="cartao vidro">
           <div class="cartao-topo"><span class="cartao-ico"><svg><use href="#i-escudo"/></svg></span>
-            <div><h3>Chaves de criptografia</h3><p>Cada máquina sai com uma destas chaves. A primeira o Gerador prepara sozinho; aqui dá para adiantar as outras.</p></div></div>
+            <div><h3>Chaves de criptografia</h3><p>Cada máquina sai com uma destas chaves. O Gerador prepara sozinho a que precisar; aqui dá para adiantar as outras.</p></div></div>
           <div class="pool" id="pc-pool"></div>
           <div class="cartao-botoes">
             <button class="btn btn-fantasma" id="pc-compilar"><svg><use href="#i-escudo"/></svg>Completar as marcadas</button>

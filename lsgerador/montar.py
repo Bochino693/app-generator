@@ -139,7 +139,8 @@ def ler_historico(pastas, limite=500):
 
 class Montador:
     def __init__(self, site, ferramentas, pastas, config, log=print, progresso=None, cancelar=None,
-                 godot_cmd=None, compilar_fn=None, trava_fonte=None, passo=None, quiosque_fn=None):
+                 godot_cmd=None, compilar_fn=None, trava_fonte=None, passo=None, quiosque_fn=None,
+                 motores=None):
         self.site = site
         self.fer = ferramentas
         self.p = pastas
@@ -149,6 +150,10 @@ class Montador:
         self.cancelar = cancelar
         self._godot_cmd = godot_cmd  # testes: um "Godot" de mentira
         self._compilar_fn = compilar_fn or compilar_template  # testes: compilação de mentira
+        # o MOTOR PRONTO (motores.py): baixa o motor já compilado e só troca a chave. None = este PC
+        # compila (é o que os testes de compilação usam; o programa de verdade passa o módulo).
+        self._motores = motores
+        self._prontos = {}  # (motor, plataforma) -> arquivo do motor pronto, ou None (já perguntado)
         self._quiosque_fn = quiosque_fn or quiosque.aplicar   # testes: ferramentas do Android de mentira
         self._trava_fonte = trava_fonte  # evita baixar o mesmo código ao mesmo tempo que a sincronização
         self._passo = passo  # a tela acompanha: "pc", "cripto", "serial", "codigo", "montar", "conferir"
@@ -177,6 +182,32 @@ class Montador:
         return [(chave, digital) for (_, chave, digital) in pool_de(mestra, self._tamanho_pool())
                 if self.fer.tem_template(motor, plataforma, digital)]
 
+    def _motor_pronto(self, motor: str, plataforma: str):
+        """O motor pronto desta combinação neste PC (baixa na 1ª vez), ou None se o caminho é compilar."""
+        if self._motores is None:
+            return None
+        par = (motor, plataforma)
+        if par not in self._prontos:
+            self._prontos[par] = self._motores.garantir(self.fer, motor, plataforma, site=self.site)
+        return self._prontos[par]
+
+    def _instalar_motor(self, motor: str, plataforma: str, chave: str, rapido: str, demorado: str):
+        """Deixa neste PC o motor criptografado com `chave`.
+
+        Com o motor pronto é trocar a chave nele (segundos; a tela mostra `rapido`). Sem ele --
+        ou se ele não serviu -- compila o Godot aqui (a tela mostra `demorado`)."""
+        pronto = self._motor_pronto(motor, plataforma)
+        if pronto is not None:
+            self._etapa(rapido, "cripto")
+            try:
+                self._motores.instalar(self.fer, motor, plataforma, chave, pronto)
+                return
+            except ErroGerador as exc:
+                self.log(f"O motor pronto não serviu ({exc}) Vou compilar neste PC.")
+                self._prontos[(motor, plataforma)] = None
+        self._etapa(demorado, "cripto")
+        self._compilar_fn(self.fer, motor, plataforma, chave)
+
     def _resolver_cripto(self, mestra: str, serial: str, pedido, motor: str, plataforma: str):
         """Depois do serial: escolhe a chave do build e garante o template dela.
 
@@ -185,8 +216,19 @@ class Montador:
             chave = chave_do_serial(mestra, serial)
             digital = digital_da_chave(chave)
             if not self.fer.tem_template(motor, plataforma, digital):
-                self._etapa("Compilando o motor com a chave única desta máquina (pode demorar)", "cripto")
-                self._compilar_fn(self.fer, motor, plataforma, chave)
+                self._instalar_motor(motor, plataforma, chave,
+                                     "Preparando o motor com a chave só desta máquina",
+                                     "Compilando o motor com a chave única desta máquina (pode demorar)")
+        elif not pedido.sem_trava and self._motor_pronto(motor, plataforma) is not None:
+            # com o motor pronto cada chave custa segundos: a máquina usa a vaga DELA no pool inteiro
+            # (antes valia só o que o PC já tinha compilado -- em geral uma chave para todas)
+            tamanho = self._tamanho_pool()
+            _, chave, digital = pool_de(mestra, tamanho)[indice_pool(serial, tamanho)]
+            if not self.fer.tem_template(motor, plataforma, digital):
+                self._instalar_motor(motor, plataforma, chave,
+                                     "Preparando a chave de criptografia desta máquina",
+                                     "Compilando o motor com a chave desta máquina (alguns minutos; até 1 h se "
+                                     "este PC não tiver mais a compilação anterior)")
         else:
             pares = self._pool_compilado(mestra, motor, plataforma)
             if not pares:  # alguém apagou a pasta no meio do caminho: refaz a primeira chave
@@ -195,44 +237,48 @@ class Montador:
             chave, digital = pares[0] if pedido.sem_trava else pares[indice_pool(serial, len(pares))]
         template = self.fer.template_por_digital(motor, plataforma, digital)
         if not template.exists():
-            raise ErroGerador("O motor criptografado não ficou onde devia depois de compilar. "
+            raise ErroGerador("O motor criptografado não ficou onde devia depois de preparar. "
                               "Tente de novo; se repetir, mande o log da pasta “logs”.")
         # O motor guardado carrega mesmo a chave desta máquina? Com outra chave o jogo montado não abre.
         if motor_tem_a_chave(template, chave) is False:
-            self._etapa("O motor guardado neste PC para esta máquina está com outra chave: compilando de novo "
-                        "(alguns minutos; até 1 h se este PC não tiver mais a compilação anterior)", "cripto")
-            self._compilar_fn(self.fer, motor, plataforma, chave)
+            self._instalar_motor(motor, plataforma, chave,
+                                 "O motor guardado neste PC para esta máquina está com outra chave: refazendo",
+                                 "O motor guardado neste PC para esta máquina está com outra chave: compilando de "
+                                 "novo (alguns minutos; até 1 h se este PC não tiver mais a compilação anterior)")
             if motor_tem_a_chave(template, chave) is not True:
                 raise ErroGerador("O motor criptografado deste PC não ficou com a chave desta máquina nem depois "
-                                  "de compilar de novo (o jogo não abriria). Nada foi gerado. Mande o log da "
+                                  "de refeito (o jogo não abriria). Nada foi gerado. Mande o log da "
                                   "pasta “logs”.")
         # E é o motor BLINDADO? O de antes lia um "override.cfg" ao lado do jogo, que tirava a trava.
         if motor_blindado(template) is False:
-            self._etapa("Atualizando a proteção do motor guardado neste PC (compila de novo: alguns minutos; "
-                        "até 1 h se este PC não tiver mais a compilação anterior)", "cripto")
-            self._compilar_fn(self.fer, motor, plataforma, chave)
+            self._instalar_motor(motor, plataforma, chave,
+                                 "Atualizando a proteção do motor guardado neste PC",
+                                 "Atualizando a proteção do motor guardado neste PC (compila de novo: alguns "
+                                 "minutos; até 1 h se este PC não tiver mais a compilação anterior)")
             if motor_blindado(template) is not True:
-                raise ErroGerador("O motor criptografado deste PC não ficou blindado nem depois de compilar de "
-                                  "novo (um “override.cfg” ao lado do jogo tiraria a trava). Nada foi gerado. "
+                raise ErroGerador("O motor criptografado deste PC não ficou blindado nem depois de refeito "
+                                  "(um “override.cfg” ao lado do jogo tiraria a trava). Nada foi gerado. "
                                   "Mande o log da pasta “logs”.")
         return chave, digital, template
 
     def _garantir_pool(self, mestra: str, motor: str, plataforma: str):
-        """Sem nenhuma chave do pool compilada neste PC: compila a PRIMEIRA aqui mesmo.
+        """Sem nenhuma chave do pool neste PC: prepara a PRIMEIRA aqui mesmo -- antes do serial.
 
         Acontece na primeira montagem de cada motor (ou quando a chave do site
-        muda). Demora, mas é uma vez só -- e a pessoa não precisa ir a outra
-        tela nem entender o que é "pool". As outras chaves do pool entram
-        depois, em “Este PC”, e aí cada uma leva poucos minutos.
+        muda). Com o MOTOR PRONTO é um download (uma vez) e uma troca de chave.
+        Sem ele o Godot é compilado neste PC: demora, mas é uma vez só. Nos dois
+        casos a pessoa não precisa ir a outra tela nem entender o que é "pool".
         """
+        self._motor_pronto(motor, plataforma)  # baixa agora: depois do serial não pode faltar internet
         if self._pool_compilado(mestra, motor, plataforma):
             return
         alvo = "Android" if plataforma == "android" else "Windows"
-        self._etapa(f"Preparando a criptografia do Godot {motor} para {alvo} "
-                    "(só na primeira vez neste PC — pode levar de 30 min a 1 h)", "cripto")
-        self._compilar_fn(self.fer, motor, plataforma, chave_pool(mestra, 0))
+        self._instalar_motor(motor, plataforma, chave_pool(mestra, 0),
+                             f"Preparando a criptografia do Godot {motor} para {alvo}",
+                             f"Preparando a criptografia do Godot {motor} para {alvo} "
+                             "(só na primeira vez neste PC — pode levar de 30 min a 1 h)")
         if not self._pool_compilado(mestra, motor, plataforma):
-            raise ErroGerador(f"Compilei o motor do Godot {motor} mas ele não apareceu na pasta de templates. "
+            raise ErroGerador(f"Preparei o motor do Godot {motor} mas ele não apareceu na pasta de templates. "
                               "Tente de novo; se repetir, mande o log da pasta “logs”.")
 
     def montar(self, pedido: Pedido) -> Resultado:
@@ -278,6 +324,8 @@ class Montador:
             # uma máquina criada à toa no site.
             if pedido.modo_chave != "unica" or pedido.sem_trava:
                 self._garantir_pool(mestra, motor, plataforma)
+            else:  # chave única: ela só existe depois do serial, mas o motor pronto já pode vir
+                self._motor_pronto(motor, plataforma)
         else:
             template_oficial = self.fer.template_oficial(motor, plataforma)
             if template_oficial is None:

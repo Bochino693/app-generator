@@ -81,6 +81,7 @@ class Servidor:
         self.ao_medir_tela = None         # a janela confere se a tela coube nela
         self.ultimo_contato = time.monotonic()
         self.teve_tela = False
+        self.pulso = 10.0                 # de quanto em quanto tempo o canal ao vivo dá sinal de vida, parado
         self._http = _ServidorHttp(("127.0.0.1", porta), self._fabrica())
         self._http.daemon_threads = True
         self._http.avisar = nucleo.log
@@ -398,9 +399,10 @@ class Servidor:
                     self.wfile.flush()
                     while True:
                         try:
-                            tipo, dados = fila.get(timeout=10)
+                            tipo, dados = fila.get(timeout=servidor.pulso)
                         except queue.Empty:
-                            self.wfile.write(b": ping\n\n")
+                            # sinal de vida: a tela sabe que o canal está de pé (sem ele, ela pergunta sozinha)
+                            self.wfile.write(b"event: pulso\ndata: {}\n\n")
                             self.wfile.flush()
                             continue
                         corpo = json.dumps(dados if dados is not None else {}, ensure_ascii=False)

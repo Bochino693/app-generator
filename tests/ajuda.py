@@ -45,6 +45,34 @@ def instalar_template_falso(fer, motor, plataforma, digital, chave="", blindado=
     return tpl
 
 
+def publicar_motor_pronto(caso, fer, motor, plataforma, blindado=True, guardar=True, limpar=True) -> dict:
+    """Faz de conta que o programa saiu com um MOTOR PRONTO de (motor, plataforma) -- vale até o teste acabar.
+
+    `guardar`: o arquivo já está baixado neste PC (nenhum teste vai à internet por causa dele).
+    `limpar`: as outras combinações ficam SEM motor pronto. Devolve a ficha ({"arquivo", "sha256", "tamanho", "dados"})."""
+    import hashlib
+    from unittest import mock
+
+    import pacotes
+    from lsgerador import motores
+    if plataforma == "android":
+        caminho = caso.tmp / f"pronto-{motor}.apk"
+        pacotes.modelo_apk(caminho, motores.CHAVE_DE_LUGAR, blindado=blindado)
+        dados = caminho.read_bytes()
+    else:
+        dados = pacotes.motor_falso(motores.CHAVE_DE_LUGAR, blindado=blindado)
+    sha = hashlib.sha256(dados).hexdigest()
+    info = {"arquivo": motores.nome_publicado(motor, plataforma, sha), "sha256": sha, "tamanho": len(dados)}
+    remendo = mock.patch.dict(motores.PRONTOS, {(motor, plataforma): info}, clear=limpar)
+    remendo.start()
+    caso.addCleanup(remendo.stop)
+    if guardar:
+        guardado = fer.base / "motores" / info["arquivo"]
+        guardado.parent.mkdir(parents=True, exist_ok=True)
+        guardado.write_bytes(dados)
+    return {**info, "dados": dados}
+
+
 def chave_do_build(mestra, serial, tamanho=8, modo="pool"):
     """A chave que o Montador deve usar para este serial (com o pool TODO instalado)."""
     if modo == "unica":

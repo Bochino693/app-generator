@@ -306,10 +306,11 @@ class NucleoDemo(Nucleo):
             if cripto:
                 self._passo("cripto")
                 if not self._pool_demo.get(chave_pool):
-                    etapa = (f"Preparando a criptografia do Godot {v['motor']} "
-                             "(só na primeira vez neste PC)")
+                    pronto = self._tem_motor_pronto(*chave_pool)   # como no Gerador de verdade: baixa, não compila
+                    etapa = (f"Baixando o motor do Godot {v['motor']} (uma vez só)" if pronto else
+                             f"Preparando a criptografia do Godot {v['motor']} (só na primeira vez neste PC)")
                     self.log("── " + etapa)
-                    for i in range(0, 101, 2):
+                    for i in range(0, 101, 5 if pronto else 2):
                         self.progresso(etapa, i, 100)
                         self._dormir(0.09)
                     self._pool_demo[chave_pool] = 1
@@ -394,7 +395,7 @@ class NucleoDemo(Nucleo):
                     self.mudou()
             return {"feitos": [f"Godot {m} — {rotulo_plataforma(p)}" for m, p in pedidas]}
 
-        return self._iniciar_tarefa("compilar", "Compilando as chaves de criptografia", _tarefa)
+        return self._iniciar_tarefa("compilar", "Preparando as chaves de criptografia", _tarefa)
 
     def historico(self):
         linhas = []

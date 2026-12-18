@@ -283,13 +283,17 @@ class Ferramentas:
         rodar([self.sdkmanager(), f"--sdk_root={self.sdk}", "--licenses"], env=self.env(),
               saida=None, cancelar=self.cancelar, timeout=600, entrada="y\n" * 40)
         self.log(f"Instalando no Android SDK: {', '.join(faltando)} (pode demorar)...")
-        ultimo = {"t": ""}
+        etapa = "Instalando o Android SDK (" + ", ".join(nome_do_pacote(p) for p in faltando) + ")"
+        if self.progresso:
+            self.progresso(etapa, 0, 0)
 
         def _saida(linha):
-            # o sdkmanager imprime barra de progresso sem parar: filtra
-            if "%" in linha and len(linha) < 120:
-                if linha[:20] != ultimo["t"]:
-                    ultimo["t"] = linha[:20]
+            # o sdkmanager redesenha uma barra ("[===   ] 25% Downloading ...") sem parar: ela vira a
+            # barra da tela, em vez de encher o registro
+            porcento = porcento_do_sdkmanager(linha)
+            if porcento is not None:
+                if self.progresso:
+                    self.progresso(etapa, porcento, 100)
                 return
             self.log(linha)
 
@@ -401,6 +405,24 @@ class Ferramentas:
         shutil.copy2(origem, tmp)
         os.replace(tmp, destino)
         self.log(f"Template criptografado instalado ({digital}): {destino}")
+
+
+_PORCENTO = re.compile(r"^\s*\[[=\s]*\]\s*(\d{1,3})%")
+_NOMES_DO_SDK = {"platform-tools": "ferramentas da plataforma", "build-tools": "ferramentas de montagem",
+                 "platforms": "plataforma", "ndk": "NDK, ~1 GB"}
+
+
+def porcento_do_sdkmanager(linha: str) -> int | None:
+    """O avanço que o sdkmanager desenha ("[=====      ] 25% Downloading x.zip"), ou None se a linha é outra coisa."""
+    achou = _PORCENTO.match(linha or "")
+    if not achou:
+        return None
+    return max(0, min(100, int(achou.group(1))))
+
+
+def nome_do_pacote(pacote: str) -> str:
+    """Um nome de gente para um pacote do Android SDK ("ndk;23.2.8568313" -> "NDK, ~1 GB")."""
+    return _NOMES_DO_SDK.get(pacote.split(";")[0], pacote.split(";")[0])
 
 
 def versoes_gradle(texto: str) -> dict:

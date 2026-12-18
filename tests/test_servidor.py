@@ -684,6 +684,26 @@ class TestEventos(CasoServidor):
         self.nucleo.filas[0].put(("progresso", None))
         self.assertEqual(self._ler_evento(resposta), ["event: progresso", "data: {}"])
 
+    def test_parado_o_canal_da_sinal_de_vida(self):
+        """Sem o "pulso" a tela não sabe se o canal está de pé ou se alguém segura a conexão no caminho."""
+        self.servidor.pulso = 0.15
+        con, resposta = self._abrir()
+        self._ler_evento(resposta)
+        self._ler_evento(resposta)
+        self.assertEqual(self._ler_evento(resposta), ["event: pulso", "data: {}"])
+        self.assertEqual(self._ler_evento(resposta), ["event: pulso", "data: {}"])
+        self.nucleo.filas[0].put(("estado", None))               # e o que acontecer continua chegando
+        self.assertEqual(self._ler_evento(resposta), ["event: estado", "data: {}"])
+
+    def test_a_tela_tem_o_plano_b_do_canal(self):
+        _, script = self.pedir("GET", "/app.js")
+        texto = script.decode("utf-8")
+        self.assertIn('ouvir("pulso"', texto)
+        self.assertIn("canalVivo()", texto)
+        self.assertIn("setInterval(", texto)
+        _, pagina = self.pedir("GET", "/index.html")
+        self.assertIn('id="abrindo-nota"', pagina.decode("utf-8"))
+
     def test_quando_a_tela_fecha_o_ouvinte_sai(self):
         con, resposta = self._abrir()
         self._ler_evento(resposta)

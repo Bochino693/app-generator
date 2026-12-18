@@ -108,6 +108,22 @@ class TestSite(unittest.TestCase):
         self.assertEqual(self.pedidos[0].full_url, "https://exemplo.test/api/v1/gerador/eu/")
         self.assertEqual(self.pedidos[1].full_url, "https://exemplo.test/api/v1/gerador/eu/?atualizar=1")
 
+    def test_o_link_do_motor_pronto_e_pedido_pelo_nome_do_arquivo(self):
+        resposta = {"arquivo": "motor-3.6-android-0123456789ab.apk", "url": "https://objetos.exemplo.test/x"}
+        site = self._site([resposta], token="t")
+        self.assertEqual(site.motor("motor-3.6-android-0123456789ab.apk"), resposta)
+        pedido = self.pedidos[0]
+        self.assertEqual(pedido.full_url,
+                         "https://exemplo.test/api/v1/gerador/motor/?arquivo=motor-3.6-android-0123456789ab.apk")
+        self.assertEqual(pedido.get_method(), "GET")
+        self.assertEqual(pedido.get_header("Authorization"), "Token t")
+
+    def test_site_que_nao_conhece_o_motor_responde_404(self):
+        nao_tem = urllib.error.HTTPError("u", 404, "x", {}, io.BytesIO(b"{}"))
+        with self.assertRaises(ErroSite) as ctx:
+            self._site([nao_tem], token="t").motor("motor-3.6-android-0123456789ab.apk")
+        self.assertEqual(ctx.exception.status, 404)
+
     def test_buscar_vai_na_query(self):
         site = self._site([{"serial": "X"}], token="t")
         site.buscar_licenca(" 0007 ")

@@ -139,6 +139,13 @@ class Site:
         {"versao", "arquivo", "tamanho", "sha256", "url", "publicado_em"}."""
         return self._req("GET", "gerador/app/")
 
+    def motor(self, arquivo: str) -> dict:
+        """Um link temporário de um MOTOR PRONTO (motores.py): {"arquivo", "url", "tamanho", "sha256"}.
+
+        Vale também com o repositório do Gerador privado. Site que ainda não conhece o pedido
+        responde 404: quem chama cai no endereço público."""
+        return self._req("GET", "gerador/motor/", params={"arquivo": arquivo})
+
     def chave(self) -> dict:
         return self._req("GET", "gerador/chave/")
 

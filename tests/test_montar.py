@@ -32,10 +32,12 @@ VARIANTES = {
 }
 
 
-class TestMontar(CasoComPasta):
+class CasoMontar(CasoComPasta):
+    """O palco de uma montagem: o jogo no "GitHub", o site e o Godot de mentira, e o Montador."""
+
     def preparar(self, chave_variante, com_trava=True, modo="ok", sem_template=False,
                  pool_de_outra_chave=False, modo_chave="pool", com_presets=True, preset=None,
-                 mexer=None):
+                 mexer=None, motores=None):
         v = dict(VARIANTES[chave_variante])
         self.v = v
         self.modo_chave = modo_chave
@@ -67,8 +69,11 @@ class TestMontar(CasoComPasta):
         ambiente = mock.patch.dict(os.environ, {"GODOT_FALSO_MODO": modo, "GODOT_FALSO_ESPIAO": str(self.espiao)})
         ambiente.start()
         self.addCleanup(ambiente.stop)
+        self.etapas = []
         self.montador = Montador(self.site, self.fer, self.pastas, self.conf, log=self.log,
-                                 godot_cmd=[sys.executable, str(GODOT_FALSO)], compilar_fn=self._compilar_falso)
+                                 progresso=lambda etapa, feito, total: self.etapas.append(etapa),
+                                 godot_cmd=[sys.executable, str(GODOT_FALSO)], compilar_fn=self._compilar_falso,
+                                 motores=motores)
 
     def _compilar_falso(self, fer, motor, plataforma, chave):
         """Faz o papel de compilar_template: instala um template de mentira com a digital da chave."""
@@ -110,6 +115,8 @@ class TestMontar(CasoComPasta):
                 for chave in proibidas:
                     self.assertNotIn(chave.encode(), dados, f"a chave ficou em {nome}")
 
+
+class TestMontar(CasoMontar):
     # ------------------------------------------------------------ os 4 tipos
     def _montar_e_conferir(self, chave_variante, extensao):
         self.preparar(chave_variante)

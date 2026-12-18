@@ -30,20 +30,29 @@ let diag = { dados: null, assinatura: "", jogo: "", pedindo: false, marca: "", m
 let avisouPronta = false;
 
 // ------------------------------------------------------------------ falar com o programa
-async function pedir(metodo, caminho, dados) {
+// `limite` (ms): desiste do pedido se o programa não responder nesse tempo (0 = espera o que for).
+async function pedir(metodo, caminho, dados, limite = 0) {
   const opcoes = { method: metodo, headers: {}, cache: "no-store" };
   if (metodo === "POST") {
     opcoes.headers["Content-Type"] = "application/json";
     opcoes.body = JSON.stringify(dados || {});
+  }
+  let relogio = null;
+  if (limite) {
+    const corte = new AbortController();
+    opcoes.signal = corte.signal;
+    relogio = setTimeout(() => corte.abort(), limite);
   }
   try {
     const r = await fetch(caminho, opcoes);
     return await r.json();
   } catch (e) {
     return { ok: false, erro: "O programa não respondeu. Feche e abra o Gerador de novo." };
+  } finally {
+    clearTimeout(relogio);
   }
 }
-const GET = (c) => pedir("GET", c);
+const GET = (c, limite) => pedir("GET", c, undefined, limite);
 const POST = (c, d) => pedir("POST", c, d);
 
 // ------------------------------------------------------------------ avisos, diálogo, copiar
@@ -98,12 +107,27 @@ async function copiar(texto, mensagem = "Copiado.") {
 
 // ------------------------------------------------------------------ estado
 let pedidoEstado = null;
+let estadoNoAr = false;     // há um pedido de estado esperando resposta
+let estadoDeNovo = false;   // algo mudou enquanto ele esperava: pede mais uma vez quando voltar
+let semResposta = 0;        // pedidos de estado seguidos que o programa não respondeu
+let fimVisto = null;        // nº do último fim de tarefa já mostrado (null = ainda não li o estado)
+const abriuEm = Date.now();
 function carregarEstado() {
+  // um pedido de cada vez: dois no ar podiam voltar fora de ordem (o retrato velho por cima do novo)
+  if (estadoNoAr) { estadoDeNovo = true; return; }
   clearTimeout(pedidoEstado);
   pedidoEstado = setTimeout(async () => {
-    const novo = await GET("/api/estado");
-    if (!novo || novo.fase === undefined) return;
+    estadoNoAr = true;
+    estadoDeNovo = false;
+    const novo = await GET("/api/estado", 12000);
+    estadoNoAr = false;
+    if (estadoDeNovo) carregarEstado();
+    if (!novo || novo.fase === undefined) { semResposta++; pintarAbertura(); return; }
+    semResposta = 0;
     E = novo;
+    // o fim de uma tarefa chega pelo canal de eventos; se o canal falhou bem na hora, chega por aqui
+    if (fimVisto === null) fimVisto = E.fim ? E.fim.n : 0;   // ao abrir: o que já acabou não é novidade
+    else if (E.fim && E.fim.n > fimVisto && !E.tarefa) aoTerminar(E.fim);
     desenhar();
     if (!avisouPronta) {
       avisouPronta = true;
@@ -120,9 +144,33 @@ function carregarEstado() {
   }, 40);
 }
 
+// A tela de abertura nunca fica muda: diz o que está esperando e avisa se o programa não responde.
+function pintarAbertura() {
+  const nota = $("#abrindo-nota");
+  const segundos = (Date.now() - abriuEm) / 1000;
+  let texto = "";
+  if (semResposta >= 3) texto = "O programa não está respondendo. Feche o Gerador e abra de novo.";
+  else if (E && E.fase === "abrindo" && segundos > 6)
+    texto = "Conferindo o seu login no site. Se o site estava parado, a primeira resposta leva até um minuto.";
+  nota.hidden = !texto;
+  nota.textContent = texto;
+  nota.classList.toggle("ruim", semResposta >= 3);
+  // (trocando de versão o programa antigo fecha mesmo: aí não é defeito)
+  const trocando = !!E && ["aplicando", "reabrindo"].includes(E.atualizacao?.fase);
+  if (semResposta >= 3 && E && E.fase !== "abrindo" && !trocando) toastUmaVez("O programa parou de responder. Feche o Gerador e abra de novo.");
+}
+let avisouSemResposta = false;
+function toastUmaVez(texto) {
+  if (avisouSemResposta) return;
+  avisouSemResposta = true;
+  toast(texto, "ruim");
+}
+
 function desenhar() {
   document.body.className = `fase-${E.fase}`;
   document.title = E.app.nome;
+  avisouSemResposta = false;
+  pintarAbertura();
   if (E.fase === "login") desenharLogin();
   if (E.fase === "app") desenharApp();
   desenharTroca();
@@ -583,16 +631,24 @@ function atualizarOpcoes() {
   const cripto = $("#g-cripto").checked;
   const unica = $("#g-unica").checked;
   const info = $("#cripto-info");
+  const pronto = !!(v && v.motor_pronto);   // há motor pronto para baixar: nada de compilar neste PC
   $("#g-cripto").closest(".linha-opcao").classList.toggle("desligada", !cripto);
   if (!cripto) {
     info.className = "atencao"; info.textContent = "Desligada: o código do jogo fica legível. Só em emergência.";
   } else if (unica) {
-    info.className = "info"; info.textContent = "Chave única: o motor é recompilado só para esta máquina.";
+    info.className = "info"; info.textContent = pronto
+      ? "Chave única: o motor sai com uma chave só desta máquina."
+      : "Chave única: o motor é recompilado só para esta máquina.";
   } else if (v && v.pool > 0) {
     info.className = "bom"; info.textContent = "Pronta neste PC. Cada máquina usa uma chave.";
   } else {
-    info.className = "info"; info.textContent = "Primeira vez deste motor: o Gerador prepara sozinho (30 a 60 min, uma vez só).";
+    info.className = "info"; info.textContent = pronto
+      ? "Primeira vez deste motor: o Gerador baixa o motor pronto (poucos minutos, uma vez só)."
+      : "Primeira vez deste motor: o Gerador prepara sozinho (30 a 60 min, uma vez só).";
   }
+  $("#unica-info").textContent = pronto
+    ? "O motor sai com uma chave só dela. O mais seguro."
+    : "Recompila o motor só para ela. Mais seguro, bem mais demorado.";
   $("#btn-gerar-texto").textContent = v ? `Gerar ${tipoDe(v)}${livre ? " sem a trava" : ""}` : "Gerar";
   $("#btn-gerar").disabled = !v;
   const jogo = jogoAtual();
@@ -684,6 +740,13 @@ function montarPedido() {
   };
 }
 
+// O aviso da primeira vez de um motor neste PC: com o motor pronto é um download; sem ele, compilar.
+function avisoPrimeiraVez(v) {
+  return v && v.motor_pronto
+    ? "\nÉ a primeira vez deste motor neste PC: antes, baixo o motor pronto (poucos minutos, uma vez só)."
+    : "\nÉ a primeira vez deste motor neste PC: antes, preparo a criptografia (30 a 60 minutos, uma vez só). Pode deixar aberto.";
+}
+
 // O "sim" de quem pediu sem a trava. Sem ele o pedido não sai -- nem no "Tentar de novo".
 function confirmarSemTrava(jogo, v, primeiraVez) {
   const tipo = v ? tipoDe(v) : "arquivo";
@@ -692,7 +755,7 @@ function confirmarSemTrava(jogo, v, primeiraVez) {
     "\nNenhuma máquina é criada e o arquivo sai com SEM-TRAVA no nome. O código continua criptografado.",
     "\nUse só para demonstração. Para máquina de cliente, cancele e gere com a trava.",
   ];
-  if (primeiraVez) linhas.push("\nÉ a primeira vez deste motor neste PC: antes, preparo a criptografia (30 a 60 minutos, uma vez só).");
+  if (primeiraVez) linhas.push(avisoPrimeiraVez(v));
   return confirmar({ titulo: "Gerar SEM a trava do serial?", texto: linhas.join("\n"), atencao: true, perigo: true,
                      sim: "Gerar sem a trava", nao: "Cancelar" });
 }
@@ -715,7 +778,7 @@ async function gerar() {
   if (!p.criptografar && !(await confirmar({
     titulo: "Gerar sem criptografia?", atencao: true, sim: "Gerar assim mesmo",
     texto: "O código do jogo fica legível para quem abrir o arquivo. Use só em emergência." }))) return;
-  if (p.criptografar && p.modo_chave === "unica" && !(await confirmar({
+  if (p.criptografar && p.modo_chave === "unica" && !v.motor_pronto && !(await confirmar({
     titulo: "Chave única desta máquina", sim: "Continuar",
     texto: "O motor do Godot será recompilado só para esta máquina. É o mais seguro, mas demora bastante." }))) return;
 
@@ -723,7 +786,7 @@ async function gerar() {
   const linhas = [];
   if (p.nova) linhas.push(`Vou criar uma máquina nova de ${jogo.titulo} em “${p.estabelecimento}” e gerar o ${tipoDe(v)}.`);
   else linhas.push(`Vou gerar de novo o ${tipoDe(v)} de ${jogo.titulo} para a máquina ${p.busca} (o serial continua o mesmo).`);
-  if (primeiraVez) linhas.push("\nÉ a primeira vez deste motor neste PC: antes, preparo a criptografia (30 a 60 minutos, uma vez só). Pode deixar aberto.");
+  if (primeiraVez) linhas.push(avisoPrimeiraVez(v));
   if (!(await confirmar({ titulo: p.nova ? "Criar a máquina e gerar?" : "Gerar de novo?", texto: linhas.join("\n"),
     sim: p.nova ? "Criar e gerar" : "Gerar" }))) return;
   enviarPedido(p);
@@ -1427,8 +1490,12 @@ $("#pc-preparar").addEventListener("click", async () => {
 $("#pc-compilar").addEventListener("click", async () => {
   const combinacoes = $$("#pc-pool input:checked").map((c) => c.value.split("|"));
   if (!combinacoes.length) return void toast("Marque pelo menos um item.", "ruim");
+  const prontos = combinacoes.every(([motor, plataforma]) =>
+    (E.pc.pool.find((p) => p.motor === motor && p.plataforma === plataforma) || {}).motor_pronto);
   if (!(await confirmar({ titulo: "Completar as chaves marcadas?", sim: "Começar",
-    texto: "A primeira chave de cada motor leva de 30 a 60 minutos; as outras, poucos minutos cada. O PC precisa ficar ligado e com internet. O que já está pronto é pulado." }))) return;
+    texto: prontos
+      ? "O Gerador baixa o motor pronto (poucos minutos, só na primeira vez) e prepara cada chave em segundos. Precisa de internet. O que já está pronto é pulado."
+      : "A primeira chave de cada motor leva de 30 a 60 minutos; as outras, poucos minutos cada. O PC precisa ficar ligado e com internet. O que já está pronto é pulado." }))) return;
   const r = await POST("/api/compilar", { combinacoes });
   if (!r.ok) toast(r.erro, "ruim");
 });
@@ -1479,6 +1546,10 @@ document.addEventListener("keydown", (e) => { if (e.key === "Escape" && $("#veu"
 
 // ------------------------------------------------------------------ o que acontece ao vivo
 function aoTerminar(fim) {
+  if (fim.n) {  // o mesmo fim pode chegar pelo canal e pelo estado: mostra uma vez
+    if (fimVisto !== null && fim.n <= fimVisto) return;
+    fimVisto = fim.n;
+  }
   if (fim.tipo === "gerar") {
     if (fim.ok) { ultimaFalha = null; vista = "pronto"; maquinas.sujo = true; }
     else if (fim.cancelado && !fim.maquina) { ultimaFalha = null; vista = "form"; toast("Cancelado."); }
@@ -1493,11 +1564,18 @@ function aoTerminar(fim) {
   carregarEstado();
 }
 
+// O canal ao vivo. O programa manda um "pulso" a cada 10 s mesmo parado: sem nenhum sinal há mais de
+// 25 s, o canal caiu ou alguém está segurando a conexão (antivírus), e a tela passa a perguntar sozinha.
+let canal = null;
+let ultimoSinal = 0;
+const canalVivo = () => !!canal && canal.readyState === 1 && Date.now() - ultimoSinal < 25000;
 function ligarEventos() {
-  const fonte = new EventSource("/api/eventos");
-  fonte.addEventListener("estado", carregarEstado);
-  fonte.addEventListener("log", (e) => novaLinhaDeLog(JSON.parse(e.data).t));
-  fonte.addEventListener("progresso", (e) => {
+  const fonte = canal = new EventSource("/api/eventos");
+  const ouvir = (tipo, fazer) => fonte.addEventListener(tipo, (e) => { ultimoSinal = Date.now(); fazer(e); });
+  ouvir("pulso", () => {});
+  ouvir("estado", carregarEstado);
+  ouvir("log", (e) => novaLinhaDeLog(JSON.parse(e.data).t));
+  ouvir("progresso", (e) => {
     const d = JSON.parse(e.data);
     const t = E?.tarefa;
     if (!t) return;
@@ -1505,8 +1583,8 @@ function ligarEventos() {
     if (t.tipo === "gerar") atualizarProgresso(t);
     if (!$("#doca").hidden) atualizarDoca(t);
   });
-  fonte.addEventListener("fim", (e) => aoTerminar(JSON.parse(e.data)));
-  fonte.addEventListener("atualizacao", (e) => {
+  ouvir("fim", (e) => aoTerminar(JSON.parse(e.data)));
+  ouvir("atualizacao", (e) => {
     const d = JSON.parse(e.data);
     if (d.falhou) return void toast(d.erro || "Não consegui trocar para a versão nova.", "ruim");
     if (!E?.atualizacao) return;
@@ -1514,6 +1592,19 @@ function ligarEventos() {
     pintarDownloadDaVersao();
   });
 }
+
+// Plano B do canal ao vivo: sem ele a tela ficaria parada no que mostrava -- "Conectando…" para sempre,
+// ou uma barra que não anda. Enquanto o programa abre, ou com o canal fora, a tela pergunta o estado
+// de tempos em tempos (e, com a gaveta de detalhes aberta, relê o que o programa escreveu).
+let voltaDoPlanoB = 0;
+setInterval(async () => {
+  if (E && E.fase !== "abrindo" && canalVivo()) return;
+  carregarEstado();
+  const logNaTela = !$("#gaveta").hidden || $("#console").offsetParent !== null;
+  if (!E || canalVivo() || !logNaTela || ++voltaDoPlanoB % 2) return;
+  const log = await GET("/api/log");
+  if (Array.isArray(log.linhas) && !canalVivo()) { logLinhas = log.linhas; pintarLog(); }
+}, 2500);
 
 // a janela pergunta antes de fechar no meio de uma montagem
 window.LS = {

@@ -92,6 +92,8 @@ body.fase-app #tela-app{display:flex;animation:surgir .45s var(--suavidade) both
 .abrindo-nome{font-weight:800;font-size:1.625rem;letter-spacing:-.02em}
 .abrindo-nome span{color:var(--ciano)}
 .abrindo-texto{color:var(--suave);margin-top:0.375rem}
+.abrindo-nota{color:var(--suave);margin:0.875rem auto 0;max-width:26rem;font-size:.875rem;line-height:1.45;animation:surgir .5s var(--suavidade) both}
+.abrindo-nota.ruim{color:var(--vermelho)}
 
 /* ------------------------------------------------------------ login */
 #tela-login{align-items:center;justify-content:center;padding:2rem}

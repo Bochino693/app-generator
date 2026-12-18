@@ -27,6 +27,7 @@ import webbrowser
 from pathlib import Path
 
 from . import NOME, VERSAO, atualizar
+from . import motores as motores_prontos
 from .compilar import compilar_pool, compilar_template
 from .config import SITE_PADRAO, caminho_problematico
 from .capas import Capas
@@ -101,7 +102,7 @@ def rotulo_plataforma(plataforma: str) -> str:
 
 class Nucleo:
     def __init__(self, pastas, conf, fabrica_site=Site, auto_sincronizar=True, vigiar_conexao=True,
-                 godot_cmd=None, compilar_fn=None, atualizado_de=""):
+                 godot_cmd=None, compilar_fn=None, atualizado_de="", motores="auto"):
         self.pastas = pastas
         self.conf = conf
         self._fabrica_site = fabrica_site
@@ -110,6 +111,11 @@ class Nucleo:
         self._vigiar_conexao = vigiar_conexao
         self._godot_cmd = godot_cmd        # testes: um Godot de mentira
         self._compilar_fn = compilar_fn    # testes: compilação de mentira
+        # o MOTOR PRONTO (motores.py). "auto": o programa de verdade usa; com Godot ou compilação de
+        # mentira (testes) fica desligado, para nenhum teste sair baixando motor.
+        if motores == "auto":
+            motores = motores_prontos if (godot_cmd is None and compilar_fn is None) else None
+        self._motores = motores
 
         self.fase = "abrindo"              # abrindo | login | app
         self.eu = None
@@ -118,6 +124,8 @@ class Nucleo:
         self.modo_offline = False
         self.tarefa = None                 # o que está rodando (dict) ou None
         self.resultado = None              # o último arquivo montado (dict)
+        self.ultimo_fim = None             # como acabou a última tarefa (a tela lê daqui se perdeu o aviso)
+        self._fins = 0
         # a conferência dos jogos: o que está fazendo agora e o resultado da última
         self.sync = {"ativo": False, "fase": "", "jogo": "", "feitos": 0, "total": 0, "pendente": False,
                      "quando": "", "dia": "", "n": 0, "versoes": 0, "baixados": [], "atualizados": [],
@@ -256,6 +264,8 @@ class Nucleo:
                     "id": v["id"], "nome": v.get("nome", v["id"]), "motor": v.get("motor", ""),
                     "plataforma": v.get("plataforma", ""), "aparelho": v.get("aparelho", ""),
                     "pool": pool, "pc_pronto": not falta,
+                    # há motor pronto para baixar? (aí a primeira vez neste PC é um download, não 1 h)
+                    "motor_pronto": self._tem_motor_pronto(v.get("motor", ""), v.get("plataforma", "")),
                 })
             jogos.append({
                 "slug": j.get("slug", ""), "titulo": j.get("titulo", ""), "maquina": j.get("maquina", ""),
@@ -305,17 +315,22 @@ class Nucleo:
                 "modo_chave": self.conf["modo_chave"] or "pool",
             },
             "tarefa": tarefa,
+            "fim": self.ultimo_fim,
             "sync": sync,
             "avisos": avisos,
             "resultado": self.resultado,
             "pc": {
                 "itens": [{"nome": nome, "ok": bool(ok)} for nome, ok in fer.estado().items()],
                 "pool": [{"motor": m, "plataforma": p, "compiladas": len(fer.digitais_compiladas(m, p)),
-                          "tamanho": n_pool} for m, p in COMBINACOES],
+                          "tamanho": n_pool, "motor_pronto": self._tem_motor_pronto(m, p)}
+                         for m, p in COMBINACOES],
                 "raiz": str(self.pastas.raiz),
                 "livre": tamanho_legivel(livre) if livre else "",
             },
         }
+
+    def _tem_motor_pronto(self, motor: str, plataforma: str) -> bool:
+        return bool(self._motores is not None and self._motores.publicado(motor, plataforma))
 
     # ================================================================ conta
     def iniciar(self):
@@ -962,6 +977,9 @@ class Nucleo:
                 pass
         with self._trava:
             self.tarefa = None
+            self._fins += 1
+            fim["n"] = self._fins
+            self.ultimo_fim = fim
         if fim["ok"]:
             if tipo in ("gerar", "compilar"):  # falou com o site: a internet está boa
                 self._definir_online(True)
@@ -1036,7 +1054,7 @@ class Nucleo:
         montador = Montador(self.site, self.ferramentas(), self.pastas, self.conf, log=self.log,
                             progresso=self.progresso, cancelar=self.cancelar, trava_fonte=self.trava_fonte,
                             godot_cmd=self._godot_cmd, compilar_fn=self._compilar_fn or compilar_template,
-                            passo=self._passo)
+                            passo=self._passo, motores=self._motores)
 
         def _tarefa():
             res = montador.montar(pedido)
@@ -1110,10 +1128,26 @@ class Nucleo:
             for motor, plat in validas:
                 self.log(f"### Chaves de criptografia: Godot {motor} — {rotulo_plataforma(plat)}")
                 fer.preparar_para(motor, plat)
-                compilar_pool(fer, motor, plat, mestra, n_pool)
+                # com o motor pronto cada chave é uma troca (segundos); sem ele, compila
+                pronto = self._motores.garantir(fer, motor, plat, site=self.site) if self._motores else None
+                instalar = None
+                if pronto is not None:
+                    serve = [True]
+
+                    def instalar(chave, motor=motor, plat=plat, pronto=pronto, serve=serve):
+                        if not serve[0]:
+                            return False
+                        try:
+                            self._motores.instalar(fer, motor, plat, chave, pronto)
+                            return True
+                        except ErroGerador as exc:  # o motor pronto não serviu: esta e as próximas, compilando
+                            self.log(f"O motor pronto não serviu ({exc}) Vou compilar neste PC.")
+                            serve[0] = False
+                            return False
+                compilar_pool(fer, motor, plat, mestra, n_pool, instalar_fn=instalar)
             return {"feitos": [f"Godot {m} — {rotulo_plataforma(p)}" for m, p in validas]}
 
-        return self._iniciar_tarefa("compilar", "Compilando as chaves de criptografia", _tarefa)
+        return self._iniciar_tarefa("compilar", "Preparando as chaves de criptografia", _tarefa)
 
     # ================================================================ consultas
     def maquinas(self, q="") -> dict:

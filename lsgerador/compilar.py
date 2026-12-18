@@ -272,6 +272,8 @@ def compilar_template(fer, motor: str, plataforma: str, chave: str) -> Path:
             # o Gradle do Godot exige achar o "scons" no PATH (ver Ferramentas.atalho_scons)
             env["PATH"] = str(fer.atalho_scons()) + os.pathsep + env.get("PATH", "")
             fer.log("> gradlew generateGodotTemplates (o Gradle baixa o que precisa na 1ª vez)")
+            if fer.progresso:  # sem isto a tela ficava parada em "parte 2 de 2 — 98%" por uns 10 minutos
+                fer.progresso(f"Fechando o motor do Godot {motor} para Android (Gradle: uns 10 min na 1ª vez)", 0, 0)
 
             motivos = {"lendo": 0, "linhas": []}
 
@@ -331,8 +333,12 @@ def compilar_template(fer, motor: str, plataforma: str, chave: str) -> Path:
     return destino
 
 
-def compilar_pool(fer, motor: str, plataforma: str, mestra: str, tamanho: int) -> list:
-    """Compila os templates do POOL que ainda faltam (um por chave). Devolve os índices feitos."""
+def compilar_pool(fer, motor: str, plataforma: str, mestra: str, tamanho: int, instalar_fn=None) -> list:
+    """Deixa prontos os templates do POOL que ainda faltam (um por chave). Devolve os índices feitos.
+
+    `instalar_fn(chave)`: quem tem o MOTOR PRONTO instala cada chave em segundos (motores.instalar);
+    sem ele -- ou se ele devolver False --, a chave é compilada aqui.
+    """
     feitos = []
     for indice, chave, digital in pool_de(mestra, tamanho):
         if fer.tem_template(motor, plataforma, digital):
@@ -346,6 +352,10 @@ def compilar_pool(fer, motor: str, plataforma: str, mestra: str, tamanho: int) -
         if fer.cancelar is not None and fer.cancelar.is_set():
             raise Cancelado()
         fer.log(f"### Pool {indice + 1}/{tamanho} — Godot {motor} {plataforma}")
-        compilar_template(fer, motor, plataforma, chave)
+        if instalar_fn is not None and fer.progresso:
+            fer.progresso(f"Preparando as chaves do Godot {motor} ({'APK' if plataforma == 'android' else 'EXE'})",
+                          indice, tamanho)
+        if not (instalar_fn is not None and instalar_fn(chave)):
+            compilar_template(fer, motor, plataforma, chave)
         feitos.append(indice)
     return feitos

@@ -338,6 +338,36 @@ echo "BUILD SUCCESSFUL in 1s"
         self.assertTrue(any("está com a chave errada" in linha for linha in self.logs))
         self.assertEqual(compilar_pool(self.fer, "4.6.1", "android", CHAVE, 2), [])   # agora está tudo certo
 
+    def test_o_pool_com_motor_pronto_nao_compila(self):
+        pool = pool_de(CHAVE, 3)
+        instalar_template_falso(self.fer, "3.6", "android", pool[0][2], pool[0][1])   # a 1ª já está no PC
+        pedidas, avancos = [], []
+        self.fer.progresso = lambda etapa, feito, total: avancos.append((etapa, feito, total))
+
+        def instalar(chave):
+            pedidas.append(chave)
+            instalar_template_falso(self.fer, "3.6", "android", digital_da_chave(chave), chave)
+            return True
+
+        self.assertEqual(compilar_pool(self.fer, "3.6", "android", CHAVE, 3, instalar_fn=instalar), [1, 2])
+        self.assertEqual(pedidas, [pool[1][1], pool[2][1]])
+        self.assertEqual(self._linhas(), [])                                # nem scons nem Gradle rodaram
+        self.assertEqual(avancos, [("Preparando as chaves do Godot 3.6 (APK)", 1, 3),
+                                   ("Preparando as chaves do Godot 3.6 (APK)", 2, 3)])
+        self.assertEqual(compilar_pool(self.fer, "3.6", "android", CHAVE, 3, instalar_fn=instalar), [])
+
+    def test_o_pool_compila_a_chave_que_o_motor_pronto_nao_conseguiu(self):
+        self._fonte("3.6")
+        pool = pool_de(CHAVE, 2)
+        tentadas = []
+        feitos = compilar_pool(self.fer, "3.6", "android", CHAVE, 2,
+                               instalar_fn=lambda chave: tentadas.append(chave) and False)
+        self.assertEqual(feitos, [0, 1])
+        self.assertEqual(tentadas, [pool[0][1], pool[1][1]])
+        self.assertEqual(len([l for l in self._linhas() if l.startswith("tarefa:")]), 2)   # compilou as duas
+        for _, chave, digital in pool:
+            self.assertIs(motor_tem_a_chave(self.fer.template_por_digital("3.6", "android", digital), chave), True)
+
     def test_quando_o_gradle_falha_o_erro_diz_o_motivo(self):
         self._fonte("3.6", gradlew="""#!/bin/sh
 echo "FAILURE: Build failed with an exception."
