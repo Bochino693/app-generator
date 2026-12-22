@@ -11,6 +11,7 @@ on:
       versoes: { type: string, default: "" }
       vezes: { type: string, default: "1" }
       video: { type: string, default: "sim" }
+      motores: { type: string, default: "" }
   workflow_dispatch:
     inputs:
       exe:
@@ -29,6 +30,10 @@ on:
         description: "Placa de vídeo: sim (OpenGL por software) | nao (PC sem OpenGL)"
         required: false
         default: "sim"
+      motores:
+        description: "Motores ainda não publicados: número da execução da validação real que os fez (vazio = os da release)"
+        required: false
+        default: ""
 
 jobs:
   lista:
@@ -88,9 +93,23 @@ jobs:
             curl -fsSL --retry 3 -o GeradorLazerSport.exe \
               https://github.com/Bochino693/app-generator/releases/latest/download/GeradorLazerSport.exe
           else
-            gh run download "$QUAL" --repo "$GITHUB_REPOSITORY" --name GeradorLazerSport --dir .
+            gh run download "$QUAL" --repo "$GITHUB_REPOSITORY" --name GeradorLazerSport --dir pacote
+            mv "$(find pacote -name GeradorLazerSport.exe | head -n 1)" .   # (dentro do pacote ele vem em dist/)
           fi
           ls -l; sha256sum GeradorLazerSport.exe
+
+      - name: Os motores que ainda não foram publicados (no lugar em que o Gerador guarda os que baixa)
+        if: inputs.motores != ''
+        shell: bash
+        env:
+          EXECUCAO: ${{ inputs.motores }}
+        run: |
+          mkdir -p /c/LazerSport/gerador/ferramentas/motores
+          gh run download "$EXECUCAO" --repo "$GITHUB_REPOSITORY" --pattern 'motor-pronto-*' --dir /c/motores
+          find /c/motores -name 'motor-*.apk' -o -name 'motor-*.exe' | while read -r arquivo; do
+            mv "$arquivo" /c/LazerSport/gerador/ferramentas/motores/
+          done
+          ls -l /c/LazerSport/gerador/ferramentas/motores
 
       - name: Antivírus ligado, como num PC comum
         shell: pwsh

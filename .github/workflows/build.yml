@@ -31,6 +31,10 @@ on:
         description: "Placa de vídeo na geração: sim (OpenGL por software) | nao (PC sem OpenGL)"
         required: false
         default: "sim"
+      gerar_motores:
+        description: "Motores ainda não publicados: número da execução da validação real que os fez (vazio = os da release)"
+        required: false
+        default: ""
       gerar_com:
         description: "Com qual .exe gerar: este (o que esta execução monta) | publicado | número de outra execução"
         required: false
@@ -507,3 +511,4 @@ jobs:
       exe: ${{ inputs.gerar_com == 'este' && github.run_id || inputs.gerar_com }}
       versoes: ${{ inputs.gerar != 'todas' && inputs.gerar || '' }}
       video: ${{ inputs.gerar_video || 'sim' }}
+      motores: ${{ inputs.gerar_motores || '' }}
