@@ -937,11 +937,13 @@ def registro_grande() -> None:
 def fechar_o_adb_de_dentro() -> None:
     """Numa TV Box a depuração pela REDE vem desligada; no emulador ela fica aberta e nem pergunta nada. O Dragon
     Bowling e o Strike Kids usam essa porta, se existir, para preparar a TV sozinhos (desligam a tela inicial do
-    aparelho): no Android 14 do emulador isso derrubava o próprio sistema e a tela ficava preta. Fecha só o caminho
-    de um app do aparelho até ela; o do robô vem de fora."""
-    saida = sh("su", "0", "iptables", "-I", "OUTPUT", "-o", "lo", "-p", "tcp", "--dport", "5555", "-j", "REJECT").strip()
-    if saida:
-        log("   (porta da depuração por dentro do aparelho: " + saida[:120] + ")")
+    aparelho): no Android 14 do emulador isso derrubava o próprio sistema e a tela ficava preta. Fecha a porta só para
+    os aplicativos (uid 10000 em diante): no Android 14 o caminho do robô também passa por ela."""
+    saida = sh("su", "0", "iptables", "-I", "OUTPUT", "-o", "lo", "-p", "tcp", "--dport", "5555",
+               "-m", "owner", "--uid-owner", "10000-19999", "-j", "REJECT").strip()
+    log("   porta da depuração fechada para os aplicativos do aparelho" + (f": {saida[:160]}" if saida else ""))
+    if "vivo" not in sh("echo", "vivo", tempo=30):
+        raise SystemExit("O emulador parou de responder ao robô depois de fechar a porta da depuração.")
 
 
 def prender_a_tela(presa: bool) -> tuple:
