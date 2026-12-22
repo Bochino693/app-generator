@@ -1,0 +1,124 @@
+name: Gerar os jogos pelo .exe (de verdade)
+
+# O PC de quem usa, numa máquina limpa do GitHub: baixa o GeradorLazerSport.exe, ABRE, entra, escolhe o
+# jogo na tela e clica em GERAR -- com o catálogo e o código reais dos jogos, e com o download automático
+# dos outros jogos rodando ao mesmo tempo. Cada versão roda numa máquina só dela: é sempre a primeira vez
+# do PC. O site é o de teste (tests/real/site_dos_jogos.py), com uma chave de TESTE.
+on:
+  workflow_call:
+    inputs:
+      exe: { type: string, default: "publicado" }
+      versoes: { type: string, default: "" }
+      vezes: { type: string, default: "1" }
+      video: { type: string, default: "sim" }
+  workflow_dispatch:
+    inputs:
+      exe:
+        description: "Qual .exe: publicado | número da execução do build que o montou"
+        required: false
+        default: "publicado"
+      versoes:
+        description: "Quais versões (ids do catálogo, separados por vírgula) — vazio = todas"
+        required: false
+        default: ""
+      vezes:
+        description: "Quantas máquinas seguidas de cada versão"
+        required: false
+        default: "1"
+      video:
+        description: "Placa de vídeo: sim (OpenGL por software) | nao (PC sem OpenGL)"
+        required: false
+        default: "sim"
+
+jobs:
+  lista:
+    name: Quais versões
+    runs-on: ubuntu-latest
+    outputs:
+      versoes: ${{ steps.v.outputs.versoes }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        env:
+          PEDIDAS: ${{ inputs.versoes }}
+        run: |
+          python3 - >> "$GITHUB_OUTPUT" <<'PY'
+          import json, os
+          todas = [v["id"] for j in json.load(open("tests/real/catalogo.json", encoding="utf-8")) for v in j["variantes"]]
+          pedidas = [x.strip() for x in os.environ["PEDIDAS"].split(",") if x.strip()]
+          print("versoes=" + json.dumps([v for v in todas if not pedidas or v in pedidas]))
+          PY
+
+  gerar:
+    name: ${{ matrix.versao }}
+    needs: lista
+    runs-on: windows-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        versao: ${{ fromJSON(needs.lista.outputs.versoes) }}
+    env:
+      PYTHONUTF8: "1"
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: O robô que clica (Playwright; usa a janela do próprio Gerador)
+        run: python -m pip install "playwright>=1.45,<2"
+
+      - name: OpenGL por software (o Windows do GitHub não tem placa de vídeo)
+        if: inputs.video != 'nao'
+        uses: ssciwr/setup-mesa-dist-win@v2
+
+      - name: O .exe
+        shell: bash
+        env:
+          QUAL: ${{ inputs.exe }}
+        run: |
+          mkdir -p /c/baixado && cd /c/baixado
+          if [ "$QUAL" = publicado ] || [ -z "$QUAL" ]; then
+            curl -fsSL --retry 3 -o GeradorLazerSport.exe \
+              https://github.com/Bochino693/app-generator/releases/latest/download/GeradorLazerSport.exe
+          else
+            gh run download "$QUAL" --repo "$GITHUB_REPOSITORY" --name GeradorLazerSport --dir .
+          fi
+          ls -l; sha256sum GeradorLazerSport.exe
+
+      - name: Antivírus ligado, como num PC comum
+        shell: pwsh
+        run: |
+          try {
+            Set-MpPreference -DisableRealtimeMonitoring $false -ErrorAction Stop
+            $e = (Get-MpPreference).ExclusionPath
+            if ($e) { Remove-MpPreference -ExclusionPath $e -ErrorAction Stop }
+          } catch { Write-Host "não deu para ligar: $_" }
+          Get-MpComputerStatus | Select-Object AMRunningMode, RealTimeProtectionEnabled | Format-List
+
+      - name: Abrir, clicar em GERAR e esperar o jogo pronto
+        shell: bash
+        env:
+          VERSAO: ${{ matrix.versao }}
+          VEZES: ${{ inputs.vezes }}
+        run: |
+          lista="$VERSAO"
+          for ((i = 1; i < ${VEZES:-1}; i++)); do lista="$lista,$VERSAO"; done
+          python tests/real/gerar_pela_tela.py --exe 'C:\baixado\GeradorLazerSport.exe' --versoes "$lista" --saida provas
+
+      - name: Fotos da tela, registros
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: provas-${{ matrix.versao }}
+          path: |
+            provas
+            C:\LazerSport\gerador\logs
+          if-no-files-found: ignore
+          retention-days: 7

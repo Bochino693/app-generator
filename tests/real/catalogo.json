@@ -1,0 +1,379 @@
+[
+ {
+  "slug": "strike-kids",
+  "titulo": "Strike Kids",
+  "maquina": "",
+  "cor": "#2f8bff",
+  "sem_montagem": "",
+  "variantes": [
+   {
+    "id": "strike-kids",
+    "nome": "Strike Kids — TV Box",
+    "repo": "Bochino693/beta",
+    "ref": "main",
+    "pasta": "strike-kids-gles2",
+    "motor": "3.6",
+    "preset": "Android TV Box",
+    "plataforma": "android",
+    "aparelho": "TV Box Android (GLES2)"
+   },
+   {
+    "id": "strike-kids-windows",
+    "nome": "Strike Kids — Windows (.exe)",
+    "repo": "Bochino693/beta",
+    "ref": "main",
+    "pasta": "strike-kids-gles2",
+    "motor": "3.6",
+    "preset": "Windows Desktop",
+    "plataforma": "windows",
+    "aparelho": "PC Windows 64 bits"
+   }
+  ]
+ },
+ {
+  "slug": "dragon-bowling",
+  "titulo": "Dragon Bowling",
+  "maquina": "",
+  "cor": "#2f8bff",
+  "sem_montagem": "",
+  "variantes": [
+   {
+    "id": "dragon-bowling-tvbox",
+    "nome": "Dragon Bowling — TV Box Android 7 (Mali-450)",
+    "repo": "Bochino693/DragonBowling1-android7.1",
+    "ref": "main",
+    "pasta": "",
+    "motor": "3.6",
+    "preset": "Android",
+    "plataforma": "android",
+    "aparelho": "TV Box Android 7.1 (Mali-450)"
+   }
+  ]
+ },
+ {
+  "slug": "lazer-shot",
+  "titulo": "Lazer Shot",
+  "maquina": "",
+  "cor": "#2f8bff",
+  "sem_montagem": "",
+  "variantes": [
+   {
+    "id": "lazer-shot",
+    "nome": "Lazer Shot — TV Box (Mali-450)",
+    "repo": "Bochino693/lazer-shot",
+    "ref": "main",
+    "pasta": "",
+    "motor": "3.6",
+    "preset": "Android",
+    "plataforma": "android",
+    "aparelho": "TV Box Android (Mali-450)"
+   }
+  ]
+ },
+ {
+  "slug": "super-boxing",
+  "titulo": "Super Boxing",
+  "maquina": "",
+  "cor": "#2f8bff",
+  "sem_montagem": "",
+  "variantes": [
+   {
+    "id": "super-boxing",
+    "nome": "Super Boxing — TV Box Android 7",
+    "repo": "Bochino693/super-boxing-android7",
+    "ref": "main",
+    "pasta": "",
+    "motor": "3.6",
+    "preset": "Android",
+    "plataforma": "android",
+    "aparelho": "TV Box Android 7 (S905L)"
+   }
+  ]
+ },
+ {
+  "slug": "slam-arena",
+  "titulo": "Slam Arena",
+  "maquina": "",
+  "cor": "#2f8bff",
+  "sem_montagem": "",
+  "variantes": [
+   {
+    "id": "slam-arena",
+    "nome": "Slam Arena — TV Box",
+    "repo": "Bochino693/basquete-vertical",
+    "ref": "main",
+    "pasta": "",
+    "motor": "3.6",
+    "preset": "Android TV Box",
+    "plataforma": "android",
+    "aparelho": "TV Box Android (GLES2)"
+   },
+   {
+    "id": "slam-arena-windows",
+    "nome": "Slam Arena — Windows (.exe)",
+    "repo": "Bochino693/basquete-vertical",
+    "ref": "main",
+    "pasta": "",
+    "motor": "3.6",
+    "preset": "Windows Desktop",
+    "plataforma": "windows",
+    "aparelho": "PC Windows 64 bits"
+   }
+  ]
+ },
+ {
+  "slug": "swish-arena",
+  "titulo": "Swish Arena",
+  "maquina": "",
+  "cor": "#2f8bff",
+  "sem_montagem": "",
+  "variantes": [
+   {
+    "id": "swish-arena",
+    "nome": "Swish Arena — TV Box",
+    "repo": "Bochino693/basquete-horizontal-android",
+    "ref": "main",
+    "pasta": "",
+    "motor": "3.6",
+    "preset": "Android",
+    "plataforma": "android",
+    "aparelho": "TV Box Android (S905L)"
+   }
+  ]
+ },
+ {
+  "slug": "gol-flash-arena",
+  "titulo": "Gol Flash Arena",
+  "maquina": "",
+  "cor": "#2f8bff",
+  "sem_montagem": "",
+  "variantes": [
+   {
+    "id": "gol-flash-arena",
+    "nome": "Gol Flash Arena (Olho no Lance) — TV Box",
+    "repo": "Bochino693/beta7",
+    "ref": "main",
+    "pasta": "",
+    "motor": "4.6.1",
+    "preset": "Android TV Box",
+    "plataforma": "android",
+    "aparelho": "TV Box Android"
+   },
+   {
+    "id": "gol-flash-arena-windows",
+    "nome": "Gol Flash Arena (Olho no Lance) — Windows (.exe)",
+    "repo": "Bochino693/beta7",
+    "ref": "main",
+    "pasta": "",
+    "motor": "4.6.1",
+    "preset": "Olho no Lance - Windows",
+    "plataforma": "windows",
+    "aparelho": "PC Windows 64 bits"
+   }
+  ]
+ },
+ {
+  "slug": "craque-de-botao",
+  "titulo": "Craque de Botão",
+  "maquina": "",
+  "cor": "#2f8bff",
+  "sem_montagem": "",
+  "variantes": [
+   {
+    "id": "craque-de-botao",
+    "nome": "Craque de Botão — TV Box",
+    "repo": "Bochino693/button-shot-com",
+    "ref": "main",
+    "pasta": "",
+    "motor": "3.6",
+    "preset": "Android",
+    "plataforma": "android",
+    "aparelho": "TV Box Android"
+   }
+  ]
+ },
+ {
+  "slug": "grid-blast",
+  "titulo": "GRID BLAST",
+  "maquina": "",
+  "cor": "#2f8bff",
+  "sem_montagem": "",
+  "variantes": [
+   {
+    "id": "grid-blast",
+    "nome": "GRID BLAST — TV Box",
+    "repo": "Bochino693/beta700",
+    "ref": "main",
+    "pasta": "grid_blast/godot",
+    "motor": "3.6",
+    "preset": "Android (TV Box)",
+    "plataforma": "android",
+    "aparelho": "TV Box Android"
+   }
+  ]
+ },
+ {
+  "slug": "hit-music",
+  "titulo": "Hit Music",
+  "maquina": "",
+  "cor": "#2f8bff",
+  "sem_montagem": "",
+  "variantes": [
+   {
+    "id": "hit-music-windows",
+    "nome": "Hit Music — Windows (.exe)",
+    "repo": "Bochino693/hit-music-game",
+    "ref": "main",
+    "pasta": "",
+    "motor": "4.6.1",
+    "preset": "Windows Desktop",
+    "plataforma": "windows",
+    "aparelho": "PC Windows 64 bits (quiosque)"
+   }
+  ]
+ },
+ {
+  "slug": "speed-kids",
+  "titulo": "Speed Kids",
+  "maquina": "",
+  "cor": "#2f8bff",
+  "sem_montagem": "",
+  "variantes": [
+   {
+    "id": "speed-kids-android",
+    "nome": "Speed Kids — TV Box",
+    "repo": "Bochino693/car-beta",
+    "ref": "main",
+    "pasta": "",
+    "motor": "3.6",
+    "preset": "Android (TV Box Mali-450)",
+    "plataforma": "android",
+    "aparelho": "TV Box Android"
+   },
+   {
+    "id": "speed-kids-windows",
+    "nome": "Speed Kids — Windows (.exe)",
+    "repo": "Bochino693/car-beta",
+    "ref": "main",
+    "pasta": "",
+    "motor": "3.6",
+    "preset": "Windows Desktop",
+    "plataforma": "windows",
+    "aparelho": "PC Windows 64 bits"
+   }
+  ]
+ },
+ {
+  "slug": "moto-jet-kids",
+  "titulo": "Moto Jet Kids",
+  "maquina": "",
+  "cor": "#2f8bff",
+  "sem_montagem": "",
+  "variantes": [
+   {
+    "id": "moto-jet-kids-android",
+    "nome": "Moto Jet Kids — TV Box",
+    "repo": "Bochino693/moto-beta",
+    "ref": "main",
+    "pasta": "",
+    "motor": "3.6",
+    "preset": "Android (TV Box Mali-450)",
+    "plataforma": "android",
+    "aparelho": "TV Box Android"
+   },
+   {
+    "id": "moto-jet-kids-windows",
+    "nome": "Moto Jet Kids — Windows (.exe)",
+    "repo": "Bochino693/moto-beta",
+    "ref": "main",
+    "pasta": "",
+    "motor": "3.6",
+    "preset": "Windows Desktop",
+    "plataforma": "windows",
+    "aparelho": "PC Windows 64 bits"
+   }
+  ]
+ },
+ {
+  "slug": "sky-kids",
+  "titulo": "Sky Kids",
+  "maquina": "",
+  "cor": "#2f8bff",
+  "sem_montagem": "",
+  "variantes": [
+   {
+    "id": "sky-kids-android",
+    "nome": "Sky Kids — TV Box",
+    "repo": "Bochino693/air-beta",
+    "ref": "main",
+    "pasta": "",
+    "motor": "3.6",
+    "preset": "Android (TV Box Mali-450)",
+    "plataforma": "android",
+    "aparelho": "TV Box Android"
+   },
+   {
+    "id": "sky-kids-windows",
+    "nome": "Sky Kids — Windows (.exe)",
+    "repo": "Bochino693/air-beta",
+    "ref": "main",
+    "pasta": "",
+    "motor": "3.6",
+    "preset": "Windows Desktop",
+    "plataforma": "windows",
+    "aparelho": "PC Windows 64 bits"
+   }
+  ]
+ },
+ {
+  "slug": "aqua-kids",
+  "titulo": "Aqua Kids",
+  "maquina": "",
+  "cor": "#2f8bff",
+  "sem_montagem": "",
+  "variantes": [
+   {
+    "id": "aqua-kids-android",
+    "nome": "Aqua Kids — TV Box",
+    "repo": "Bochino693/lancha-beta",
+    "ref": "main",
+    "pasta": "",
+    "motor": "3.6",
+    "preset": "Android (TV Box Mali-450)",
+    "plataforma": "android",
+    "aparelho": "TV Box Android"
+   },
+   {
+    "id": "aqua-kids-windows",
+    "nome": "Aqua Kids — Windows (.exe)",
+    "repo": "Bochino693/lancha-beta",
+    "ref": "main",
+    "pasta": "",
+    "motor": "3.6",
+    "preset": "Windows Desktop",
+    "plataforma": "windows",
+    "aparelho": "PC Windows 64 bits"
+   }
+  ]
+ },
+ {
+  "slug": "galaxia-x",
+  "titulo": "Galáxia X",
+  "maquina": "",
+  "cor": "#2f8bff",
+  "sem_montagem": "",
+  "variantes": [
+   {
+    "id": "galaxia-x-windows",
+    "nome": "Galáxia X — Windows (.exe)",
+    "repo": "Bochino693/beta900",
+    "ref": "main",
+    "pasta": "",
+    "motor": "4.6.1",
+    "preset": "Windows",
+    "plataforma": "windows",
+    "aparelho": "PC Windows 64 bits"
+   }
+  ]
+ }
+]

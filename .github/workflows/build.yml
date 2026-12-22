@@ -23,17 +23,25 @@ on:
         description: "SÓ a prova da troca pela tela: número da execução deste workflow cujo .exe faz o papel do programa instalado (ele se troca pelo PUBLICADO)"
         required: false
         default: ""
+      gerar:
+        description: "GERAR jogos de verdade pelo .exe, clicando na tela: todas | ids do catálogo separados por vírgula"
+        required: false
+        default: ""
+      gerar_com:
+        description: "Com qual .exe gerar: este (o que esta execução monta) | publicado | número de outra execução"
+        required: false
+        default: "este"
 
 permissions:
   contents: write
 
 concurrency:
-  group: gerador-exe-${{ github.ref }}
+  group: gerador-exe-${{ github.ref }}-${{ inputs.gerar_com }}
   cancel-in-progress: true
 
 jobs:
   exe:
-    if: ${{ !inputs.troca_pela_tela }}
+    if: ${{ !inputs.troca_pela_tela && (!inputs.gerar || inputs.gerar_com == 'este') }}
     runs-on: windows-latest
     timeout-minutes: 30
     defaults:
@@ -481,3 +489,16 @@ jobs:
           try { $site.Kill($true) } catch {}
           if ($falhas) { throw ($falhas -join "; ") }
           "A troca pela tela funcionou: o $versaoAntiga abriu, baixou o $versaoNova, trocou e reabriu sozinho."
+
+  # GERAR DE VERDADE: o .exe aberto num Windows limpo, com clique no GERAR, com os jogos reais.
+  gerar:
+    name: Gerar
+    needs: exe
+    if: ${{ always() && inputs.gerar && (inputs.gerar_com != 'este' || needs.exe.result == 'success') }}
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/gerar-de-verdade.yml
+    with:
+      exe: ${{ inputs.gerar_com == 'este' && github.run_id || inputs.gerar_com }}
+      versoes: ${{ inputs.gerar != 'todas' && inputs.gerar || '' }}
