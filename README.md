@@ -728,8 +728,11 @@ a versão do Godot):
    (regrava o bloco `PRONTOS` de `lsgerador/motores.py`);
 3. rode o `validar-real.yml` com `publicar_motores = <número daquela
    execução>` e `alvos = nenhum`: o trabalho “Publicar os motores prontos”
-   põe na release `motores` **só** o arquivo que confere com o sha256
-   fixado, e confere o endereço público;
+   põe na release `motores` o que ainda falta lá — **só** o arquivo que
+   confere com o sha256 fixado — e confere o endereço público. Vão junto a
+   cópia das bibliotecas Android (`biblioteca-….aar`) e o OpenGL por
+   software (`opengl-por-software-….zip`, feito por
+   `ferramentas_dev/opengl_por_software.py`);
 4. rode o `validar-real.yml` com `motor_pronto = publicado`: nada é
    compilado — o motor vem da release, como no PC de quem usa.
 
@@ -737,7 +740,9 @@ O nome do arquivo leva o começo do sha256, então motor novo é arquivo novo e
 o Gerador de uma versão anterior continua achando o dele. A release
 `motores` não é a *latest* (essa é a `app`, com o `.exe`). O site tem
 `gerador/motor/`, que dá ao Gerador um link temporário do mesmo arquivo —
-é o que vale quando este repositório for privado.
+é o que vale quando este repositório for privado. (Esse link é só para os
+motores: com o repositório privado, o OpenGL por software e a cópia das
+bibliotecas precisam entrar nele também.)
 
 **O complemento do quiosque.** A peça Android do modo quiosque é Java, e
 mora em `ferramentas_dev/quiosque/src` (`Quiosque.java`, o que o jogo chama;
