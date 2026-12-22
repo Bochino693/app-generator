@@ -174,6 +174,13 @@ class TestCodigoJava(unittest.TestCase):
         for parte in ("ativadoAgora", "elapsedRealtime() > ACABOU_DE_LIGAR_MS", '"vezes", 0) == 0'):
             self.assertIn(parte, quem)
 
+    def test_quem_diz_se_o_jogo_e_a_tela_inicial_e_o_android(self):
+        """Do Android 11 em diante o app só enxerga a própria tela inicial: perguntando "qual abre?", ele achava
+        que já era a escolhida e nunca pedia o "Sobrepor" (os jogos com quiosque não abriam ao ligar)."""
+        corpo = self.fontes["Ligar"].split("private boolean jaEhATelaInicial()", 1)[1].split("\n    }\n", 1)[0]
+        self.assertIn("isRoleHeld(android.app.role.RoleManager.ROLE_HOME)", corpo)
+        self.assertNotIn("resolveActivity", self.fontes["Ligar"])
+
     def test_a_tv_box_nunca_fica_sem_tela_inicial(self):
         """Preparada pelo PREPARAR_TV.bat de um jogo, a de fábrica está desligada: a do jogo é a única que sobra."""
         fonte = self.fontes["Ligar"]

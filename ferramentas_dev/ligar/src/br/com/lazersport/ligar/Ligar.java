@@ -241,6 +241,8 @@ public class Ligar extends Application {
         pedido = true;
         if (temAlguemNaFrente() && !jaEhATelaInicial()) {
             pedirSobrepor(tela);
+        } else {
+            Log.i(MARCA, "nao pede o 'sobrepor': " + (temAlguemNaFrente() ? "o jogo e a tela inicial" : "acabou de ligar"));
         }
         return false;
     }
@@ -372,10 +374,16 @@ public class Ligar extends Application {
         }
     }
 
-    /** O jogo já é a tela inicial deste aparelho? Então o Android o abre ao ligar, sem permissão nenhuma. */
+    /** O jogo já é a tela inicial deste aparelho? Então o Android o abre ao ligar, sem permissão nenhuma.
+     *  Só é perguntado do Android 10 em diante, e a quem sabe: do 11 em diante um app não enxerga as telas
+     *  iniciais dos outros, e perguntando "qual abre?" a resposta era sempre a do próprio jogo. */
     private boolean jaEhATelaInicial() {
-        ResolveInfo atual = getPackageManager().resolveActivity(casa(), PackageManager.MATCH_DEFAULT_ONLY);
-        return atual != null && atual.activityInfo != null && getPackageName().equals(atual.activityInfo.packageName);
+        try {
+            android.app.role.RoleManager papeis = (android.app.role.RoleManager) getSystemService("role");
+            return papeis != null && papeis.isRoleHeld(android.app.role.RoleManager.ROLE_HOME);
+        } catch (Throwable erro) {
+            return false;
+        }
     }
 
     private boolean daCasa(ComponentName c) {
