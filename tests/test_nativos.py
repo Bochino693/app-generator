@@ -193,6 +193,24 @@ class TestProcurar(CasoPecas):
         self.assertEqual(pecas.aparelhos, [("android.software.leanback", "false")])
         self.assertTrue(pecas.tela_cheia)
 
+    def test_a_tela_inicial_da_tv_e_uma_porta_a_parte(self):
+        """O Swish Arena se oferece como tela inicial NA tela do jogo: o Android perguntaria antes do serial."""
+        x = Axml(MANIFESTO)
+        nativos._do_jogo_no_manifesto(x, nativos.Pecas(categorias=[
+            "android.intent.category.LEANBACK_LAUNCHER", "android.intent.category.HOME", "android.intent.category.DEFAULT"]))
+        x = Axml(x.bytes())
+        app = x.filhos(x.raiz(), "application")[0]
+
+        def categorias(i):
+            return {x.atributo(c, "name").rsplit(".", 1)[1] for f in x.filhos(i, "intent-filter")
+                    for c in x.filhos(f, "category")}
+        jogo, porta = x.filhos(app, "activity")[0], x.filhos(app, "activity-alias")[0]
+        self.assertIn("LEANBACK_LAUNCHER", categorias(jogo))
+        self.assertFalse({"HOME", "DEFAULT"} & categorias(jogo))
+        self.assertEqual(categorias(porta), {"HOME", "DEFAULT"})
+        self.assertEqual((x.atributo(porta, "name"), x.atributo(porta, "targetActivity")),
+                         (nativos.TELA_INICIAL, x.atributo(jogo, "name")))
+
     def test_addon_do_godot_4_so_se_estiver_ligado(self):
         self.escrever("addons/Usb/export_plugin.gd", 'extends EditorExportPlugin\nfunc _get_android_libraries(p, d):\n'
                       '\treturn PackedStringArray(["Usb/bin/Usb.aar"])\n')

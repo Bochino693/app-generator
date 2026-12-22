@@ -87,9 +87,10 @@ MOTOR_OK = "Motor do jogo com a chave desta máquina (ele abre o que foi criptog
 QUIOSQUE_OK = "Modo quiosque dentro do APK: o jogo pode ser a tela inicial da TV Box (abrir sozinho ao ligar)."
 QUIOSQUE_FALTANDO = ("O jogo pede o MODO QUIOSQUE, mas ele NÃO está inteiro dentro do APK ({faltas}). A TV Box "
                      "não abriria direto no jogo.")
-PECAS_OK = "As peças Android do jogo estão no APK (Arduino pelo USB, câmera... o que este jogo traz)."
-PECAS_FALTANDO = ("As peças Android deste jogo NÃO estão inteiras dentro do APK ({faltas}): o jogo abriria sem falar "
-                  "com o Arduino ou com a câmera.")
+PECAS_OK = ("As peças Android estão no APK: ele abre sozinho ao ligar o aparelho, e leva o que este jogo traz "
+            "(Arduino pelo USB, câmera...).")
+PECAS_FALTANDO = ("As peças Android deste jogo NÃO estão inteiras dentro do APK ({faltas}): o jogo não "
+                  "ligaria com o aparelho, ou abriria sem falar com o Arduino ou com a câmera.")
 MOTOR_ERRADO = ("O motor deste {tipo} NÃO carrega a chave desta máquina: o jogo NÃO ABRIRIA (o Godot avisa "
                 "“Couldn't load project data”). O motor criptografado deste PC foi compilado com outra chave -- "
                 "gere de novo (o Gerador recompila o motor sozinho); se repetir, mande o log da pasta “logs”.")

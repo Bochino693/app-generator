@@ -43,7 +43,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import VERSAO, importar, nativos, opengl, quiosque, trava
+from . import VERSAO, importar, ligar, nativos, opengl, quiosque, trava
 from .chaves import (TAMANHO_POOL_PADRAO, chave_do_serial, chave_pool, digital_da_chave, indice_pool, pool_de)
 from .compilar import compilar_template
 from .fonte import FilaDoCodigo, descartar_obra, preparar_fonte
@@ -589,6 +589,9 @@ class Montador:
                         velho.unlink()
                     except OSError:
                         pass
+            if plataforma == "android":     # todo APK abre o jogo ao ligar o aparelho
+                pecas = pecas or nativos.Preparadas()
+                ligar.por(pecas.arquivos, template, sem_trava)
                 template = nativos.por_no_motor(pecas, template, motor_com_pecas)
             if sem_trava:
                 self._etapa("Ligando a criptografia (SEM a trava do serial)", "montar")
@@ -605,6 +608,11 @@ class Montador:
                 else:
                     self.log("Trava de licença: a padrão do Gerador entra no lugar da que veio no código do jogo.")
                 trava_posta = trava.por(projeto, motor, pedido.titulo or v.get("nome") or pedido.jogo)
+                if plataforma == "android":
+                    adiados = ligar.segurar_pedidos(projeto, trava_posta)
+                    if adiados:
+                        self.log("As permissões que o jogo pede ao Android ficam para depois da ativação "
+                                 f"({', '.join(adiados)}).")
                 arq_licenca.write_text(conteudo_licenca_local(motor, hash_hex, sal), encoding="utf-8",
                                        newline="\n")
             texto = original_presets.decode("utf-8") if original_presets is not None else ""

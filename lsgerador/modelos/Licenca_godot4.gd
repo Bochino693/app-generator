@@ -33,6 +33,7 @@ const JOGO := "__JOGO__"
 const ARQUIVO := "user://licenca.cfg"
 const TRAVA := "user://trava.cfg"
 const EMBUTIDO := "res://licenca_local.gd"
+const RECADO := "user://lazer_liberado"
 
 # Quantos erros de serial até BLOQUEAR a máquina de vez.
 const MAX_ERROS := 5
@@ -62,6 +63,8 @@ var _fonte_base = null
 
 
 var _trancado := false
+var _liberado := false
+var _pedidos := []        # permissões que o jogo pediu com a máquina trancada
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
@@ -247,12 +250,49 @@ func _descongelar() -> void:
 func _liberar() -> void:
 	_trancado = false
 	_descongelar()
+	_liberado = true
+	_avisar_o_android(true)
 	AudioServer.set_bus_mute(0, false)
 	if _cortina:
 		_cortina.visible = false
 	get_tree().paused = false
+	call_deferred("_fazer_pedidos")
+
+# ---- Permissões do Android: só depois do ativador ---------------------
+# Na montagem o Gerador troca o OS.request_permission(s) do jogo por esta função:
+# com a máquina trancada o pedido espera, e o Android só pergunta depois do serial.
+# nome vazio = todas as permissões do aplicativo.
+
+func pedir_permissao(nome: String = "") -> bool:
+	if not _liberado:
+		if not _pedidos.has(nome):
+			_pedidos.append(nome)
+		return false
+	return OS.request_permissions() if nome == "" else OS.request_permission(nome)
+
+func _fazer_pedidos() -> void:
+	var pedidos := _pedidos.duplicate()
+	_pedidos.clear()
+	if pedidos.has(""):
+		pedidos = [""]
+	for nome in pedidos:
+		pedir_permissao(nome)
+
+# Conta para a parte Android do Gerador (ferramentas_dev/ligar) se já foi ativado.
+# É só um recado: ele não abre nada, quem tranca é este script.
+func _avisar_o_android(ativado: bool) -> void:
+	if OS.get_name() != "Android":
+		return
+	if ativado:
+		var f := FileAccess.open(RECADO, FileAccess.WRITE)
+		if f != null:
+			f.store_string("1")
+			f.close()
+	elif FileAccess.file_exists(RECADO):
+		DirAccess.remove_absolute(RECADO)
 
 func _mostrar_ativacao() -> void:
+	_avisar_o_android(false)
 	get_tree().paused = true
 	_titulo.text = "ATIVAÇÃO"
 	_msg.text = "Digite o serial desta máquina para liberar o jogo."
@@ -267,6 +307,7 @@ func _mostrar_ativacao() -> void:
 	_linha.grab_focus()
 
 func _mostrar_config() -> void:
+	_avisar_o_android(false)
 	get_tree().paused = true
 	_titulo.text = "APP MAL CONFIGURADO"
 	_msg.text = "Este jogo foi montado sem o serial embutido. Monte de novo pelo Gerador Lazer & Sport."
@@ -276,6 +317,7 @@ func _mostrar_config() -> void:
 	_cortina.visible = true
 
 func _mostrar_bloqueado() -> void:
+	_avisar_o_android(false)
 	get_tree().paused = true
 	_titulo.text = "MÁQUINA BLOQUEADA"
 	_titulo.add_theme_color_override("font_color", Color(1, 0.35, 0.3))

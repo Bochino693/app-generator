@@ -1,0 +1,150 @@
+"""O jogo liga com o aparelho, e o Android só pergunta depois do ativador (ligar.py)."""
+import re
+import unittest
+import zipfile
+from pathlib import Path
+
+from ajuda import CasoComPasta
+from lsgerador import ligar, nativos, trava
+from lsgerador.axml import Axml
+from lsgerador.util import ErroGerador
+from test_nativos import MANIFESTO, zip_de
+
+FONTES = Path(ligar.__file__).resolve().parents[1] / "ferramentas_dev" / "ligar" / "src"
+LIGOU = "android.intent.action.BOOT_COMPLETED"
+
+
+def resumo(dados: bytes) -> dict:
+    x = Axml(dados)
+    app = x.filhos(x.raiz(), "application")[0]
+    return {"aplicacao": x.atributo(app, "name"),
+            "permissoes": [x.atributo(i, "name") for i in x.filhos(x.raiz(), "uses-permission")],
+            "recados": {x.atributo(i, "name"): x.atributo(i, "value") for i in x.filhos(app, "meta-data")},
+            "avisos": {x.atributo(i, "name"): [x.atributo(a, "name") for f in x.filhos(i, "intent-filter")
+                                              for a in x.filhos(f, "action")] for i in x.filhos(app, "receiver")},
+            "abertos": {x.atributo(i, "name"): x.atributo(i, "exported") for i in x.filhos(app, "receiver")}}
+
+
+class TestManifesto(unittest.TestCase):
+    def test_todo_apk_ganha_o_abre_sozinho(self):
+        r = resumo(ligar.mudar_manifesto(MANIFESTO, sem_trava=False))
+        self.assertEqual(r["aplicacao"], ligar.APLICACAO)
+        self.assertIn(LIGOU, r["avisos"][ligar.AVISO])
+        self.assertIs(r["abertos"][ligar.AVISO], True)      # o Android 12+ não instala sem isto escrito
+        self.assertLessEqual({"android.permission.RECEIVE_BOOT_COMPLETED", "android.permission.SYSTEM_ALERT_WINDOW"},
+                             set(r["permissoes"]))
+        self.assertEqual(r["recados"][ligar.SEM_TRAVA], "nao")
+
+    def test_sem_a_trava_vem_escrito(self):
+        self.assertEqual(resumo(ligar.mudar_manifesto(MANIFESTO, sem_trava=True))["recados"][ligar.SEM_TRAVA], "sim")
+
+    def test_jogo_que_ja_abre_sozinho_continua_com_o_dele(self):
+        x = Axml(MANIFESTO)
+        app = x.filhos(x.raiz(), "application")[0]
+        dele = x.por_elemento(app, "receiver", {"name": "com.jogo.Ligou", "exported": True})
+        x.por_elemento(x.por_elemento(dele, "intent-filter"), "action", {"name": LIGOU})
+        x.por_elemento(x.raiz(), "uses-permission", {"name": "android.permission.RECEIVE_BOOT_COMPLETED"})
+        r = resumo(ligar.mudar_manifesto(x.bytes(), sem_trava=False))
+        self.assertIn("com.jogo.Ligou", r["avisos"])
+        self.assertNotIn(ligar.AVISO, r["avisos"])          # um só: dois abririam o jogo duas vezes
+        self.assertEqual(r["aplicacao"], ligar.APLICACAO)   # mas a parte do "só depois do ativador" vai
+        self.assertEqual(r["permissoes"].count("android.permission.RECEIVE_BOOT_COMPLETED"), 1)
+
+    def test_aviso_que_o_jogo_traz_desligado_nao_conta(self):
+        """O Gol Flash Arena traz o StrikeLigou com enabled="false": sem o do Gerador ele não abriria."""
+        x = Axml(MANIFESTO)
+        app = x.filhos(x.raiz(), "application")[0]
+        dele = x.por_elemento(app, "receiver", {"name": "com.jogo.Ligou", "exported": True, "enabled": False})
+        x.por_elemento(x.por_elemento(dele, "intent-filter"), "action", {"name": LIGOU})
+        self.assertIn(ligar.AVISO, resumo(ligar.mudar_manifesto(x.bytes(), sem_trava=False))["avisos"])
+
+    def test_jogo_com_aplicacao_propria_para_a_montagem(self):
+        x = Axml(MANIFESTO)
+        x.por_atributo(x.filhos(x.raiz(), "application")[0], "name", "com.jogo.Aplicacao")
+        with self.assertRaisesRegex(ligar.ErroAxml, "com.jogo.Aplicacao"):
+            ligar.mudar_manifesto(x.bytes(), sem_trava=False)
+
+
+class TestPor(CasoComPasta):
+    def test_entra_no_motor_e_a_conferencia_acha(self):
+        motor = zip_de(self.tmp / "motor.apk", {"AndroidManifest.xml": MANIFESTO, "classes.dex": ligar.CODIGO.read_bytes(),
+                                                "classes2.dex": b"x"})
+        feitas = nativos.Preparadas()
+        ligar.por(feitas.arquivos, motor, sem_trava=False)
+        self.assertEqual(set(feitas.arquivos), {"AndroidManifest.xml", "classes3.dex"})
+        pronto = nativos.por_no_motor(feitas, motor, self.tmp / "com.apk")
+        with zipfile.ZipFile(pronto) as z:
+            self.assertIn("o código Java classes2.dex está estragado", nativos.faltas_no_apk(z, feitas))
+        with zipfile.ZipFile(motor) as z:
+            faltas = " / ".join(nativos.faltas_no_apk(z, feitas))
+        for falta in ("application " + ligar.APLICACAO, "receiver " + ligar.AVISO, "RECEIVE_BOOT_COMPLETED"):
+            self.assertIn(falta, faltas)
+
+    def test_nao_passa_por_cima_das_pecas_do_jogo(self):
+        motor = zip_de(self.tmp / "motor.apk", {"AndroidManifest.xml": MANIFESTO, "classes.dex": b"motor"})
+        arquivos = {"classes2.dex": b"do jogo"}
+        ligar.por(arquivos, motor, sem_trava=True)
+        self.assertEqual(arquivos["classes2.dex"], b"do jogo")
+        self.assertEqual(arquivos["classes3.dex"], ligar.CODIGO.read_bytes())
+
+    def test_motor_estragado_da_erro_claro(self):
+        motor = zip_de(self.tmp / "motor.apk", {"AndroidManifest.xml": b"nada"})
+        with self.assertRaisesRegex(ErroGerador, "abre o jogo ao ligar.*Nada foi gerado"):
+            ligar.por({}, motor, sem_trava=False)
+
+
+class TestPedidos(CasoComPasta):
+    """As permissões que o CÓDIGO do jogo pede passam pela fila da trava."""
+
+    def test_so_na_montagem_e_volta_como_era(self):
+        proj = self.tmp / "jogo"
+        antes = {"scripts/foto.gd": b"func _ready():\r\n\tOS.request_permissions()\r\n\tOS . request_permission( \"CAMERA\" )\r\n",
+                 "scripts/outro.gd": b"extends Node\n# OS.has_feature\n", "project.godot": b"config_version=4\n"}
+        for nome, dados in antes.items():
+            (proj / nome).parent.mkdir(parents=True, exist_ok=True)
+            (proj / nome).write_bytes(dados)
+        posta = trava.por(proj, "3.6", "Jogo")
+        a_trava = (proj / trava.CAMINHO).read_bytes()
+        self.assertEqual(ligar.segurar_pedidos(proj, posta), ["scripts/foto.gd"])
+        self.assertEqual((proj / "scripts/foto.gd").read_bytes(),
+                         b"func _ready():\r\n\tLicenca.pedir_permissao()\r\n\tLicenca.pedir_permissao( \"CAMERA\" )\r\n")
+        self.assertEqual((proj / trava.CAMINHO).read_bytes(), a_trava)      # a trava é quem pede de verdade
+        posta.desfazer()
+        self.assertEqual({n: (proj / n).read_bytes() for n in antes}, antes)
+
+    def test_a_trava_dos_dois_motores_tem_a_fila(self):
+        for motor in ("3.6", "4.6.1"):
+            with self.subTest(motor=motor):
+                texto = trava.texto_da_trava(motor, "Jogo")
+                self.assertRegex(texto, r"func pedir_permissao\(nome: String = \"\"\) -> bool:\n\tif not _liberado:")
+                # só o _liberar libera e avisa o Android; as três telas de máquina trancada desavisam
+                self.assertEqual(texto.count("_liberado = true"), 1)
+                self.assertEqual(texto.count("_avisar_o_android(true)"), 1)
+                self.assertEqual(texto.count("\t_avisar_o_android(false)\n"), 3)
+
+
+@unittest.skipUnless(FONTES.is_dir(), "o Gerador empacotado não leva os fontes")
+class TestCodigoJava(unittest.TestCase):
+    def setUp(self):
+        self.fontes = {p.stem: p.read_text(encoding="utf-8") for p in FONTES.rglob("*.java")}
+
+    def test_os_nomes_sao_os_mesmos_dos_dois_lados(self):
+        self.assertEqual(nativos.classes_do_dex(ligar.CODIGO.read_bytes()) & {
+            "br/com/lazersport/ligar/Ligar", "br/com/lazersport/ligar/Ligou"},
+            {"br/com/lazersport/ligar/Ligar", "br/com/lazersport/ligar/Ligou"})
+        self.assertIn(f'"{ligar.SEM_TRAVA}"', self.fontes["Ligar"])
+        recado = re.search(r'LIBERADO = "(\w+)"', self.fontes["Ligar"]).group(1)
+        for motor in ("3.6", "4.6.1"):
+            self.assertIn(f'const RECADO := "user://{recado}"', trava.texto_da_trava(motor, "Jogo"))
+
+    def test_nada_aparece_por_cima_do_jogo(self):
+        """Nenhum aviso, janela ou botão desenhado: só a página do Android, e o recado de texto em cima DELA."""
+        tudo = "\n".join(self.fontes.values())
+        for proibido in ("AlertDialog", "WindowManager", "addView", "Notification", "setContentView"):
+            self.assertNotIn(proibido, tudo)
+        self.assertEqual(tudo.count("Toast.makeText"), 2)
+        self.assertEqual(tudo.count("ACTION_MANAGE_OVERLAY_PERMISSION"), 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

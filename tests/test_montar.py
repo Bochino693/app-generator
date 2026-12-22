@@ -10,7 +10,8 @@ from unittest import mock
 
 from ajuda import (chave_pool, CHAVE, GODOT_FALSO, OUTRA_CHAVE, SHA, CasoComPasta, SiteFalso, arquivos_de_jogo,
                    chave_do_build, fixture, instalar_pool_falso, instalar_template_falso, zip_github)
-from lsgerador import montar, trava
+from lsgerador import ligar, montar, trava
+from lsgerador.axml import Axml
 from lsgerador.chaves import chave_do_serial, digital_da_chave
 from lsgerador.ferramentas import Ferramentas
 from lsgerador.licenca import hash_serial
@@ -122,6 +123,27 @@ class CasoMontar(CasoComPasta):
 
 class TestMontar(CasoMontar):
     # ------------------------------------------------------------ os 4 tipos
+    def conferir_motor(self, visto, res, digital):
+        """O jogo saiu do motor DESTA chave (o APK, de uma cópia dele com a peça que abre o jogo ao ligar)."""
+        motor = self.fer.template_por_digital(self.v["motor"], self.v["plataforma"], digital)
+        if self.v["plataforma"] != "android":
+            self.assertIn(f'custom_template/release="{motor.as_posix()}"', visto["presets"])
+            return
+        copia = self.pastas.downloads / f"motor-com-pecas-{os.getpid()}.apk"
+        self.assertIn(f'custom_template/release="{copia.as_posix()}"', visto["presets"])
+        self.assertFalse(copia.exists())        # (e a cópia não fica no PC)
+        with zipfile.ZipFile(motor) as antes, zipfile.ZipFile(res.arquivo) as apk:
+            libs = [n for n in antes.namelist() if n.startswith("lib/")]
+            self.assertEqual(len(libs), 2)
+            for nome in libs:
+                self.assertEqual(antes.read(nome), apk.read(nome))
+            manifesto = Axml(apk.read("AndroidManifest.xml"))
+            app = manifesto.filhos(manifesto.raiz(), "application")[0]
+            self.assertEqual(manifesto.atributo(app, "name"), ligar.APLICACAO)
+            valores = {manifesto.atributo(i, "name"): manifesto.atributo(i, "value")
+                       for i in manifesto.filhos(app, "meta-data")}
+            self.assertEqual(valores[ligar.SEM_TRAVA], "sim" if res.sem_trava else "nao")
+
     def _montar_e_conferir(self, chave_variante, extensao):
         self.preparar(chave_variante)
         res = self.montador.montar(self.pedido())
@@ -144,8 +166,7 @@ class TestMontar(CasoMontar):
         self.assertNotIn("ABCDEFGHJKLMNPQR", visto["licenca"])
         chave_esp = self.chave_esperada
         self.assertNotEqual(chave_esp, CHAVE)  # a chave do build é DERIVADA, nunca a mestra
-        tpl = self.fer.template_por_digital(v["motor"], v["plataforma"], self.digital_esperado).as_posix()
-        self.assertIn(f'custom_template/release="{tpl}"', visto["presets"])
+        self.conferir_motor(visto, res, self.digital_esperado)
         if v["motor"] == "3.6":
             self.assertTrue(visto["no_window"])
             self.assertIn("script_export_mode=2", visto["presets"])
@@ -622,9 +643,7 @@ class TestMontar(CasoMontar):
                 self.assertEqual(visto["preset"], nome)
                 self.assertIn(f'name="{nome}"', visto["presets"])
                 self.assertIn(plataforma, visto["presets"])
-                tpl = self.fer.template_por_digital(self.v["motor"], self.v["plataforma"],
-                                                    self.digital_esperado).as_posix()
-                self.assertIn(f'custom_template/release="{tpl}"', visto["presets"])
+                self.conferir_motor(visto, res, self.digital_esperado)
                 if self.v["plataforma"] == "android":
                     self.assertIn('package/unique_name="com.lazersport.gridblast"', visto["presets"])
                 self.assertTrue(any("criando “" in l for l in self.logs))
@@ -779,8 +798,7 @@ class TestMontar(CasoMontar):
         self.assertNotIn("Licenca=", visto["projeto"])
         # a chave é a primeira do pool deste PC (não há serial para escolher outra)
         chave0 = chave_pool(CHAVE, 0)
-        tpl = self.fer.template_por_digital(v["motor"], v["plataforma"], digital_da_chave(chave0)).as_posix()
-        self.assertIn(f'custom_template/release="{tpl}"', visto["presets"])
+        self.conferir_motor(visto, res, digital_da_chave(chave0))
         self.assertIs(motor_tem_a_chave(res.arquivo, chave0), True)
         self.assertEqual(self.compilados, [])
         # a conferência diz o que o arquivo é, e confere o resto (criptografia e motor)

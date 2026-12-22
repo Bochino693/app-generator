@@ -1,0 +1,346 @@
+package br.com.lazersport.ligar;
+
+import android.app.Activity;
+import android.app.Application;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.provider.Settings;
+import android.util.Log;
+import android.widget.Toast;
+
+import java.io.File;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * O JOGO LIGA COM A TV BOX, E NADA É PERGUNTADO ANTES DO ATIVADOR.
+ *
+ * O Gerador Lazer &amp; Sport põe esta peça em todo APK. Ela é a "aplicação" do
+ * jogo (o Android a cria antes de qualquer tela) e cuida de duas coisas:
+ *
+ * 1. LIGAR: o aviso de "ligou" do Android chega na Ligou, que abre o jogo. Até o
+ *    Android 9 isso basta. Do 10 em diante o Android só deixa um app abrir
+ *    sozinho com "Sobrepor a outros apps" permitido: a página dessa permissão é
+ *    aberta uma vez, logo depois da ativação, com o operador ainda na frente da
+ *    máquina. Nunca no meio de uma partida: só nos primeiros segundos.
+ *
+ * 2. DEPOIS DO ATIVADOR: enquanto o serial não foi digitado, as portas do jogo
+ *    por onde o Android faz perguntas (usar o Arduino que está no USB, ser a
+ *    tela inicial) ficam desligadas, e voltam a ser como eram na ativação.
+ *
+ * Quem diz que o jogo está liberado é a trava: ela grava o arquivo LIBERADO na
+ * pasta do jogo. Esse arquivo não abre nada: sem o serial a trava continua lá.
+ * APK gerado sem a trava traz isso escrito no manifesto.
+ *
+ * Nenhum método deixa um erro escapar: um erro de Java aqui derrubaria o jogo.
+ */
+public class Ligar extends Application {
+    static final String MARCA = "LazerLigar";
+    private static final String LIBERADO = "lazer_liberado";
+    /** No manifesto: "sim" se o APK foi gerado sem a trava. */
+    private static final String SEM_TRAVA = "br.com.lazersport.ligar.SEM_TRAVA";
+    private static final String GUARDADO = "lazer_ligar";
+    private static final String USB = "android.hardware.usb.action.USB_DEVICE_ATTACHED";
+
+    private static final long OLHAR_MS = 1000;
+    /** O jogo tem que estar na frente, sem nenhuma pergunta aberta, há este tempo: as perguntas do
+     *  próprio jogo (câmera, Arduino) vêm uma atrás da outra, e esta fica para depois delas. */
+    private static final long SOSSEGO_MS = 8000;
+    /** Depois disto (da abertura ou da ativação) não pede mais nada: pode haver alguém jogando. */
+    private static final long PRAZO_MS = 90 * 1000;
+    /** Quantas vezes a página é aberta, no total, se o operador não permitir. */
+    private static final int VEZES = 3;
+
+    static volatile boolean telaCriada = false;
+    static volatile boolean naFrente = false;
+
+    private final Handler relogio = new Handler(Looper.getMainLooper());
+    private Activity tela;
+    private List<ComponentName> asPortas;
+    private boolean liberado;
+    private boolean pedido = false;
+    private long desde;
+    private long sossegadoDesde;
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        try {
+            if (!processoDoJogo()) {
+                return;
+            }
+            liberado = estaLiberado();
+            desde = SystemClock.elapsedRealtime();
+            if (liberado) {
+                abrirPortas();
+            } else {
+                fecharPortas();
+            }
+            registerActivityLifecycleCallbacks(new Telas());
+        } catch (Throwable erro) {
+            Log.w(MARCA, "comeco", erro);
+        }
+    }
+
+    /** O Godot reinicia o jogo por outro processo (ProcessPhoenix): nele não há nada a fazer. */
+    private boolean processoDoJogo() {
+        try {
+            java.io.FileInputStream f = new java.io.FileInputStream("/proc/self/cmdline");
+            byte[] b = new byte[256];
+            int n = f.read(b);
+            f.close();
+            String nome = new String(b, 0, Math.max(n, 0), "UTF-8");
+            int fim = nome.indexOf('\0');
+            return getPackageName().equals(fim < 0 ? nome.trim() : nome.substring(0, fim));
+        } catch (Throwable erro) {
+            return true;
+        }
+    }
+
+    private String noManifesto(String nome) {
+        try {
+            Bundle b = getPackageManager().getApplicationInfo(getPackageName(), PackageManager.GET_META_DATA).metaData;
+            Object v = b == null ? null : b.get(nome);
+            return v == null ? "" : v.toString();
+        } catch (Throwable erro) {
+            return "";
+        }
+    }
+
+    private boolean estaLiberado() {
+        return "sim".equals(noManifesto(SEM_TRAVA)) || new File(getFilesDir(), LIBERADO).exists();
+    }
+
+    // ------------------------------------------------------------ as telas do jogo
+    private final class Telas implements ActivityLifecycleCallbacks {
+        @Override
+        public void onActivityCreated(Activity a, Bundle b) {
+            telaCriada = true;
+        }
+
+        @Override
+        public void onActivityStarted(Activity a) {
+        }
+
+        @Override
+        public void onActivityResumed(Activity a) {
+            naFrente = true;
+            tela = a;
+            sossegadoDesde = SystemClock.elapsedRealtime();
+            relogio.removeCallbacks(olhar);
+            relogio.postDelayed(olhar, OLHAR_MS);
+        }
+
+        @Override
+        public void onActivityPaused(Activity a) {
+            naFrente = false;
+            relogio.removeCallbacks(olhar);
+        }
+
+        @Override
+        public void onActivityStopped(Activity a) {
+        }
+
+        @Override
+        public void onActivitySaveInstanceState(Activity a, Bundle b) {
+        }
+
+        @Override
+        public void onActivityDestroyed(Activity a) {
+            if (a == tela) {
+                tela = null;
+                telaCriada = false;
+            }
+        }
+    }
+
+    private final Runnable olhar = new Runnable() {
+        @Override
+        public void run() {
+            boolean continua = true;
+            try {
+                continua = umaOlhada();
+            } catch (Throwable erro) {
+                Log.w(MARCA, "olhada", erro);
+            }
+            if (continua && naFrente) {
+                relogio.postDelayed(this, OLHAR_MS);
+            }
+        }
+    };
+
+    /** false = não há mais nada a esperar nesta abertura. */
+    private boolean umaOlhada() {
+        long agora = SystemClock.elapsedRealtime();
+        if (!liberado) {
+            if (!estaLiberado()) {
+                fecharPortas();     // há jogo que religa a tela inicial dele logo que abre (o quiosque dos Kids)
+                return true;
+            }
+            liberado = true;
+            desde = agora;
+            sossegadoDesde = agora;
+            Log.i(MARCA, "ativado: as perguntas do Android estao liberadas");
+            abrirPortas();
+        }
+        if (!estaLiberado()) {      // (a trava não aceitou a ativação guardada: voltou a pedir o serial)
+            liberado = false;
+            return true;
+        }
+        if (pedido || Build.VERSION.SDK_INT < 29 || agora - desde > PRAZO_MS || podeAbrirSozinho()) {
+            return false;
+        }
+        if (tela == null || !tela.hasWindowFocus()) {   // há uma pergunta aberta por cima
+            sossegadoDesde = agora;
+            return true;
+        }
+        if (agora - sossegadoDesde < SOSSEGO_MS) {
+            return true;
+        }
+        pedido = true;
+        pedirSobrepor(tela);
+        return false;
+    }
+
+    // ------------------------------------------------------------ abrir sozinho no Android 10+
+    boolean podeAbrirSozinho() {
+        try {
+            return Build.VERSION.SDK_INT < 29 || Settings.canDrawOverlays(this);
+        } catch (Throwable erro) {
+            return false;
+        }
+    }
+
+    private void pedirSobrepor(Activity a) {
+        SharedPreferences p = getSharedPreferences(GUARDADO, MODE_PRIVATE);
+        int vezes = p.getInt("vezes", 0);
+        if (vezes >= VEZES) {
+            return;
+        }
+        Intent dele = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName()));
+        boolean abriu = abrir(a, dele) || abrir(a, new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION));
+        Log.i(MARCA, "pedindo 'sobrepor a outros apps' para ligar com o aparelho: " + (abriu ? "aberto" : "sem essa pagina"));
+        if (!abriu) {
+            return;
+        }
+        p.edit().putInt("vezes", vezes + 1).apply();
+        final String aviso = "Para o jogo abrir sozinho ao ligar: permita e aperte VOLTAR.";
+        Toast.makeText(this, aviso, Toast.LENGTH_LONG).show();
+        relogio.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (!naFrente && !podeAbrirSozinho()) {
+                    Toast.makeText(Ligar.this, aviso, Toast.LENGTH_LONG).show();
+                }
+            }
+        }, 3500);
+    }
+
+    private boolean abrir(Activity a, Intent i) {
+        try {
+            a.startActivity(i);     // (sem perguntar antes se existe: o Android 11 responde "não" mesmo existindo)
+            return true;
+        } catch (Throwable erro) {
+            Log.i(MARCA, "nao abriu " + i.getAction() + ": " + erro);
+            return false;
+        }
+    }
+
+    // ------------------------------------------------------------ as portas por onde o Android pergunta
+    /** As telas do jogo que atendem o Arduino no USB ou a tecla Home (menos a tela do próprio jogo). */
+    private List<ComponentName> portas() {
+        if (asPortas != null) {
+            return asPortas;
+        }
+        PackageManager pm = getPackageManager();
+        Intent casa = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME);
+        List<ComponentName> doJogo = achar(pm, new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER));
+        doJogo.addAll(achar(pm, new Intent(Intent.ACTION_MAIN).addCategory("android.intent.category.LEANBACK_LAUNCHER")));
+        List<ComponentName> todas = achar(pm, casa);
+        todas.addAll(achar(pm, new Intent(USB)));
+        List<ComponentName> r = new ArrayList<ComponentName>();
+        for (ComponentName c : todas) {
+            if (!doJogo.contains(c) && !r.contains(c)) {
+                r.add(c);
+            }
+        }
+        asPortas = r;
+        return r;
+    }
+
+    private List<ComponentName> achar(PackageManager pm, Intent i) {
+        i.setPackage(getPackageName());
+        int desligadas = Build.VERSION.SDK_INT >= 24 ? PackageManager.MATCH_DISABLED_COMPONENTS
+                : PackageManager.GET_DISABLED_COMPONENTS;
+        List<ComponentName> r = new ArrayList<ComponentName>();
+        for (ResolveInfo x : pm.queryIntentActivities(i, desligadas)) {
+            if (x.activityInfo != null) {
+                r.add(new ComponentName(x.activityInfo.packageName, x.activityInfo.name));
+            }
+        }
+        return r;
+    }
+
+    private void fecharPortas() {
+        PackageManager pm = getPackageManager();
+        SharedPreferences p = getSharedPreferences(GUARDADO, MODE_PRIVATE);
+        for (ComponentName c : portas()) {
+            try {
+                int era = pm.getComponentEnabledSetting(c);
+                if (era == PackageManager.COMPONENT_ENABLED_STATE_DISABLED) {
+                    continue;
+                }
+                // (guarda antes de desligar: se a luz cair no meio, a volta continua certa)
+                p.edit().putInt("porta:" + c.getClassName(), era).commit();
+                pm.setComponentEnabledSetting(c, PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP);
+                Log.i(MARCA, "ate a ativacao, desligada: " + c.getClassName());
+            } catch (Throwable erro) {
+                Log.w(MARCA, "fechar " + c, erro);
+            }
+        }
+    }
+
+    private void abrirPortas() {
+        PackageManager pm = getPackageManager();
+        SharedPreferences p = getSharedPreferences(GUARDADO, MODE_PRIVATE);
+        for (String chave : new ArrayList<String>(p.getAll().keySet())) {
+            if (!chave.startsWith("porta:")) {
+                continue;
+            }
+            String classe = chave.substring(6);
+            try {
+                pm.setComponentEnabledSetting(new ComponentName(getPackageName(), classe), p.getInt(chave, 0),
+                        PackageManager.DONT_KILL_APP);
+                Log.i(MARCA, "de volta: " + classe);
+            } catch (Throwable erro) {
+                Log.w(MARCA, "abrir " + classe, erro);     // (a versão nova do jogo pode não ter mais essa tela)
+            }
+            p.edit().remove(chave).apply();
+        }
+    }
+
+    // ------------------------------------------------------------ abrir o jogo
+    static boolean abrirJogo(Context c) {
+        PackageManager pm = c.getPackageManager();
+        Intent i = pm.getLaunchIntentForPackage(c.getPackageName());
+        if (i == null && Build.VERSION.SDK_INT >= 21) {
+            i = pm.getLeanbackLaunchIntentForPackage(c.getPackageName());
+        }
+        if (i == null) {
+            return false;
+        }
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        c.startActivity(i);
+        return true;
+    }
+}

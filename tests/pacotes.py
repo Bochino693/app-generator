@@ -27,6 +27,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from lsgerador import aes  # noqa: E402
 
+#: O manifesto do motor do Godot 3.6, como ele é.
+MANIFESTO_DO_MOTOR = (Path(__file__).resolve().parent / "fixtures" / "AndroidManifest_godot36_modelo.bin").read_bytes()
 
 def cifrado_godot4(dados: bytes, chave: str) -> bytes:
     """`dados` como o Godot 4 grava um arquivo criptografado com a `chave` (64 hexadecimais)."""
@@ -103,18 +105,19 @@ def bibliotecas_falsas(chave: str = "", arquiteturas=("armeabi-v7a", "arm64-v8a"
 def modelo_apk(caminho, chave: str = "", blindado: bool = True) -> Path:
     """O modelo (template) de Android que a compilação deixa pronto: um APK só com o motor."""
     with zipfile.ZipFile(caminho, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr("AndroidManifest.xml", b"\x03\x00\x08\x00" + os.urandom(100))
+        z.writestr("AndroidManifest.xml", MANIFESTO_DO_MOTOR)
         for nome, dados in bibliotecas_falsas(chave, blindado=blindado).items():
             z.writestr(nome, dados)
     return Path(caminho)
 
 
 def bibliotecas_de(modelo) -> dict | None:
-    """As bibliotecas do motor que estão num modelo de Android (None se ele não for um APK)."""
+    """O que o Godot copia do modelo de Android para o APK (None se ele não for um APK)."""
     if not zipfile.is_zipfile(modelo):
         return None
     with zipfile.ZipFile(modelo) as z:
-        return {n: z.read(n) for n in z.namelist() if n.startswith("lib/") and n.endswith(".so")}
+        return {n: z.read(n) for n in z.namelist() if n.startswith("lib/") and n.endswith(".so")
+                or n == "AndroidManifest.xml" or n.startswith("classes") and n.endswith(".dex")}
 
 
 def compactado(dados: bytes, modo: int = 1, bloco: int = 4096) -> bytes:
@@ -158,8 +161,9 @@ def exe(caminho, pacote_do_jogo: bytes | None, motor: bytes | None = None) -> Pa
 def apk(caminho, arquivos: dict, assinado: bool = True, bibliotecas: dict | None = None) -> Path:
     """Um .apk com os arquivos do jogo em assets/ ({"autoload/Licenca.gde": bytes}) e o motor em lib/."""
     with zipfile.ZipFile(caminho, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr("AndroidManifest.xml", b"\x03\x00\x08\x00" + os.urandom(500))
-        for nome, dados in (bibliotecas if bibliotecas is not None else bibliotecas_falsas()).items():
+        do_motor = {"AndroidManifest.xml": MANIFESTO_DO_MOTOR,
+                    **(bibliotecas if bibliotecas is not None else bibliotecas_falsas())}
+        for nome, dados in do_motor.items():
             z.writestr(nome, dados)
         if assinado:
             z.writestr("META-INF/CERT.SF", "Signature-Version: 1.0\n")

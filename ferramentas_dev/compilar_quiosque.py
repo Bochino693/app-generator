@@ -3,7 +3,9 @@
   * o MODO QUIOSQUE (ferramentas_dev/quiosque) -> lsgerador/modelos/quiosque.dex, que entra no APK
     dos jogos que pedem o quiosque (quiosque.py);
   * a TELA CHEIA de TV Box (ferramentas_dev/tela_cheia) -> lsgerador/modelos/tela_cheia.dex, que
-    entra no APK dos jogos que pedem isso no roteiro deles (nativos.py). Usa --qual tela_cheia.
+    entra no APK dos jogos que pedem isso no roteiro deles (nativos.py). Usa --qual tela_cheia;
+  * o LIGAR COM O APARELHO (ferramentas_dev/ligar) -> lsgerador/modelos/ligar.dex, que entra em
+    todo APK (ligar.py). Usa --qual ligar.
 
 Só precisa rodar de novo quando um .java mudar. O PC de quem usa o Gerador não
 compila nada disto: ele recebe o quiosque.dex pronto, dentro do Gerador.
@@ -40,7 +42,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--android-jar", required=True, type=Path)
     ap.add_argument("--d8-jar", required=True, type=Path)
-    ap.add_argument("--qual", default="quiosque", choices=["quiosque", "tela_cheia"])
+    ap.add_argument("--qual", default="quiosque", choices=["quiosque", "tela_cheia", "ligar"])
     ap.add_argument("--saida", type=Path)
     args = ap.parse_args()
     args.saida = args.saida or DESTINO / f"{args.qual}.dex"

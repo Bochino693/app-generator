@@ -62,6 +62,9 @@ _COPIA = "https://github.com/Bochino693/app-generator/releases/download/motores/
 _LIMITE_DA_BIBLIOTECA = 60 * 1024 * 1024
 #: A tela cheia para TV Box que alguns jogos pedem no roteiro deles (feita por ferramentas_dev/compilar_quiosque.py).
 TELA_CHEIA = pasta_modelos() / "tela_cheia.dex"
+_HOME, _PADRAO = "android.intent.category.HOME", "android.intent.category.DEFAULT"
+#: A porta por onde o jogo atende a tecla Home (um apelido da tela dele).
+TELA_INICIAL = "br.com.lazersport.ligar.Inicio"
 _META_TELA_CHEIA = ("org.godotengine.plugin.v1.LazerTelaCheia", "br.com.lazersport.kids.TelaCheia")
 
 
@@ -814,7 +817,19 @@ def _do_jogo_no_manifesto(x: Axml, pecas: Pecas):
     app = x.filhos(topo, "application")[0]
     filtro = _tela_do_jogo(x, app)
     for nome in pecas.categorias if filtro is not None else []:
+        if nome in (_HOME, _PADRAO) and _HOME in pecas.categorias:
+            continue
         if nome not in {x.atributo(i, "name") for i in x.filhos(filtro, "category")}:
+            x.por_elemento(filtro, "category", {"name": nome})
+    if filtro is not None and _HOME in pecas.categorias:
+        # O jogo que se oferece como tela inicial da TV: por uma porta à parte, que fica fechada até a
+        # ativação (ligar.py). Na tela do próprio jogo, o Android perguntaria antes do serial.
+        tela = next(t for t in x.filhos(app, "activity") if filtro in x.filhos(t, "intent-filter"))
+        porta = x.por_elemento(app, "activity-alias", {"name": TELA_INICIAL, "enabled": True, "exported": True,
+                                                       "targetActivity": x.atributo(tela, "name")})
+        filtro = x.por_elemento(porta, "intent-filter")
+        x.por_elemento(filtro, "action", {"name": "android.intent.action.MAIN"})
+        for nome in (_HOME, _PADRAO):
             x.por_elemento(filtro, "category", {"name": nome})
     if pecas.tela_cheia and TELA_CHEIA.is_file():
         x.por_elemento(app, "meta-data", {"name": _META_TELA_CHEIA[0], "value": _META_TELA_CHEIA[1]})
@@ -857,6 +872,7 @@ def _registros(x: Axml) -> set:
     achados = {(x.nome(i), x.atributo(i, "name")) for i in x.filhos(topo) if x.nome(i) in _COM_NOME}
     for app in x.filhos(topo, "application"):
         achados |= {(x.nome(i), x.atributo(i, "name")) for i in x.filhos(app) if x.nome(i) in _COM_NOME}
+        achados.add(("application", x.atributo(app, "name")))
     filtro = _tela_do_jogo(x, x.filhos(topo, "application")[0])
     if filtro is not None:
         achados |= {("category", x.atributo(i, "name")) for i in x.filhos(filtro, "category")}
@@ -877,7 +893,12 @@ def faltas_no_apk(zf: zipfile.ZipFile, feitas: Preparadas) -> list:
                 faltas.append("a tabela de recursos não é a das peças do jogo")
         elif _DEX.fullmatch(nome):
             if codigo is None:      # (o quiosque junta os .dex num só: vale a classe estar em algum deles)
-                codigo = set().union(*(classes_do_dex(zf.read(n)) for n in nomes if _DEX.fullmatch(n)))
+                codigo = set()
+                for n in sorted(n for n in nomes if _DEX.fullmatch(n)):
+                    try:
+                        codigo |= classes_do_dex(zf.read(n))
+                    except (ErroGerador, struct.error, IndexError, ValueError):
+                        faltas.append(f"o código Java {n} está estragado")
             faltam = classes_do_dex(dados) - codigo
             if faltam:
                 faltas.append(f"{len(faltam)} classe(s) Java das peças do jogo não entraram ({min(faltam)}...)")

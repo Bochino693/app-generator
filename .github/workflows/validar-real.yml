@@ -292,6 +292,13 @@ jobs:
           - { jogo: strike-kids, godot: "3.6.3" }
           - { jogo: dragon-bowling-tvbox, godot: "3.6.3" }
           - { jogo: lazer-shot, godot: "3.6.3" }
+          # (estes não trazem peça: levam só a do Gerador, que abre o jogo ao ligar o aparelho)
+          - { jogo: craque-de-botao, godot: "3.6.3" }
+          - { jogo: grid-blast, godot: "3.6.3" }
+          - { jogo: speed-kids-android, godot: "3.6.3" }
+          - { jogo: moto-jet-kids-android, godot: "3.6.3" }
+          - { jogo: sky-kids-android, godot: "3.6.3" }
+          - { jogo: aqua-kids-android, godot: "3.6.3" }
           # (o vídeo comum do emulador não aguenta o desenho do Godot 4: a tela sai preta. O "swangle" aguenta)
           - { jogo: gol-flash-arena, godot: "4.6.1", video: swangle_indirect }
     env:

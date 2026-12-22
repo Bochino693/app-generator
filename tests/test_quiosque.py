@@ -624,8 +624,8 @@ class TestMontarComQuiosque(CasoComFerramentas):
         with zipfile.ZipFile(apk) as entrada, zipfile.ZipFile(novo, "w", zipfile.ZIP_DEFLATED) as saida:
             for info in entrada.infolist():
                 dados = entrada.read(info)
-                saida.writestr(info, quiosque.mudar_manifesto(EXPORTADO) if info.filename == "AndroidManifest.xml" else dados)
-            saida.writestr("classes.dex", DEX_DO_MOTOR + quiosque.DEX.read_bytes())
+                saida.writestr(info, quiosque.mudar_manifesto(dados) if info.filename == "AndroidManifest.xml" else dados)
+            saida.writestr("classes9.dex", quiosque.DEX.read_bytes())
         os.replace(novo, apk)
 
     def pedido(self, **kw):

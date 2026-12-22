@@ -12,6 +12,9 @@ da ativação, nem por um quadro: o robô olha as bordas da tela em cada quadro 
 
 Tela limpa: depois do serial, e em toda abertura seguinte, na tela só fica o que o jogo desenha. Nada da
 trava, nem um aviso, nem um número: quem confere são as cores da própria tela.
+
+Permissões: o jogo pede a câmera assim que abre, como o Lazer Shot. O pedido só pode chegar ao Android depois
+do serial; na máquina já ativada ele passa direto.
 """
 from __future__ import annotations
 
@@ -24,7 +27,7 @@ from pathlib import Path
 AQUI = Path(__file__).resolve()
 sys.path.insert(0, str(AQUI.parents[2]))
 
-from lsgerador import licenca, trava  # noqa: E402
+from lsgerador import licenca, ligar, trava  # noqa: E402
 
 SERIAL = "KIDS-2345-6789-ABCD"
 SAL = "0123456789abcdef0123456789abcdef"
@@ -36,6 +39,8 @@ var quadros := 0
 func _ready():
 	set("pause_mode", 2)
 	set("process_mode", 3)
+	OS.request_permission("CAMERA")
+	OS.request_permissions()
 	var camada = CanvasLayer.new()
 	camada.layer = 9999
 	add_child(camada)
@@ -117,6 +122,7 @@ func reabrir():
 		@ESPERA@(0.02)
 	dizer(piscou == 0 and not get_tree().paused, "aberto de novo, a ativação não aparece nem por um instante")
 	tela_limpa("aberto de novo,")
+	dizer(trava._liberado and str(trava._pedidos) == "[]", "aberto de novo, a permissão que o jogo pede não espera nada")
 	print("LSTRAVA FIM")
 	get_tree().quit()
 func andar():
@@ -127,6 +133,7 @@ func andar():
 		return
 	@ESPERA@(1.0)
 	var parado = jogo.quadros
+	dizer(not trava._liberado and trava._pedidos.size() == 2, "a permissão que o jogo pediu ao abrir está esperando: " + str(trava._pedidos))
 	var toda = trava._area_da_tela(0.0)
 	dizer(trava._largura_do_serial(@TAMANHO@) <= trava._linha.get_global_rect().size.x - 16, "o serial inteiro cabe no campo")
 	dizer(toda.size == (Vector2(720, 1280) if @GIRO@ else Vector2(1280, 720)), "a trava usa a tela como o jogo a desenha: " + str(toda))
@@ -173,6 +180,7 @@ func andar():
 	@ESPERA@(0.5)
 	dizer(not get_tree().paused and jogo.quadros > parado, "com o serial o jogo anda")
 	tela_limpa("depois do serial,")
+	dizer(trava._liberado and trava._pedidos.size() == 0, "depois do serial a permissão foi pedida")
 	teclar("5")
 	@ESPERA@(0.2)
 	dizer(jogo.creditos == 1, "a tecla 5 voltou a ser do jogo")
@@ -230,6 +238,7 @@ def provar(godot: str, motor: str, giro: bool, fotos: Path | None) -> list:
             'window/size/height=720\nwindow/size/viewport_width=1280\nwindow/size/viewport_height=720\n'
             '[rendering]\nquality/driver/driver_name="GLES2"\nrenderer/rendering_method="gl_compatibility"\n',
             encoding="utf-8")
+        assert ligar.segurar_pedidos(p, trava.TravaPosta(p)) == ["jogo.gd"]
         comando = [godot, "--path", pasta, "--audio-driver", "Dummy"]
         if not os.environ.get("DISPLAY") and sys.platform.startswith("linux"):
             comando = ["xvfb-run", "-a", "-s", "-screen 0 1280x720x24", *comando]
