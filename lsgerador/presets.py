@@ -120,6 +120,10 @@ class Presets:
                 return bruto.split("=", 1)[1]
         return None
 
+    def chaves(self, secao: str) -> list:
+        """Os nomes que a seção já traz, na ordem do arquivo."""
+        return [k for s, k, _, _ in self._entradas() if s == secao and k is not None]
+
     def presets(self):
         """[(indice, nome, plataforma)] dos presets do arquivo."""
         achados = []
@@ -281,6 +285,11 @@ def garantir_preset(texto: str | None, *, nome: str, motor: str, plataforma: str
     return p.texto()
 
 
+#: O que o Godot só aceita preenchido quando a montagem é pelo Gradle.
+_SO_COM_GRADLE = ("custom_build/min_sdk", "custom_build/target_sdk",
+                  "gradle_build/min_sdk", "gradle_build/target_sdk")
+
+
 def aplicar_montagem(texto: str, *, preset: str, motor: str, plataforma: str, cripto: bool,
                      chave: str = "", template: Path, template_so_arm: bool = False,
                      keystore: Path | None = None, keystore_usuario: str = "", keystore_senha: str = "") -> str:
@@ -325,6 +334,14 @@ def aplicar_montagem(texto: str, *, preset: str, motor: str, plataforma: str, cr
                 p.definir(o, "keystore/release_password", keystore_senha)
         else:
             p.definir(o, "gradle_build/use_gradle_build", False)
+        # O jogo que no PC do programador é montado com o Gradle traz a versão mínima do Android e os
+        # complementos ligados. Fora do Gradle o Godot RECUSA exportar com qualquer um deles preenchido
+        # ("Use Custom Build" must be enabled...): aqui os complementos entram depois (nativos.py).
+        for chave_do_preset in p.chaves(o):
+            if chave_do_preset.startswith("plugins/"):
+                p.definir(o, chave_do_preset, False)
+            elif chave_do_preset in _SO_COM_GRADLE:
+                p.definir(o, chave_do_preset, "")
         if template_so_arm:
             # o template que o Gerador compila tem só ARM (é o que TV Box usa)
             p.definir(o, "architectures/armeabi-v7a", True)

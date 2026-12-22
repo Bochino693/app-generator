@@ -33,7 +33,7 @@ from .config import SITE_PADRAO, caminho_problematico
 from .capas import Capas
 from .diagramas import ABRIR_FORA, IMAGENS, Diagramas
 from .ferramentas import Ferramentas
-from .fonte import nome_da_obra, obra_pronta, obras_do_repo, preparar_fonte
+from .fonte import Cedeu, FilaDoCodigo, nome_da_obra, obra_pronta, obras_do_repo, preparar_fonte
 from .montar import Montador, Pedido, ler_historico
 from .site import ErroSite, SemInternet, Site, versao_ok
 from .util import Cancelado, ErroGerador, baixar, eh_windows, sha256_arquivo, tamanho_legivel
@@ -140,7 +140,8 @@ class Nucleo:
         self.ao_reiniciar = None           # o app.py ensina a fechar a janela para a versão nova assumir
 
         self.cancelar = threading.Event()
-        self.trava_fonte = threading.Lock()
+        self.fila = FilaDoCodigo()         # o GERAR tem preferência sobre o download automático
+        self._sync_depois = False          # o download automático deu a vez a uma tarefa: continua quando ela acabar
         self._trava = threading.RLock()
         self._cancelar_sync = threading.Event()
         self._sync_thread = None
@@ -784,8 +785,9 @@ class Nucleo:
 
         Roda sozinha ao entrar, a cada reconexão e de tempos em tempos. Uma
         pergunta ao site devolve o commit atual de todas as versões; o que já
-        está neste PC não baixa nem pede nada. Não trava a tela e cede a vez
-        ao GERAR pela trava_fonte. Com `catalogo` (o padrão quando alguém pede
+        está neste PC não baixa nem pede nada. Não trava a tela e dá a vez ao
+        GERAR (fonte.FilaDoCodigo): com uma tarefa rodando ela espera e continua
+        sozinha quando a tarefa acaba. Com `catalogo` (o padrão quando alguém pede
         pelo botão, e na conferência periódica), antes relê a lista de jogos
         do site: é assim que jogo novo entra sem reabrir o programa.
         """
@@ -793,6 +795,9 @@ class Nucleo:
             return {"ok": False, "erro": ""}
         if self.modo_offline or self.online is False or not self.site.token:
             return {"ok": False, "offline": True, "erro": "Sem internet. A atualização dos jogos precisa de conexão."}
+        if self.fila.ocupada():
+            self._sync_depois = True
+            return {"ok": True, "depois": True}
         if self._sync_thread is not None and self._sync_thread.is_alive():
             return {"ok": True, "ja_conferindo": True}
         if catalogo is None:
@@ -888,17 +893,25 @@ class Nucleo:
                 self.sync["jogo"] = titulo
             self.mudou()
             try:
-                with self.trava_fonte:
-                    if self._cancelar_sync.is_set():
-                        return interromper()
+                with self.fila.em_segundo_plano(v.get("repo") or "", self._cancelar_sync) as parar:
+                    if parar.is_set():
+                        raise Cancelado()
                     # outra versão do mesmo repositório pode ter acabado de baixar este commit
                     if commits is None or not obra_pronta(self.pastas, v, commits[0][v["id"]]):
                         antes = obras_do_repo(self.pastas, v.get("repo") or "")
-                        _, sha = preparar_fonte(site, v, self.pastas, lambda _t: None, cancelar=self._cancelar_sync)
+                        _, sha = preparar_fonte(site, v, self.pastas, lambda _t: None,
+                                                progresso=self.fila.avancou, cancelar=parar)
                         if nome_da_obra(v.get("repo") or "", sha) not in antes:
                             alvo = atualizados if antes else baixados
                             if titulo not in alvo:
                                 alvo.append(titulo)
+            except Cedeu:
+                if not self.fila.ocupada():      # a tarefa já acabou nesse meio-tempo: segue daqui mesmo
+                    a_baixar.append((jogo, v))
+                    continue
+                self._sync_depois = True
+                return interromper("Download automático dos outros jogos pausado: a vez é da tarefa que começou. "
+                                   "Continua sozinho depois.")
             except Cancelado:
                 return interromper()
             except SemInternet:
@@ -935,7 +948,7 @@ class Nucleo:
         self.mudou()
 
     # ================================================================ tarefas (uma por vez)
-    def _iniciar_tarefa(self, tipo, titulo, func, passos=None) -> dict:
+    def _iniciar_tarefa(self, tipo, titulo, func, passos=None, repo="") -> dict:
         with self._trava:
             if self.tarefa is not None:
                 return {"ok": False, "erro": "Espere terminar o que está rodando (ou cancele)."}
@@ -948,6 +961,7 @@ class Nucleo:
                 "inicio": time.time(), "passo": None,
                 "passos": [{"chave": c, "nome": n} for c, n in (passos or [])],
             }
+            self.fila.preferir(repo)   # a internet e o disco são desta tarefa: o download automático espera
         self.log(f"=== {titulo} ===")
         self.mudou()
         threading.Thread(target=self._rodar, args=(tipo, func), daemon=True, name=f"ls-{tipo}").start()
@@ -975,6 +989,7 @@ class Nucleo:
                 fim.update(extra() or {})
             except Exception:
                 pass
+        self.fila.liberar()
         with self._trava:
             self.tarefa = None
             self._fins += 1
@@ -992,6 +1007,16 @@ class Nucleo:
                 self.fase = "login"
         self.emitir("fim", fim)
         self.mudou()
+        if self._sync_depois and self.fase == "app":
+            self._continuar_a_conferencia()
+
+    def _continuar_a_conferencia(self):
+        """A tarefa acabou: o download automático dos jogos continua de onde deu a vez."""
+        sync = self._sync_thread
+        if sync is not None and sync is not threading.current_thread():
+            sync.join(timeout=5)       # ele está só terminando de sair
+        self._sync_depois = False
+        self.sincronizar()
 
     def cancelar_tarefa(self) -> dict:
         if self.tarefa:
@@ -1052,7 +1077,7 @@ class Nucleo:
                         busca=busca, criptografar=cripto, modo_chave=modo_chave,
                         pasta_saida=Path(pasta) if pasta else None, sem_trava=sem_trava)
         montador = Montador(self.site, self.ferramentas(), self.pastas, self.conf, log=self.log,
-                            progresso=self.progresso, cancelar=self.cancelar, trava_fonte=self.trava_fonte,
+                            progresso=self.progresso, cancelar=self.cancelar, fila=self.fila,
                             godot_cmd=self._godot_cmd, compilar_fn=self._compilar_fn or compilar_template,
                             passo=self._passo, motores=self._motores)
 
@@ -1074,7 +1099,7 @@ class Nucleo:
         self.resultado = None
         passos = [p for p in PASSOS_GERAR if (cripto or p[0] != "cripto") and not (sem_trava and p[0] == "serial")]
         titulo = f"Montando {v.get('nome', v['id'])}" + (" SEM a trava" if sem_trava else "")
-        return self._iniciar_tarefa("gerar", titulo, _tarefa, passos)
+        return self._iniciar_tarefa("gerar", titulo, _tarefa, passos, repo=v.get("repo") or "")
 
     @staticmethod
     def _resultado_dict(res, jogo, v) -> dict:

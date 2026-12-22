@@ -5,6 +5,7 @@ Tudo com um site de mentira e um Godot de mentira -- nada vai à rede.
 import json
 import os
 import queue
+import shutil
 import sys
 import threading
 import time
@@ -15,9 +16,10 @@ from ajuda import (CHAVE, GODOT_FALSO, SHA, CasoComPasta, SiteFalso, arquivos_de
                    instalar_template_falso, zip_github)
 
 from lsgerador.chaves import digital_da_chave
-from lsgerador.fonte import MARCA_OK
+from lsgerador.fonte import MARCA_OK, preparar_fonte
 from lsgerador.nucleo import LOGIN_SEM_INTERNET, SO_SUPER, Nucleo, resumo_da_conferencia
 from lsgerador.site import ErroSite, SemInternet
+from lsgerador.util import Cancelado
 
 BASE = "https://site-de-teste.invalid"
 EU = {"usuario": "chefe", "nome": "Chefe de Teste", "superusuario": True, "chave_configurada": True,
@@ -638,13 +640,105 @@ class TestConferenciaDosJogos(CasoNucleo):
 
     def test_duas_conferencias_ao_mesmo_tempo_viram_uma(self):
         n = self.logado()
-        with n.trava_fonte:                      # segura a conferência no meio
+        solta = threading.Event()
+        self.addCleanup(solta.set)
+
+        def segurar(*a, **k):                    # segura a conferência no meio
+            solta.wait(10)
+            return preparar_fonte(*a, **k)
+
+        with mock.patch("lsgerador.nucleo.preparar_fonte", segurar):
             self.assertTrue(n.sincronizar(forcar=True)["ok"])
             self.esperar(lambda: n.sync["fase"] == "baixando", o_que="chegar no download")
             self.assertTrue(n.sincronizar(forcar=True).get("ja_conferindo"))
             self.assertEqual((n.sync["jogo"], n.sync["total"]), ("GRID BLAST", 1))
-        self.esperar(lambda: not n.sync["ativo"], o_que="a conferência terminar")
+            solta.set()
+            self.esperar(lambda: not n.sync["ativo"], o_que="a conferência terminar")
         self.assertEqual(self.mundo["perguntas_commits"], 1)
+
+
+def _jogo(slug, repo):
+    v = dict(JOGOS[0]["variantes"][0], id=slug, nome=slug, repo=f"Bochino693/{repo}")
+    return dict(JOGOS[0], slug=slug, titulo=slug.upper(), variantes=[v])
+
+
+class TestGerarTemPreferencia(CasoNucleo):
+    """O defeito de até a 2.1.8: GERAR esperava, calado, o download automático de OUTRO jogo."""
+
+    def setUp(self):
+        super().setUp()
+        self.mundo["jogos"] = [_jogo("grande", "grande"), _jogo("outro", "outro"), _jogo("meu", "meu")]
+        self.mundo["commits"] = "auto"
+        self.solta = threading.Event()              # o download pendurado só anda quando isto liga
+        self.addCleanup(self.solta.set)
+        self.baixando = []
+
+        def baixar_pendurado(url, destino, progresso=None, cancelar=None, **k):
+            repo = destino.name.split("-")[1]
+            self.baixando.append(repo)
+            if repo in self.pendurados:
+                while not self.solta.wait(0.02):
+                    if cancelar is not None and cancelar.is_set():
+                        raise Cancelado()
+                    if progresso:
+                        progresso(5_000_000, 0)
+            shutil.copy(self.mundo["zip"], destino)
+            return destino
+
+        self.pendurados = {"grande"}
+        remendo = mock.patch("lsgerador.fonte.baixar", baixar_pendurado)
+        remendo.start()
+        self.addCleanup(remendo.stop)
+
+    def gerando(self, slug):
+        n = self.logado(auto_sincronizar=True)
+        self.esperar(lambda: self.baixando[:1] == ["grande"], o_que="o download automático do jogo grande começar")
+        fila = n.assinar()
+        self.assertTrue(n.gerar({"jogo": slug, "variante": slug, "estabelecimento": "Bar"})["ok"])
+        return n, fila
+
+    def test_gerar_nao_espera_o_download_de_outro_jogo(self):
+        n, fila = self.gerando("meu")
+        fim, _ = self.esperar_fim(fila, 15)          # o jogo grande continua pendurado o tempo todo
+        self.assertTrue(fim["ok"], fim["erro"])
+        self.assertEqual(self.baixando[:2], ["grande", "meu"])
+
+    def test_o_download_automatico_continua_sozinho_depois(self):
+        n, fila = self.gerando("meu")
+        self.esperar_fim(fila, 15)
+        self.pendurados.clear()
+        self.solta.set()
+        self.esperar(lambda: n.sync["n"] == 1 and not n.sync["ativo"], o_que="a conferência terminar")
+        self.assertEqual({p.name.split("-")[1] for p in self.pastas.obras.glob("*-*")}, {"grande", "outro", "meu"})
+        self.assertEqual(n.sync["erros"], [])
+
+    def test_gerar_o_mesmo_jogo_aproveita_o_download_e_mostra_o_avanco(self):
+        n, fila = self.gerando("grande")
+        self.esperar(lambda: (n.tarefa or {}).get("etapa") == "Baixando o código" and n.tarefa["feito"] == 5_000_000,
+                     o_que="o avanço do download aparecer na tarefa")
+        self.solta.set()
+        fim, _ = self.esperar_fim(fila, 15)
+        self.assertTrue(fim["ok"], fim["erro"])
+        self.assertEqual(self.baixando.count("grande"), 1)
+
+    def test_cancelar_funciona_enquanto_espera_o_mesmo_jogo(self):
+        n, fila = self.gerando("grande")
+        self.esperar(lambda: (n.tarefa or {}).get("passo") == "codigo", o_que="chegar no código")
+        n.cancelar_tarefa()
+        fim, _ = self.esperar_fim(fila, 5)
+        self.assertTrue(fim["cancelado"])
+        self.assertEqual(self.mundo["sites"][-1].criadas, [])
+
+    def test_conferir_durante_a_tarefa_fica_para_depois(self):
+        self.pendurados = {"meu"}
+        n = self.logado()
+        fila = n.assinar()
+        n.gerar({"jogo": "meu", "variante": "meu", "estabelecimento": "Bar"})
+        self.esperar(lambda: self.baixando == ["meu"], o_que="o download do GERAR começar")
+        self.assertEqual(n.sincronizar(forcar=True), {"ok": True, "depois": True})
+        self.assertFalse(n.sync["ativo"])
+        self.solta.set()
+        self.assertTrue(self.esperar_fim(fila, 15)[0]["ok"])
 
 
 class TestResumoDaConferencia(unittest.TestCase):

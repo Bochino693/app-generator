@@ -10,11 +10,12 @@ import tempfile
 import threading
 import time
 import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
 from lsgerador import util
-from lsgerador.util import Cancelado, ErroGerador, rodar
+from lsgerador.util import Cancelado, ErroGerador, baixar, rodar
 
 PY = sys.executable
 
@@ -134,6 +135,108 @@ class RodarTeste(unittest.TestCase):
         """Desliga o neto que o teste deixou vivo de propósito (e espera ele soltar os arquivos)."""
         (self.pasta / "parar").write_text("", encoding="utf-8")
         time.sleep(0.4)
+
+
+class _Servidor(BaseHTTPRequestHandler):
+    """Um servidor de arquivos com os defeitos da internet de verdade (cada teste liga o seu)."""
+    protocol_version = "HTTP/1.1"
+    dados = b""
+    continua = True          # aceita continuar do meio (Range)?
+    diz_tamanho = True
+    cortar_em = []           # em cada pedido, quantos bytes manda antes de derrubar a conexão (vazio = manda tudo)
+    pingar = False           # manda 1 byte de vez em quando, para sempre
+    pedidos = []
+
+    def log_message(self, *a):
+        pass
+
+    def do_GET(self):
+        cls = type(self)
+        inicio = 0
+        faixa = self.headers.get("Range")
+        cls.pedidos.append(faixa)
+        if faixa and cls.continua and self.headers.get("If-Range") == '"v1"':
+            inicio = int(faixa.split("=")[1].rstrip("-"))
+        corpo = cls.dados[inicio:]
+        self.send_response(206 if inicio else 200)
+        if cls.diz_tamanho:
+            self.send_header("Content-Length", str(len(corpo)))
+        if cls.continua:
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("ETag", '"v1"')
+        if inicio:
+            self.send_header("Content-Range", f"bytes {inicio}-{len(cls.dados) - 1}/{len(cls.dados)}")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.close_connection = True
+        try:
+            if cls.pingar:
+                while True:
+                    self.wfile.write(b".")
+                    self.wfile.flush()
+                    time.sleep(0.02)
+            self.wfile.write(corpo[:cls.cortar_em.pop(0)] if cls.cortar_em else corpo)
+        except OSError:
+            pass
+
+
+class BaixarTeste(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.destino = Path(self.tmp.name) / "arquivo.zip"
+        self.dados = bytes(range(256)) * 4000        # ~1 MB
+        self.servidor = type("Servidor", (_Servidor,), {"dados": self.dados, "pedidos": [], "cortar_em": []})
+        http = ThreadingHTTPServer(("127.0.0.1", 0), self.servidor)
+        http.daemon_threads = True
+        threading.Thread(target=http.serve_forever, daemon=True).start()
+        self.addCleanup(http.server_close)
+        self.addCleanup(http.shutdown)
+        self.url = f"http://127.0.0.1:{http.server_address[1]}/arquivo.zip"
+        pausa = mock.patch.object(util, "_esperar", lambda *a: None)
+        pausa.start()
+        self.addCleanup(pausa.stop)
+
+    def test_conexao_que_cai_no_meio_continua_de_onde_parou(self):
+        self.servidor.cortar_em = [300_000, 300_000]
+        avancos = []
+        baixar(self.url, self.destino, progresso=lambda f, t: avancos.append((f, t)))
+        self.assertEqual(self.destino.read_bytes(), self.dados)
+        self.assertEqual(self.servidor.pedidos, [None, "bytes=300000-", "bytes=600000-"])
+        self.assertEqual(avancos[-1], (len(self.dados), len(self.dados)))
+
+    def test_servidor_que_nao_continua_comeca_de_novo_e_nao_embola_o_arquivo(self):
+        self.servidor.continua = False
+        self.servidor.cortar_em = [300_000]
+        baixar(self.url, self.destino)
+        self.assertEqual(self.destino.read_bytes(), self.dados)
+        self.assertEqual(self.servidor.pedidos, [None, None])
+
+    def test_download_que_so_pinga_nao_fica_para_sempre(self):
+        self.servidor.pingar = True
+        self.servidor.diz_tamanho = False
+        inicio = time.monotonic()
+        with mock.patch.object(util, "JANELA_DO_DOWNLOAD", 0.4), self.assertRaises(ErroGerador) as e:
+            baixar(self.url, self.destino, tentativas=2)
+        self.assertLess(time.monotonic() - inicio, 8)
+        self.assertIn("a internet parou no meio do download", str(e.exception))
+        self.assertEqual(len(self.servidor.pedidos), 2)
+        self.assertEqual(list(Path(self.tmp.name).iterdir()), [])
+
+    def test_cancelar_no_meio_de_um_download_lento_e_na_hora(self):
+        self.servidor.pingar = True
+        cancelar = threading.Event()
+        threading.Timer(0.3, cancelar.set).start()
+        inicio = time.monotonic()
+        with self.assertRaises(Cancelado):
+            baixar(self.url, self.destino, cancelar=cancelar)
+        self.assertLess(time.monotonic() - inicio, 3)
+        self.assertEqual(list(Path(self.tmp.name).iterdir()), [])
+
+    def test_o_teto_de_tamanho_continua_valendo(self):
+        with self.assertRaises(ErroGerador):
+            baixar(self.url, self.destino, limite=1000)
+        self.assertEqual(len(self.servidor.pedidos), 1)
 
 
 if __name__ == "__main__":

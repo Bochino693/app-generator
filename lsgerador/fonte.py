@@ -9,9 +9,12 @@ deixa a segunda montagem bem mais rápida.
 from __future__ import annotations
 
 import re
+import threading
+from contextlib import contextmanager
 from pathlib import Path
 
-from .util import ErroGerador, apagar_pasta, baixar, extrair_zip
+from . import importar
+from .util import Cancelado, ErroGerador, apagar_pasta, baixar, extrair_zip
 
 MARCA_OK = ".lsgerador_extraido"
 GUARDAR_POR_REPO = 2  # quantos commits antigos de cada repositório ficam no cache
@@ -53,6 +56,97 @@ def obras_do_repo(pastas, repo: str) -> set:
         return set()
 
 
+class Cedeu(Exception):
+    """O download em segundo plano parou para dar a vez ao GERAR (continua depois, sozinho)."""
+
+
+class _Parar:
+    """O "pare" de um download em segundo plano: alguém cancelou a conferência, OU o GERAR pediu a vez."""
+
+    def __init__(self, cancelar):
+        self.cancelar = cancelar
+        self.ceder = threading.Event()
+
+    def is_set(self) -> bool:
+        return self.ceder.is_set() or bool(self.cancelar is not None and self.cancelar.is_set())
+
+
+class FilaDoCodigo:
+    """Quem pode mexer no código dos jogos agora: o GERAR ou a conferência em segundo plano.
+
+    O GERAR tem PREFERÊNCIA e nunca espera por outro jogo. Até a versão 2.1.8 os dois disputavam uma
+    trava só: quem clicava em GERAR com a conferência baixando (na primeira vez do PC são centenas de
+    MB) ficava olhando "Baixando o código do jogo", sem avanço e sem o Cancelar funcionar, à espera
+    do download de um jogo que não tinha nada a ver -- mesmo que o dele já estivesse no PC.
+
+      * preferir(repo): começou uma tarefa. O download de outro jogo para na hora e nenhum outro começa.
+        Se o que está baixando é o MESMO repositório, ele continua: é o que o GERAR vai usar.
+      * liberar(): a tarefa acabou.
+      * em_segundo_plano(repo): a conferência baixando um repositório (levanta Cedeu se não é a vez dela).
+      * do_gerar(repo): o GERAR usando um repositório; só espera se for este mesmo, mostrando o avanço.
+    """
+
+    def __init__(self):
+        self._mudou = threading.Condition()
+        self._preferem = 0
+        self._atual = ""            # o repositório que a conferência está baixando agora
+        self._parar = None
+        self._avanco = (0, 0)
+
+    def ocupada(self) -> bool:
+        with self._mudou:
+            return self._preferem > 0
+
+    def preferir(self, repo: str = ""):
+        with self._mudou:
+            self._preferem += 1
+            if self._parar is not None and self._atual != (repo or "").lower():
+                self._parar.ceder.set()
+
+    def liberar(self):
+        with self._mudou:
+            self._preferem = max(0, self._preferem - 1)
+
+    @contextmanager
+    def em_segundo_plano(self, repo: str, cancelar=None):
+        with self._mudou:
+            if self._preferem:
+                raise Cedeu()
+            parar = self._parar = _Parar(cancelar)
+            self._atual, self._avanco = (repo or "").lower(), (0, 0)
+        try:
+            yield parar
+        except Cancelado:
+            if parar.ceder.is_set():
+                raise Cedeu() from None
+            raise
+        finally:
+            with self._mudou:
+                self._atual, self._parar = "", None
+                self._mudou.notify_all()
+
+    def avancou(self, _etapa, feito=0, total=0):
+        """O avanço do download em segundo plano (para o GERAR mostrar, se for o jogo que ele espera)."""
+        self._avanco = (feito, total)
+
+    @contextmanager
+    def do_gerar(self, repo: str, log=None, progresso=None, cancelar=None):
+        avisou = False
+        while True:
+            with self._mudou:
+                if self._atual != (repo or "").lower() or not self._atual:
+                    break
+                if not avisou and log:
+                    log("O código deste jogo já estava sendo baixado: aproveitando o mesmo download.")
+                avisou = True
+                self._mudou.wait(0.3)
+            if cancelar is not None and cancelar.is_set():
+                raise Cancelado()
+            if progresso:
+                progresso("Baixando o código", *self._avanco)
+        yield
+
+
 def _limpar_antigos(pastas, base: str, manter: str, log):
     """Apaga zips e pastas extraídas de commits antigos do mesmo repositório."""
     # "bochino693-beta" não pode pegar "bochino693-beta7-...": confere o nome inteiro
@@ -90,6 +184,16 @@ def descartar_obra(projeto) -> bool:
     return False
 
 
+def _tamanho_da_ultima_vez(pastas, base: str) -> int:
+    """Quanto pesou o último zip deste repositório neste PC (o GitHub não diz o tamanho ao mandar)."""
+    exato = re.compile(rf"^{re.escape(base)}-[0-9a-f]{{12}}\.zip$")
+    try:
+        zips = [p for p in pastas.fontes.iterdir() if exato.match(p.name)]
+        return max(zips, key=lambda p: p.stat().st_mtime).stat().st_size if zips else 0
+    except OSError:
+        return 0
+
+
 def preparar_fonte(site, variante: dict, pastas, log, progresso=None, cancelar=None):
     """Garante o código do jogo extraído. Devolve (pasta_do_projeto_godot, commit)."""
     log(f"Pedindo ao site o link do código ({variante['repo']}, branch {variante['ref']})...")
@@ -107,9 +211,11 @@ def preparar_fonte(site, variante: dict, pastas, log, progresso=None, cancelar=N
         if not zip_local.exists():
             log(f"Baixando o código do jogo (commit {sha[:7]})...")
 
+            estimado = _tamanho_da_ultima_vez(pastas, base)
+
             def _prog(feito, total):
-                if progresso:
-                    progresso("Baixando o código", feito, total)
+                if progresso:       # sem o tamanho, vale o da última vez (até onde ele serve)
+                    progresso("Baixando o código", feito, total or (estimado if feito < estimado else 0))
 
             baixar(url, zip_local, progresso=_prog, cancelar=cancelar)
         else:
@@ -124,9 +230,21 @@ def preparar_fonte(site, variante: dict, pastas, log, progresso=None, cancelar=N
 
         try:
             extrair_zip(zip_local, obra, tirar_pasta_de_cima=True, progresso=_prog_ext, cancelar=cancelar)
+        except Cancelado:
+            raise                              # o zip está bom: na próxima não baixa de novo
         except Exception:
             zip_local.unlink(missing_ok=True)  # zip estragado: baixa de novo na próxima
             raise
+        try:
+            importar.anotar(obra)
+            antigas = sorted((p for p in pastas.obras.iterdir() if p != obra and (p / MARCA_OK).exists()
+                              and re.fullmatch(rf"{re.escape(base)}-[0-9a-f]{{12}}", p.name)),
+                             key=lambda p: p.stat().st_mtime, reverse=True)
+            copiados = importar.aproveitar(obra, antigas)
+            if copiados:
+                log(f"{copiados} imagens e sons não mudaram desde a versão anterior: já estão prontos.")
+        except OSError as exc:                 # é só economia de tempo: sem ela o Godot converte tudo
+            log(f"Não consegui aproveitar as imagens da versão anterior ({exc.__class__.__name__}).")
         (obra / MARCA_OK).write_text(sha, encoding="utf-8")
     else:
         log(f"Usando o código já extraído do commit {sha[:7]}.")

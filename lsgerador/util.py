@@ -36,43 +36,79 @@ def _checar_cancelar(cancelar):
         raise Cancelado()
 
 
-def baixar(url: str, destino: Path, progresso=None, cancelar=None, tentativas: int = 3, cabecalhos=None,
+#: Um download que recebe menos que isto (bytes) em JANELA_DO_DOWNLOAD segundos está parado. O
+#: tempo-limite da conexão só vale quando não chega NADA: uma conexão que pinga uns bytes de vez em
+#: quando ficava "baixando" para sempre.
+MINIMO_NA_JANELA = 48 * 1024
+JANELA_DO_DOWNLOAD = 60.0
+ESPERA_DA_CONEXAO = 30.0
+
+
+def _continuacao(resp, feito: int) -> bool:
+    """O servidor aceitou continuar de `feito` (206 com o trecho pedido)?"""
+    return getattr(resp, "status", 200) == 206 and \
+        str(resp.headers.get("Content-Range") or "").startswith(f"bytes {feito}-")
+
+
+def baixar(url: str, destino: Path, progresso=None, cancelar=None, tentativas: int = 4, cabecalhos=None,
            limite: int = 0) -> Path:
     """Baixa `url` para `destino` (via .parte, para não deixar arquivo pela metade).
+
+    Se a conexão cai ou PARA no meio, tenta de novo -- continuando de onde parou quando o servidor
+    deixa (o do GitHub e o do Java deixam; o zip do código de um jogo, não). Nunca fica pendurado:
+    ou anda, ou desiste dizendo o motivo.
 
     `limite` (bytes): para de baixar se o arquivo passar disso (0 = sem teto).
     """
     destino = Path(destino)
     destino.parent.mkdir(parents=True, exist_ok=True)
     parte = destino.with_name(destino.name + ".parte")
+    parte.unlink(missing_ok=True)
     ultimo_erro = None
+    feito, total, marca = 0, 0, ""      # marca: a identidade do arquivo no servidor (só com ela dá para continuar)
     for tentativa in range(1, tentativas + 1):
         _checar_cancelar(cancelar)
         try:
-            req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, **(cabecalhos or {})})
-            with urllib.request.urlopen(req, timeout=60) as resp, open(parte, "wb") as saida:
-                total = int(resp.headers.get("Content-Length") or 0)
+            pedido = {"User-Agent": USER_AGENT, **(cabecalhos or {})}
+            if feito and marca:
+                pedido.update({"Range": f"bytes={feito}-", "If-Range": marca})
+            req = urllib.request.Request(url, headers=pedido)
+            with urllib.request.urlopen(req, timeout=ESPERA_DA_CONEXAO) as resp:
+                if not (feito and marca and _continuacao(resp, feito)):
+                    feito = 0
+                    total = int(resp.headers.get("Content-Length") or 0)
+                    aceita = (resp.headers.get("Accept-Ranges") or "").strip().lower() == "bytes"
+                    etiqueta = resp.headers.get("ETag") or ""
+                    marca = etiqueta if aceita and total and etiqueta and not etiqueta.startswith("W/") else ""
                 if limite and total > limite:
                     raise ErroGerador(f"O arquivo é grande demais ({tamanho_legivel(total)}).")
-                feito = 0
                 ultimo_aviso = 0.0
-                while True:
-                    _checar_cancelar(cancelar)
-                    bloco = resp.read(1024 * 256)
-                    if not bloco:
-                        break
-                    saida.write(bloco)
-                    feito += len(bloco)
-                    if limite and feito > limite:
-                        raise ErroGerador("O arquivo é grande demais.")
-                    agora = time.monotonic()
-                    if progresso and (agora - ultimo_aviso > 0.3):
-                        progresso(feito, total)
-                        ultimo_aviso = agora
+                janela, na_janela = time.monotonic(), 0
+                with open(parte, "ab" if feito else "wb") as saida:
+                    while True:
+                        _checar_cancelar(cancelar)
+                        # read1: entrega o que chegou, sem esperar encher -- o Cancelar e a tela respondem na hora
+                        bloco = resp.read1(1024 * 256)
+                        if not bloco:
+                            break
+                        saida.write(bloco)
+                        feito += len(bloco)
+                        na_janela += len(bloco)
+                        if limite and feito > limite:
+                            raise ErroGerador("O arquivo é grande demais.")
+                        agora = time.monotonic()
+                        if agora - janela >= JANELA_DO_DOWNLOAD:
+                            if na_janela < MINIMO_NA_JANELA:
+                                raise IOError(f"a internet parou no meio do download (só {tamanho_legivel(na_janela)} "
+                                              f"em {int(agora - janela)} s)")
+                            janela, na_janela = agora, 0
+                        if progresso and (agora - ultimo_aviso > 0.3):
+                            progresso(feito, total)
+                            ultimo_aviso = agora
                 if progresso:
                     progresso(feito, total)
-            if total and parte.stat().st_size != total:
-                raise IOError(f"download incompleto ({parte.stat().st_size} de {total} bytes)")
+            if total and feito != total:
+                raise IOError(f"download incompleto ({feito} de {total} bytes)")
             os.replace(parte, destino)
             return destino
         except Cancelado:
@@ -83,15 +119,28 @@ def baixar(url: str, destino: Path, progresso=None, cancelar=None, tentativas: i
             raise
         except Exception as exc:  # rede caiu, servidor lento...
             ultimo_erro = exc
-            parte.unlink(missing_ok=True)
+            if not marca:           # este servidor não continua do meio: começa de novo
+                feito = 0
+                parte.unlink(missing_ok=True)
             if isinstance(exc, urllib.error.HTTPError):
                 exc.close()  # a resposta de erro segura a conexão: o código (exc.code) continua valendo
                 if exc.code in (401, 403, 404, 410):
                     break  # o servidor respondeu que não tem (ou não entrega): insistir não muda nada
             if tentativa < tentativas:
-                time.sleep(2 * tentativa)
+                _esperar(2 * tentativa, cancelar, parte)
+    parte.unlink(missing_ok=True)
     # a causa vai junto: quem chama consegue distinguir "o arquivo não existe" de "a internet caiu"
     raise ErroGerador(f"Não consegui baixar {url.split('?')[0]}: {ultimo_erro}") from ultimo_erro
+
+
+def _esperar(segundos: float, cancelar, parte: Path):
+    """A pausa entre duas tentativas, sem segurar o Cancelar."""
+    fim = time.monotonic() + segundos
+    while time.monotonic() < fim:
+        if cancelar is not None and cancelar.is_set():
+            parte.unlink(missing_ok=True)
+            raise Cancelado()
+        time.sleep(0.1)
 
 
 def _destino_seguro(base: Path, nome: str) -> Path:
@@ -202,11 +251,85 @@ def _matar_arvore(proc):
         pass
 
 
-def rodar(cmd, cwd=None, env=None, saida=None, cancelar=None, timeout=None, entrada: str | None = None) -> int:
+def _processador_usado(proc) -> float | None:
+    """Quantos segundos de processador o programa já gastou (None = não dá para saber)."""
+    try:
+        if eh_windows():
+            import ctypes
+            from ctypes import wintypes
+            tempos = [wintypes.FILETIME() for _ in range(4)]
+            if not ctypes.windll.kernel32.GetProcessTimes(wintypes.HANDLE(int(proc._handle)),
+                                                          *[ctypes.byref(x) for x in tempos]):
+                return None
+            return sum((x.dwHighDateTime << 32) + x.dwLowDateTime for x in tempos[2:]) / 1e7
+        campos = Path(f"/proc/{proc.pid}/stat").read_text().rsplit(")", 1)[1].split()
+        return (int(campos[11]) + int(campos[12])) / os.sysconf("SC_CLK_TCK")
+    except (OSError, ValueError, IndexError, AttributeError):
+        return None
+
+
+def _fechar_avisos(pid: int) -> list:
+    """Fecha as caixas de aviso ("OK") que o programa abriu e devolve o texto de cada uma (só no Windows).
+
+    O Godot avisa certos erros -- o PC sem OpenGL, por exemplo -- com uma caixa do Windows e fica
+    esperando alguém clicar em OK. Aqui ninguém vai clicar: a caixa costuma abrir atrás do Gerador,
+    e a montagem ficava "pensando" até o tempo-limite."""
+    if not eh_windows():
+        return []
+    import ctypes
+    from ctypes import wintypes
+    user32 = ctypes.windll.user32
+    retorno = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+    def _texto(janela) -> str:
+        nome = ctypes.create_unicode_buffer(2048)
+        user32.GetWindowTextW(wintypes.HWND(janela), nome, 2048)
+        return nome.value.strip()
+
+    def _classe(janela) -> str:
+        nome = ctypes.create_unicode_buffer(64)
+        user32.GetClassNameW(wintypes.HWND(janela), nome, 64)
+        return nome.value
+
+    caixas = []
+
+    def _janela(janela, _):
+        dono = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(wintypes.HWND(janela), ctypes.byref(dono))
+        if dono.value == pid and user32.IsWindowVisible(wintypes.HWND(janela)) and _classe(janela) == "#32770":
+            caixas.append(janela)
+        return True
+
+    user32.EnumWindows(retorno(_janela), 0)
+    avisos = []
+    for caixa in caixas:
+        partes = [_texto(caixa)]
+
+        def _filho(janela, _, partes=partes):
+            if _classe(janela) == "Static" and _texto(janela):
+                partes.append(_texto(janela))
+            return True
+
+        user32.EnumChildWindows(wintypes.HWND(caixa), retorno(_filho), 0)
+        avisos.append(" — ".join(p.replace("\r", " ").replace("\n", " ") for p in partes if p))
+        user32.PostMessageW(wintypes.HWND(caixa), 0x0111, 1, 0)      # WM_COMMAND, IDOK: o clique no OK
+        user32.PostMessageW(wintypes.HWND(caixa), 0x0010, 0, 0)      # WM_CLOSE: e fecha, se não tinha OK
+    return avisos
+
+
+def rodar(cmd, cwd=None, env=None, saida=None, cancelar=None, timeout=None, entrada: str | None = None,
+          pulso=None, parado: float = 0) -> int:
     """Roda um programa, mandando cada linha da saída para `saida(linha)`.
 
     Devolve o código de saída. Para no `timeout` (segundos) ou se `cancelar`
     for acionado (mata o programa com os filhos dele e levanta Cancelado).
+
+    `pulso()` é chamado mais ou menos uma vez por segundo enquanto o programa
+    roda; devolve True se viu o trabalho andar. `parado` (segundos, 0 = não
+    olha): sem escrever nada, sem usar o processador e sem o pulso ver avanço
+    por esse tempo, o programa travou -- é parado, e o erro diz isso.
+    Caixa de aviso do Windows que o programa abrir é fechada na hora, e o texto
+    dela chega em `saida` como "ALERT: ...".
 
     A saída é lida por fora (numa linha de execução só dela): quem chama nunca
     fica preso esperando texto. Barra de progresso que se redesenha na mesma
@@ -255,7 +378,8 @@ def rodar(cmd, cwd=None, env=None, saida=None, cancelar=None, timeout=None, entr
             pass
 
     inicio = time.monotonic()
-    estado = {"resto": b"", "motivo": ""}  # motivo: "" | "cancelado" | "tempo"
+    estado = {"resto": b"", "motivo": "",  # motivo: "" | "cancelado" | "tempo" | "parado"
+              "sinal": inicio, "cpu": None, "olhada": inicio, "caixas": 0}
 
     def _entregar(dados: bytes, fim: bool = False):
         *linhas, resto = _QUEBRA.split(estado["resto"] + dados)
@@ -276,8 +400,26 @@ def rodar(cmd, cwd=None, env=None, saida=None, cancelar=None, timeout=None, entr
             estado["motivo"] = "cancelado"
         elif timeout and time.monotonic() - inicio > timeout:
             estado["motivo"] = "tempo"
+        elif time.monotonic() - estado["olhada"] >= 1:
+            _sinais_de_vida()
         if estado["motivo"]:
             _matar_arvore(proc)
+
+    def _sinais_de_vida():
+        agora = estado["olhada"] = time.monotonic()
+        for aviso in _fechar_avisos(proc.pid):
+            estado["caixas"] += 1
+            if saida:
+                saida("ALERT: " + aviso)
+        if pulso and pulso():
+            estado["sinal"] = agora
+        cpu, antes = _processador_usado(proc), estado["cpu"]
+        # menos de 2% de um núcleo é só o programa esperando: não conta como trabalho
+        if cpu is not None and antes is not None and cpu - antes[1] > 0.02 * (agora - antes[0]):
+            estado["sinal"] = agora
+        estado["cpu"] = None if cpu is None else (agora, cpu)
+        if parado and agora - estado["sinal"] > parado or estado["caixas"] > 20:
+            estado["motivo"] = "parado"
 
     terminou_em = None
     while True:
@@ -288,6 +430,7 @@ def rodar(cmd, cwd=None, env=None, saida=None, cancelar=None, timeout=None, entr
         if pedaco is None:
             break
         if pedaco:
+            estado["sinal"] = time.monotonic()
             _entregar(pedaco)
         _vigiar()
         if proc.poll() is not None:
@@ -305,6 +448,9 @@ def rodar(cmd, cwd=None, env=None, saida=None, cancelar=None, timeout=None, entr
         raise Cancelado()
     if estado["motivo"] == "tempo":
         raise ErroGerador(f"{Path(str(cmd[0])).name} passou do tempo limite ({int(timeout // 60)} min) e foi parado.")
+    if estado["motivo"] == "parado":
+        raise ErroGerador(f"{Path(str(cmd[0])).name} parou de responder (nenhum sinal de trabalho por "
+                          f"{max(1, int(parado // 60))} min) e foi fechado. Tente de novo.")
     return codigo
 
 

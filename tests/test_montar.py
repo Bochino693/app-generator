@@ -187,8 +187,8 @@ class TestMontar(CasoMontar):
 
     def test_godot3_apk(self):
         self._montar_e_conferir("3.6-android", ".apk")
-        # pasta recém-extraída no Godot 3: importa antes de exportar
-        self.assertEqual([x["tipo"] for x in self.vistos()], ["importar", "exportar"])
+        # uma chamada só: o próprio --export converte as imagens e os sons antes de montar
+        self.assertEqual([x["tipo"] for x in self.vistos()], ["exportar"])
 
     def test_godot3_exe(self):
         self._montar_e_conferir("3.6-windows", ".exe")
@@ -199,6 +199,46 @@ class TestMontar(CasoMontar):
 
     def test_godot4_exe(self):
         self._montar_e_conferir("4.6.1-windows", ".exe")
+
+    # ------------------------------------------------------------ as imagens e os sons do jogo
+    IMAGEM = ('[remap]\n\nimporter="texture"\ntype="StreamTexture"\npath.s3tc="res://.import/{0}.s3tc.stex"\n'
+              'path.etc="res://.import/{0}.etc.stex"\nmetadata={{\n"imported_formats": [ "s3tc", "etc" ],\n'
+              '"vram_texture": true\n}}\n\n[deps]\n\nsource_file="res://arte/fundo.png"\ndest_files=[ '
+              '"res://.import/{0}.s3tc.stex", "res://.import/{0}.etc.stex" ]\n\n[params]\n\n'
+              'compress/mode=2\ncompress/lossy_quality=1.0\n').format("fundo.png-" + "a" * 32)
+
+    def _com_imagem(self, arquivos):
+        arquivos["arte/fundo.png"] = "imagem de mentira " * 50
+        arquivos["arte/fundo.png.import"] = self.IMAGEM
+        if "[rendering]" not in arquivos["project.godot"]:
+            arquivos["project.godot"] += "\n[rendering]\n\nvram_compression/import_etc=true\n"
+
+    def test_o_exe_so_pede_o_formato_do_windows_e_o_avanco_aparece(self):
+        self.preparar("3.6-windows", mexer=self._com_imagem)
+        res = self.montador.montar(self.pedido())
+        self.assertTrue(res.arquivo.exists())
+        visto = [x for x in self.vistos() if x["tipo"] == "exportar"][0]
+        self.assertIn("vram_compression/import_etc=false", visto["projeto"])
+        self.assertTrue(any(e.startswith("Preparando as imagens e os sons do jogo") for e in self.etapas), self.etapas)
+        # e o project.godot do jogo volta a ser o que veio do GitHub
+        self.assertEqual((self.projeto() / "project.godot").read_text(encoding="utf-8"),
+                         self.arquivos_originais["project.godot"])
+
+    def test_conversao_que_ficou_pela_metade_e_completada(self):
+        # o Godot sai "com sucesso" sem ter convertido nada: era assim que o jogo saía sem imagem
+        self.preparar("3.6-android", mexer=self._com_imagem, modo="converte_na_segunda")
+        res = self.montador.montar(self.pedido())
+        self.assertTrue(res.arquivo.exists())
+        self.assertEqual([x["tipo"] for x in self.vistos()], ["exportar", "exportar"])
+        self.assertTrue(any("completando e montando de novo" in l for l in self.logs))
+        with zipfile.ZipFile(res.arquivo) as z:
+            self.assertTrue(any(n.endswith(".etc.stex") for n in z.namelist()))
+
+    def test_arquivo_sem_as_imagens_do_jogo_nao_passa(self):
+        self.preparar("3.6-android", mexer=self._com_imagem, modo="nunca_converte")
+        with self.assertRaisesRegex(ErroGerador, "fundo.png"):
+            self.montador.montar(self.pedido())
+        self.assertEqual([p for p in self.tmp.rglob("*.apk") if p.name.startswith("GRID") and "REPROVADO" not in p.name], [])
 
     # ------------------------------------------------------------ montar de novo / máquina existente
     def test_maquina_que_ja_existe_reaproveita_o_codigo(self):
