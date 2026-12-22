@@ -554,7 +554,7 @@ GitHub.
 
 | Mensagem | O que fazer |
 |---|---|
-| “Este PC não tem OpenGL: preparando um por software” | Não é erro. O Godot 3.6 só monta com OpenGL e este PC não tem (acesso remoto, máquina virtual, driver de vídeo genérico): o Gerador baixa um que usa o processador, uma vez só, e monta de novo. Ele vale só para o Godot do Gerador; o Windows não é mexido |
+| “O vídeo deste PC não serve para o Godot: preparando um por software” | Não é erro. O Godot 3.6 só monta com OpenGL, e neste PC ele falta ou derruba o Godot (acesso remoto, máquina virtual, driver de vídeo genérico ou velho): o Gerador baixa um que usa o processador, uma vez só, e monta de novo. Ele vale só para o Godot do Gerador; o Windows não é mexido |
 | “…não conseguiu usar o vídeo deste PC (precisa de OpenGL)” | Nem o OpenGL por software serviu. Abra o Gerador direto no PC (sem Área de Trabalho Remota nem máquina virtual) ou atualize o driver de vídeo |
 | “A trava de licença deste jogo está PELA METADE” | O repositório tem um pedaço da trava e não o resto (o autoload “Licenca” sem o `autoload/Licenca.gd`, ou sem o `licenca_local.gd`). Tire os pedaços do repositório (o Gerador coloca a trava inteira) ou complete |
 | “A TRAVA DE LICENÇA NÃO está dentro do APK/EXE” (arquivo `REPROVADO`) | O preset de exportação do jogo deixou o script da trava de fora (filtro “exclude” pegando `autoload/` ou `*.gd`). Corrija o filtro no `export_presets.cfg` do jogo e gere de novo |

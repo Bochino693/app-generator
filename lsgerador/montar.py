@@ -641,9 +641,12 @@ class Montador:
                 pasta_godot = self.fer.pasta_godot(motor)
                 env = opengl.ambiente(pasta_godot, env)
                 codigo = self._exportar(comando, projeto, env, _saida, montando, precisa)
-                if codigo != 0 and pistas["sem_video"] and opengl.serve(motor) and not opengl.ligado(pasta_godot):
-                    self.log("Este PC não tem OpenGL: vou usar um por software, só no Godot deste Gerador.")
-                    self._etapa("Este PC não tem OpenGL: preparando um por software")
+                if (codigo != 0 and (pistas["sem_video"] or opengl.quebrou(codigo)) and opengl.serve(motor)
+                        and not opengl.ligado(pasta_godot)):
+                    self.log("O vídeo deste PC não serve para o Godot (" +
+                             ("sem OpenGL" if pistas["sem_video"] else f"ele caiu, código {codigo:#x}") +
+                             "): vou usar um OpenGL por software, só no Godot deste Gerador.")
+                    self._etapa("O vídeo deste PC não serve para o Godot: preparando um por software")
                     opengl.ligar(self.fer, pasta_godot, self.site)
                     env = opengl.ambiente(pasta_godot, env)
                     pistas.update(sem_video=False, erros=[])

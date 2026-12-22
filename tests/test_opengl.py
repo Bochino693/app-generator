@@ -68,9 +68,15 @@ class TestPacote(CasoComPasta):
     def test_sem_internet_diz_o_que_fazer(self):
         def cai(*_a, **_kw):
             raise ErroGerador("Sem internet.")
-        with self.assertRaisesRegex(ErroGerador, "não tem OpenGL.*Sem internet.*driver de vídeo"):
+        with self.assertRaisesRegex(ErroGerador, "precisa de OpenGL.*Sem internet.*driver de vídeo"):
             opengl.ligar(self.fer, self.godot, baixar_fn=cai)
         self.assertEqual(list((self.fer.base / "motores").iterdir()), [])
+
+    def test_o_que_e_ser_derrubado_pelo_windows(self):
+        for codigo in (0xC0000005, 0xC000041D, 0xC0000005 - (1 << 32)):
+            self.assertTrue(opengl.quebrou(codigo), codigo)
+        for codigo in (0, 1, 255, 3):
+            self.assertFalse(opengl.quebrou(codigo), codigo)
 
     def test_so_no_windows_e_no_godot_3(self):
         with mock.patch.object(opengl.os, "name", "nt"):
@@ -100,6 +106,25 @@ class TestMontagemSemOpenGL(CasoMontar):
         self.assertEqual(len([x for x in self.vistos() if x["tipo"] == "exportar"]), 2)
         self.assertEqual(len(self.site.registrados), 1)
         self.conferir_projeto_limpo()
+
+    def test_godot_que_cai_ao_abrir_tambem_tenta_por_software(self):
+        self.preparar("3.6-windows")
+        de_verdade, vezes = self.montador._exportar, []
+
+        def cai_na_primeira(*a, **kw):
+            vezes.append(1)
+            return 0xC0000005 if len(vezes) == 1 else de_verdade(*a, **kw)
+        with mock.patch.object(self.montador, "_exportar", cai_na_primeira):
+            self._montar(self._ligar)
+        self.assertEqual((self.ligou, len(vezes)), (1, 2))
+        self.assertEqual(len(self.site.registrados), 1)
+        self.conferir_projeto_limpo()
+
+    def test_erro_comum_do_godot_nao_troca_o_video(self):
+        self.preparar("3.6-windows", modo="falha")
+        with self.assertRaises(ErroGerador):
+            self._montar(self._ligar)
+        self.assertEqual(self.ligou, 0)
 
     def test_da_segunda_vez_ja_sai_direto(self):
         self.preparar("3.6-android", modo="sem_video")

@@ -4,6 +4,7 @@ O editor do Godot 3.6 só abre com OpenGL. Num PC sem ele -- Área de Trabalho R
 driver genérico do Windows -- o Godot mostra uma caixa de aviso e fica esperando um clique: até a 2.1.8
 a montagem parecia "pensar" para sempre, em TODO jogo do Godot 3.6.
 
+Há também driver de vídeo velho que derruba o Godot assim que ele abre: o remédio é o mesmo.
 Aqui o Gerador percebe isso, baixa uma vez o Mesa (um OpenGL que desenha pelo processador), põe a
 opengl32.dll dele na pasta do Godot DO GERADOR e monta de novo. O Windows não é mexido: a DLL vale só
 para aquele Godot. O pacote é feito por ferramentas_dev/opengl_por_software.py, e o que está dentro
@@ -37,6 +38,11 @@ def serve(motor: str) -> bool:
     return os.name == "nt" and motor.startswith("3.")
 
 
+def quebrou(codigo: int) -> bool:
+    """O programa foi derrubado pelo Windows (0xC0000005 e parecidos)? No Godot é quase sempre o driver de vídeo."""
+    return (codigo & 0xFFFFFFFF) >= 0xC0000000
+
+
 def ligado(pasta_godot: Path) -> bool:
     """O Godot desta pasta já usa o OpenGL por software?"""
     return all((Path(pasta_godot) / nome).is_file() for nome in ficha()["dentro"])
@@ -54,8 +60,7 @@ def ligar(fer, pasta_godot: Path, site=None, baixar_fn=baixar) -> None:
     info = ficha()
     pacote = fer.base / "motores" / info["arquivo"]
     if not zipfile.is_zipfile(pacote):
-        etapa = (f"Este PC não tem OpenGL: baixando um por software ({tamanho_legivel(int(info['tamanho']))}, "
-                 "uma vez só)")
+        etapa = f"Baixando um OpenGL por software ({tamanho_legivel(int(info['tamanho']))}, uma vez só)"
         fer.log(etapa + "...")
         pacote.parent.mkdir(parents=True, exist_ok=True)
         temporario = pacote.with_name(pacote.name + ".baixando")
@@ -72,7 +77,7 @@ def ligar(fer, pasta_godot: Path, site=None, baixar_fn=baixar) -> None:
                 falha = exc
         if falha is not None:
             temporario.unlink(missing_ok=True)
-            raise ErroGerador("Este PC não tem OpenGL, que o Godot 3.6 precisa para montar, e não consegui baixar o "
+            raise ErroGerador("O vídeo deste PC não serve para o Godot 3.6 (precisa de OpenGL) e não consegui baixar o "
                               f"substituto por software: {falha} Confira a internet e gere de novo. (Também resolve: "
                               "atualizar o driver de vídeo, ou abrir o Gerador direto no PC, sem acesso remoto.)")
     try:
