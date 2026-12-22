@@ -124,20 +124,19 @@ def para_emulador(apk: Path, modelo: Path, destino: Path, onde: dict, fer, senha
 
 SONDA = """extends Node
 # So na prova: conta no registro do Android se o jogo esta andando (nao vai em jogo nenhum de verdade).
+# (fala por um relogio da arvore, que anda com o jogo pausado: a trava para todas as partes do jogo)
 var quadros = 0
-var tempo = 0.0
 
 func _ready():
-	set("pause_mode", 2)
-	set("process_mode", 3)
+	contar()
 
-func _process(delta):
+func _process(_delta):
 	quadros += 1
-	tempo += delta
-	if tempo >= 3.0:
-		var cena = get_tree().current_scene
-		print("LSSONDA quadros=", quadros, " parado=", get_tree().paused, " cena=", cena.name if cena != null else "nenhuma")
-		tempo = 0.0
+
+func contar():
+	var cena = get_tree().current_scene
+	print("LSSONDA quadros=", quadros, " parado=", get_tree().paused, " cena=", cena.name if cena != null else "nenhuma")
+	get_tree().create_timer(3.0).connect("timeout", @CONTAR@)
 """
 
 
@@ -160,7 +159,8 @@ def por_a_sonda(fonte: Path, pasta: str) -> None:
         if projeto:
             raise SystemExit(f"FALHOU: não achei {projeto} no código do jogo para pôr a sonda")
         base = "/".join(p for p in (entrada.namelist()[0].split("/")[0], pasta.strip("/")) if p)
-        saida.writestr(f"{base}/ls_sonda.gd", SONDA)
+        godot3 = "config_version=4" in texto
+        saida.writestr(f"{base}/ls_sonda.gd", SONDA.replace("@CONTAR@", 'self, "contar"' if godot3 else "contar"))
     os.replace(novo, fonte)
 
 
@@ -312,6 +312,21 @@ def adb(*args, tempo: int = 60, cru: bool = False):
     if cru:
         return feito.stdout
     return (feito.stdout + feito.stderr).decode("utf-8", "replace").replace("\r", "").strip()
+
+
+def instalar(apk, *opcoes) -> str:
+    """Instala o APK. No emulador antigo a ligação às vezes cai no meio ("device offline"): religa e tenta de novo."""
+    for vez in range(4):
+        disse = adb("install", "-r", *opcoes, apk, tempo=100)
+        if "sem resposta" not in disse and "offline" not in disse and "not found" not in disse:
+            break
+        log(f"   (a ligação com o emulador caiu na instalação; religando, {vez + 1}ª vez)")
+        adb("kill-server", tempo=20)
+        adb("start-server", tempo=20)
+        adb("reconnect", "offline", tempo=20)
+        adb("wait-for-device", tempo=90)
+        time.sleep(5)
+    return disse
 
 
 def sh(*args, tempo: int = 60) -> str:
@@ -538,7 +553,7 @@ def provar_um(apk: Path, pacote: str, provas: Path, rotulo: str, titulo: str = "
     log(f"--- {rotulo}: {apk.name} ({apk.stat().st_size / 1e6:.1f} MB)")
     adb("uninstall", pacote)
     adb("logcat", "-c")
-    instalou = adb("install", "-r", apk, tempo=420)
+    instalou = instalar(apk)
     if not conferir("Success" in instalou, "o APK instala", instalou[-300:]):
         return defeitos, limites
 
@@ -906,7 +921,7 @@ def abrir_um(apk: Path, ficha: dict, provas: Path, rotulo: str, abi: str) -> tup
     adb("uninstall", pacote)
     adb("logcat", "-c")
     adb("logcat", "-b", "all", "-c")        # (a queda do APK anterior não pode ser contada neste)
-    instalou = adb("install", "-r", "--abi", abi, apk, tempo=420)
+    instalou = instalar(apk, "--abi", abi)
     if not conferir("Success" in instalou, f"o APK instala para rodar o motor de {abi}", instalou[-300:]):
         return defeitos, ""
     usado = re.search(r"primaryCpuAbi=(\S+)", sh("dumpsys", "package", pacote))
@@ -962,7 +977,7 @@ def experimento_da_abertura(apk: Path, ficha: dict, provas: Path, abi: str, nome
         for vez in range(1, vezes + 1):
             if instalar_antes:
                 adb("uninstall", pacote)
-                adb("install", "-r", "--abi", abi, apk, tempo=420)
+                instalar(apk, "--abi", abi)
             else:
                 a.fechar_a_forca()
                 time.sleep(3)
@@ -977,7 +992,7 @@ def experimento_da_abertura(apk: Path, ficha: dict, provas: Path, abi: str, nome
         log(f"    {titulo}: {vezes} aberturas, {fecharam} fecharam (a tela girou em {giros})")
 
     adb("uninstall", pacote)
-    adb("install", "-r", "--abi", abi, apk, tempo=420)
+    instalar(apk, "--abi", abi)
     time.sleep(ASSENTAR_DEPOIS_DE_INSTALAR)
     log(f"    tela solta: {'x'.join(str(n) for n in prender_a_tela(False))} com a lista de aplicativos na frente")
     rodada("solta", "tela SOLTA (gira ao abrir), jogo já instalado", 4, instalar_antes=False)
@@ -1091,7 +1106,7 @@ def pecas(args) -> int:
             defeitos.append(frase)
         return bool(certo)
 
-    instalou = adb("install", "-r", "-g", pasta / "jogo-emulador.apk", tempo=420)
+    instalou = instalar(pasta / "jogo-emulador.apk", "-g")
     if conferir("Success" in instalou, "o APK instala", instalou[-300:]):
         time.sleep(ASSENTAR_DEPOIS_DE_INSTALAR)
         a.marcar("pecas")

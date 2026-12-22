@@ -47,8 +47,11 @@ var _erros := 0          # tentativas erradas já feitas neste aparelho
 var _bloqueado := false  # máquina bloqueada de vez
 
 var _cortina : CanvasLayer = null
+var _fundo : ColorRect = null
 var _centro : CenterContainer = null
-var _altura_teclado := 0.0
+var _area := Rect2()     # onde o quadro da ativação está agora
+var _parados := {}       # partes do jogo que "nunca pausam", paradas pela trava (id -> modo de antes)
+var _quadro := 0
 var _vb : VBoxContainer = null
 var _titulo : Label = null
 var _msg : Label = null
@@ -218,10 +221,35 @@ func _processo_trava() -> void:
 func _process(_delta) -> void:
 	_processo_trava()
 	if _trancado:
-		_desviar_do_teclado()
+		if _quadro % 10 == 0:
+			_congelar(get_tree().root)
+		_quadro += 1
+		_acompanhar_a_tela()
+
+# Atrás da trava NADA do jogo anda. As partes marcadas como "nunca pausa" seguiam
+# vivas e pegavam as teclas do serial (um 5 digitado virava "crédito" e sumia do
+# campo: serial certo dava errado, e errar demais bloqueia a máquina).
+func _congelar(no: Node) -> void:
+	if no == self:
+		return
+	if no.pause_mode == Node.PAUSE_MODE_PROCESS:
+		var id := no.get_instance_id()
+		if not _parados.has(id):
+			_parados[id] = no.pause_mode
+		no.pause_mode = Node.PAUSE_MODE_STOP
+	for filho in no.get_children():
+		_congelar(filho)
+
+func _descongelar() -> void:
+	for id in _parados:
+		var no = instance_from_id(id)
+		if no != null and is_instance_valid(no) and no.pause_mode == Node.PAUSE_MODE_STOP:
+			no.pause_mode = _parados[id]
+	_parados.clear()
 
 func _liberar() -> void:
 	_trancado = false
+	_descongelar()
 	AudioServer.set_bus_mute(0, false)
 	if _cortina:
 		_cortina.visible = false
@@ -293,7 +321,7 @@ func _ao_enter(_txt: String) -> void:
 
 func _montar_cortina() -> void:
 	_cortina = CanvasLayer.new()
-	_cortina.layer = 200
+	_cortina.layer = 100000  # acima de qualquer camada do jogo (há jogo que desenha na 9999)
 	add_child(_cortina)
 
 	var fundo := ColorRect.new()
@@ -301,6 +329,7 @@ func _montar_cortina() -> void:
 	fundo.set_anchors_and_margins_preset(Control.PRESET_WIDE)
 	fundo.mouse_filter = Control.MOUSE_FILTER_STOP
 	_cortina.add_child(fundo)
+	_fundo = fundo
 
 	var centro := CenterContainer.new()
 	centro.set_anchors_and_margins_preset(Control.PRESET_WIDE)
@@ -346,33 +375,50 @@ func _montar_cortina() -> void:
 	call_deferred("_ajustar_tamanhos")
 
 # O teclado do Android, aberto na tela deitada, cobria o campo: o serial era digitado
-# sem ver, e errar demais bloqueia a maquina. Com ele aberto o quadro sobe para a
-# parte livre da tela, e o titulo sai para sobrar lugar.
-func _desviar_do_teclado() -> void:
+# às cegas. Com ele aberto o quadro sobe para a parte livre e o título sai.
+func _altura_do_teclado() -> float:
+	if OS.window_size.y <= 0.0:
+		return 0.0
+	return OS.get_virtual_keyboard_height() * get_viewport().get_visible_rect().size.y / OS.window_size.y
+
+# A tela nas medidas em que o jogo desenha, menos o que o teclado cobre. Há jogo que
+# gira a tela inteira para a TV em pé: sem esta conta o quadro saía cortado.
+func _area_da_tela(teclado: float) -> Rect2:
+	var vista : Vector2 = get_viewport().get_visible_rect().size
+	if vista.x <= 1 or vista.y <= 1:
+		vista = Vector2(1280, 720)
+	vista.y = max(vista.y - teclado, 1.0)
+	return get_viewport().global_canvas_transform.affine_inverse().xform(Rect2(Vector2.ZERO, vista))
+
+func _acompanhar_a_tela() -> void:
 	if _centro == null:
 		return
-	var altura := 0.0
-	if OS.window_size.y > 0.0:
-		altura = OS.get_virtual_keyboard_height() * get_viewport().get_visible_rect().size.y / OS.window_size.y
-	if abs(altura - _altura_teclado) < 1.0:
+	var teclado := _altura_do_teclado()
+	var area := _area_da_tela(teclado)
+	if area.is_equal_approx(_area):
 		return
-	_altura_teclado = altura
-	_centro.margin_bottom = -altura
-	_titulo.visible = altura <= 0.0
+	_area = area
+	var toda := _area_da_tela(0.0)
+	_fundo.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	_fundo.rect_position = toda.position
+	_fundo.rect_size = toda.size
+	_titulo.visible = teclado <= 0.0
+	_ajustar_tamanhos()
+	_centro.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	_centro.rect_position = area.position
+	_centro.rect_size = area.size
 
 func _ajustar_tamanhos() -> void:
 	if _vb == null:
 		return
-	var tela : Vector2 = get_viewport().get_visible_rect().size
-	if tela.x <= 1 or tela.y <= 1:
-		tela = Vector2(1280, 720)
+	var tela : Vector2 = _area_da_tela(_altura_do_teclado()).size
 	var larg : float = clamp(tela.x * 0.8, 320.0, 1100.0)
 	var alt_campo : float = clamp(tela.y * 0.09, 56.0, 110.0)
 	_vb.set("custom_constants/separation", int(clamp(tela.y * 0.025, 14.0, 40.0)))
 	_titulo.rect_min_size = Vector2(larg, 0)
 	_msg.rect_min_size = Vector2(larg, 0)
 	_status.rect_min_size = Vector2(larg, 0)
-	_linha.rect_min_size = Vector2(clamp(tela.x * 0.5, 300.0, 640.0), alt_campo)
+	_linha.rect_min_size = Vector2(min(tela.x * 0.92, 640.0), alt_campo)
 	_botao.rect_min_size = Vector2(clamp(tela.x * 0.35, 240.0, 460.0), alt_campo)
 
 

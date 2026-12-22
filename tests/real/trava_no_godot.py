@@ -1,0 +1,186 @@
+"""A trava padrão dentro de um Godot de verdade, com um jogo que a atrapalha de propósito.
+
+    python3 tests/real/trava_no_godot.py <godot 3> <godot 4> [pasta das fotos]
+
+O jogo de mentira faz o que os jogos da casa fazem: gira a tela inteira para a TV em pé, tem uma parte que
+nunca pausa e "come" a tecla 5 (crédito), e desenha na camada 9999. O robô digita o serial tecla por tecla,
+como um teclado, e confere: o serial chega inteiro ao campo, o quadro fica todo dentro da tela (com e sem o
+teclado do Android aberto), o jogo só anda depois do serial, e o que a trava parou volta a andar.
+"""
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+AQUI = Path(__file__).resolve()
+sys.path.insert(0, str(AQUI.parents[2]))
+
+from lsgerador import licenca, trava  # noqa: E402
+
+SERIAL = "KIDS-2345-6789-ABCD"
+SAL = "0123456789abcdef0123456789abcdef"
+
+JOGO = '''extends Node
+# a parte do jogo que nunca pausa e pega a tecla 5
+var creditos := 0
+var quadros := 0
+func _ready():
+	set("pause_mode", 2)
+	set("process_mode", 3)
+	var camada = CanvasLayer.new()
+	camada.layer = 9999
+	add_child(camada)
+	var tapa = ColorRect.new()
+	tapa.color = Color(0.6, 0, 0.6)
+	tapa.set("rect_size", Vector2(300, 3000))
+	tapa.set("size", Vector2(300, 3000))
+	camada.add_child(tapa)
+	if @GIRO@:
+		var janela = get_tree().root
+		janela.global_canvas_transform = Transform2D(Vector2(0, -1), Vector2(1, 0), Vector2(0, 720))
+func _process(_d):
+	quadros += 1
+func _input(e):
+	if e is InputEventKey and e.pressed and e.@CODIGO@ == KEY_5:
+		creditos += 1
+		get_tree().root.set_input_as_handled()
+'''
+
+ROBO = '''extends Node
+# (só relógios da árvore: eles andam com o jogo pausado, e a trava não os para)
+var trava
+var jogo
+func _ready():
+	call_deferred("andar")
+func dizer(certo, frase):
+	print("LSTRAVA ", "OK " if certo else "FALHOU ", frase)
+func teclar(letra):
+	for apertada in [true, false]:
+		var e = InputEventKey.new()
+		var codigo = @ORD@
+		e.set("scancode", codigo)
+		e.set("keycode", codigo)
+		e.unicode = codigo
+		e.pressed = apertada
+		Input.parse_input_event(e)
+func dentro(controle, area):
+	return area.grow(1).encloses(controle.get_global_rect())
+func foto(nome):
+	@FOTO@
+func andar():
+	trava = get_node("/root/Licenca")
+	jogo = get_node("/root/Jogo")
+	@ESPERA@(1.0)
+	var parado = jogo.quadros
+	var toda = trava._area_da_tela(0.0)
+	dizer(toda.size == (Vector2(720, 1280) if @GIRO@ else Vector2(1280, 720)), "a trava usa a tela como o jogo a desenha: " + str(toda))
+	for c in [trava._titulo, trava._msg, trava._linha, trava._botao]:
+		dizer(c.visible and dentro(c, toda), "dentro da tela: " + str(c.get_global_rect()))
+	dizer(trava._fundo.get_global_rect().is_equal_approx(toda), "o fundo cobre a tela toda")
+	foto("aberta")
+	trava.teclado_falso = 400
+	@ESPERA@(0.5)
+	var livre = trava._area_da_tela(400.0)
+	for c in [trava._msg, trava._linha, trava._botao]:
+		dizer(c.visible and dentro(c, livre), "acima do teclado: " + str(c.get_global_rect()) + " em " + str(livre))
+	foto("teclado")
+	trava.teclado_falso = 0
+	@ESPERA@(0.3)
+	for letra in "@SERIAL@":
+		teclar(letra)
+		@ESPERA@(0.03)
+	@ESPERA@(0.2)
+	dizer(trava._linha.text == "@SERIAL@", "o serial chegou inteiro ao campo: " + trava._linha.text)
+	dizer(jogo.creditos == 0, "o jogo não pegou tecla nenhuma atrás da trava")
+	dizer(jogo.quadros == parado and get_tree().paused, "o jogo não andou atrás da trava")
+	trava._ao_ativar()
+	@ESPERA@(0.5)
+	dizer(not get_tree().paused and jogo.quadros > parado, "com o serial o jogo anda")
+	teclar("5")
+	@ESPERA@(0.2)
+	dizer(jogo.creditos == 1, "a tecla 5 voltou a ser do jogo")
+	dizer(jogo.get("pause_mode") == 2 or jogo.get("process_mode") == 3, "a parte que nunca pausa voltou ao que era")
+	print("LSTRAVA FIM")
+	get_tree().quit()
+'''
+
+
+def provar(godot: str, motor: str, giro: bool, fotos: Path | None) -> list:
+    g3 = motor.startswith("3.")
+    trocas = {"@GIRO@": "true" if giro else "false", "@CODIGO@": "scancode" if g3 else "keycode", "@SERIAL@": SERIAL,
+              "@ORD@": "ord(letra)" if g3 else "letra.unicode_at(0)"}
+    rotulo = f"godot{motor[0]}-{'girado' if giro else 'deitado'}"
+    if fotos and g3:
+        trocas["@FOTO@"] = ('var i = get_tree().root.get_texture().get_data()\n\ti.flip_y()\n\t'
+                            f'i.save_png("{fotos}/{rotulo}-" + nome + ".png")')
+    elif fotos:
+        trocas["@FOTO@"] = f'get_tree().root.get_texture().get_image().save_png("{fotos}/{rotulo}-" + nome + ".png")'
+    else:
+        trocas["@FOTO@"] = "pass"
+
+    def pronto(texto: str) -> str:
+        for de, para in trocas.items():
+            texto = texto.replace(de, para)
+        antes, depois = (("yield(get_tree().create_timer(", ', "timeout")') if g3 else
+                         ("await get_tree().create_timer(", ".timeout"))
+        return "\n".join(linha.replace("@ESPERA@(", antes) + depois if "@ESPERA@" in linha else linha
+                         for linha in texto.split("\n"))
+
+    with tempfile.TemporaryDirectory() as pasta:
+        p = Path(pasta)
+        (p / "autoload").mkdir()
+        texto = trava.texto_da_trava(motor, "Jogo")
+        leitura = "OS.get_virtual_keyboard_height()" if g3 else "DisplayServer.virtual_keyboard_get_height()"
+        assert leitura in texto
+        texto = texto.replace(leitura, "teclado_falso").replace(' or OS.get_name() != "Android"', "")
+        texto += "\nvar teclado_falso := 0\n"        # (só a ALTURA do teclado é de mentira)
+        (p / "autoload/Licenca.gd").write_text(texto, encoding="utf-8")
+        (p / "licenca_local.gd").write_text(
+            licenca.conteudo_licenca_local(motor, licenca.hash_serial(SERIAL, SAL), SAL), encoding="utf-8")
+        (p / "jogo.gd").write_text(pronto(JOGO), encoding="utf-8")
+        (p / "robo.gd").write_text(pronto(ROBO), encoding="utf-8")
+        (p / "m.tscn").write_text(f'[gd_scene format={2 if g3 else 3}]\n\n[node name="Menu" type="Node"]\n')
+        (p / "project.godot").write_text(
+            f'config_version={4 if g3 else 5}\n[application]\nconfig/name="lstrava-{rotulo}"\n'
+            'run/main_scene="res://m.tscn"\n[autoload]\nLicenca="*res://autoload/Licenca.gd"\n'
+            'Jogo="*res://jogo.gd"\nRobo="*res://robo.gd"\n[display]\nwindow/size/width=1280\n'
+            'window/size/height=720\nwindow/size/viewport_width=1280\nwindow/size/viewport_height=720\n'
+            '[rendering]\nquality/driver/driver_name="GLES2"\nrenderer/rendering_method="gl_compatibility"\n',
+            encoding="utf-8")
+        comando = [godot, "--path", pasta, "--audio-driver", "Dummy"]
+        if not os.environ.get("DISPLAY") and sys.platform.startswith("linux"):
+            comando = ["xvfb-run", "-a", "-s", "-screen 0 1280x720x24", *comando]
+        saida = subprocess.run(comando, capture_output=True, timeout=50, stdin=subprocess.DEVNULL,
+                               env={**os.environ, "HOME": pasta, "XDG_DATA_HOME": pasta + "/dados"})
+        linhas = (saida.stdout + saida.stderr).decode("utf-8", "replace").splitlines()
+    ditas = [linha for linha in linhas if linha.startswith("LSTRAVA ")]
+    for linha in ditas:
+        print(f"   {rotulo}: {linha[8:]}")
+    ruins = [linha for linha in ditas if " FALHOU " in linha]
+    if "LSTRAVA FIM" not in ditas:
+        ruins.append("o roteiro não chegou ao fim")
+        print("\n".join(linhas[-25:]))
+    ruins += [linha for linha in linhas if "SCRIPT ERROR" in linha]
+    return [f"{rotulo}: {r}" for r in ruins]
+
+
+def main() -> int:
+    if len(sys.argv) < 3:
+        print(__doc__)
+        return 2
+    fotos = Path(sys.argv[3]).resolve() if len(sys.argv) > 3 else None
+    if fotos:
+        fotos.mkdir(parents=True, exist_ok=True)
+    ruins = []
+    for godot, motor in ((sys.argv[1], "3.6"), (sys.argv[2], "4.6.1")):
+        for giro in (False, True):
+            ruins += provar(godot, motor, giro, fotos)
+    print("TUDO CERTO" if not ruins else "FALHOU:\n  " + "\n  ".join(ruins))
+    return 1 if ruins else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

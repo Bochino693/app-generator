@@ -83,16 +83,23 @@ class TestModelos(unittest.TestCase):
                 self.assertNotRegex(texto, r"https?://")           # 100% offline: nenhuma chamada de rede
                 self.assertNotIn("HTTPRequest", texto)
 
-    def test_o_teclado_do_android_nao_cobre_o_campo_do_serial(self):
-        # visto no Android 7.1 com a tela deitada: o teclado cobria o campo e o serial era digitado às cegas
-        for motor, altura, margem in (("3.6", "OS.get_virtual_keyboard_height()", "_centro.margin_bottom = -altura"),
-                                      ("4.6.1", "DisplayServer.virtual_keyboard_get_height()",
-                                       "_centro.offset_bottom = -altura")):
+    def test_a_tela_de_ativacao_desvia_do_teclado_e_acompanha_o_giro(self):
+        # vistos no Android de verdade: o teclado cobria o campo, e no jogo que gira a tela o quadro saía cortado
+        for motor, altura in (("3.6", "OS.get_virtual_keyboard_height()"),
+                              ("4.6.1", "DisplayServer.virtual_keyboard_get_height()")):
             with self.subTest(motor=motor):
                 texto = trava.texto_da_trava(motor, "Jogo")
                 self.assertIn(altura, texto)
-                self.assertIn(margem, texto)
-                self.assertRegex(texto, r"if _trancado:\n\t\t_desviar_do_teclado\(\)")   # só com a trava fechada
+                self.assertIn("global_canvas_transform.affine_inverse()", texto)
+                self.assertIn("_cortina.layer = 100000", texto)
+
+    def test_nada_do_jogo_anda_atras_da_trava(self):
+        # no Dragon Bowling um "5" do serial virava crédito e sumia do campo: serial certo dava errado
+        for motor in ("3.6", "4.6.1"):
+            with self.subTest(motor=motor):
+                texto = trava.texto_da_trava(motor, "Jogo")
+                self.assertIn("_congelar(get_tree().root)", texto)
+                self.assertRegex(texto, r"func _liberar\(\) -> void:\n\t_trancado = false\n\t_descongelar\(\)")
 
     def test_a_trava_padrao_nao_tem_atalho_nenhum(self):
         for motor in ("3.6", "4.6.1"):
