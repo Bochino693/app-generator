@@ -308,9 +308,9 @@ def aplicar_montagem(texto: str, *, preset: str, motor: str, plataforma: str, cr
 
     # --- criptografia ---
     if godot3:
-        # Godot 3: modo 2 = scripts criptografados (.gde) com a chave.
-        if cripto:
-            p.definir(s, "script_export_mode", 2)
+        # Godot 3: modo 2 = scripts criptografados (.gde) com a chave; modo 1 = compilados (.gdc). O preset do
+        # jogo pode pedir o 2: sem chave ele sairia fechado com uma chave vazia, e o jogo não abriria.
+        p.definir(s, "script_export_mode", 2 if cripto else 1)
         p.definir(s, "script_encryption_key", chave if cripto else "")
     else:
         # Godot 4: o modo do script é outra coisa (tokens); a criptografia é

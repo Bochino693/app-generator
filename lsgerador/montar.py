@@ -293,6 +293,21 @@ class Montador:
             raise ErroGerador(f"Preparei o motor do Godot {motor} mas ele não apareceu na pasta de templates. "
                               "Tente de novo; se repetir, mande o log da pasta “logs”.")
 
+    def _motor_sem_cripto(self, motor: str, plataforma: str) -> tuple:
+        """O motor do jogo SEM criptografia: (arquivo, só tem ARM?).
+
+        É o mesmo motor pronto, sem trocar a chave de lugar dele (que não é segredo e aí não abre nada):
+        ele também abre jogo que não foi criptografado, já está neste PC ou é um download só, e é o
+        blindado. O template oficial do Godot fica para quando não há motor pronto."""
+        pronto = self._motor_pronto(motor, plataforma)
+        if pronto is not None and motor_blindado(pronto) is not False:
+            return pronto, plataforma == "android"
+        oficial = self.fer.template_oficial(motor, plataforma)
+        if oficial is None:
+            raise ErroGerador(f"Não achei o motor do Godot {motor} para montar sem criptografia. "
+                              "Ligue “Criptografar o jogo” e gere de novo.")
+        return oficial, False
+
     def montar(self, pedido: Pedido) -> Resultado:
         v = pedido.variante
         motor, plataforma = v["motor"], v["plataforma"]
@@ -320,7 +335,7 @@ class Montador:
         #    A chave que cifra cada máquina é DERIVADA da mestra (pool ou única); o
         #    template dela é resolvido só depois do serial (passo 3b).
         mestra = ""
-        template_oficial = None
+        motor_aberto, so_arm = None, False
         if pedido.criptografar:
             self._etapa("Conferindo a criptografia", "cripto")
             resp = self.site.chave()
@@ -339,10 +354,7 @@ class Montador:
             else:  # chave única: ela só existe depois do serial, mas o motor pronto já pode vir
                 self._motor_pronto(motor, plataforma)
         else:
-            template_oficial = self.fer.template_oficial(motor, plataforma)
-            if template_oficial is None:
-                raise ErroGerador(f"Sem criptografia, preciso do template oficial do Godot {motor} instalado "
-                                  "(Editor → Gerenciar modelos de exportação). Melhor: compile a criptografia.")
+            motor_aberto, so_arm = self._motor_sem_cripto(motor, plataforma)
             avisos.append("APK/EXE SEM criptografia: o serial fica protegido pelo hash, mas o código do jogo pode ser lido.")
 
         # 3. o código do jogo -- ANTES do serial: se o download falhar, ou o código tiver algo que
@@ -354,7 +366,7 @@ class Montador:
         com_quiosque = self._quiosque_do_jogo(projeto, pedido, avisos)
         pecas = self._pecas_do_jogo(projeto, pedido)
         if pecas:
-            modelo = template_oficial or self._motor_de_modelo(mestra, motor, plataforma)
+            modelo = motor_aberto or self._motor_de_modelo(mestra, motor, plataforma)
             if modelo is not None:      # (None: o motor só fica pronto depois do serial -- elas entram lá)
                 pecas = self._preparar_pecas(pecas, modelo, avisos)
         fonte = (projeto, commit)
@@ -386,7 +398,7 @@ class Montador:
                 chave, digital, template = self._resolver_cripto(mestra, serial, pedido, motor, plataforma)
                 template_so_arm = plataforma == "android"
             else:
-                chave, digital, template, template_so_arm = "", "", template_oficial, False
+                chave, digital, template, template_so_arm = "", "", motor_aberto, so_arm
             return self._montar_maquina(pedido, lic, chave, digital, template, template_so_arm, godot_cmd, avisos,
                                         fonte, com_quiosque, pecas)
         except ErroGerador as exc:
@@ -599,7 +611,7 @@ class Montador:
                     self.log("Tirando a trava de licença que veio no código do jogo (só nesta montagem).")
                 trava_posta = trava.tirar(projeto)
             else:
-                self._etapa("Gravando o serial (hash) e ligando a criptografia", "montar")
+                self._etapa("Gravando o serial (hash)" + (" e ligando a criptografia" if chave else ""), "montar")
                 # A trava que vai para a máquina é SEMPRE a do Gerador. A que vem no código
                 # do jogo não é conferida linha a linha -- é trocada: assim todos os jogos
                 # saem com a mesma trava, e um atalho no repositório não a desliga.

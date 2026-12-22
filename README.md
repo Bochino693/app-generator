@@ -268,6 +268,14 @@ versão nova do Gerador. As bibliotecas do Android que elas usam são
 baixadas uma vez por PC. (Até a 2.1.8 o APK saía sem essas peças: o jogo
 abria, mas não falava com o Arduino.)
 
+### Com ou sem criptografia
+
+**Criptografar o jogo** vem ligado. Desligado, o jogo sai com a mesma trava do
+serial e o mesmo motor protegido, mas o código dele pode ser lido por quem abrir
+o arquivo: a tela avisa e pede confirmação. Não precisa instalar nada a mais no
+PC. **Sem o serial a criptografia é obrigatória**, senão o jogo sairia sem
+proteção nenhuma.
+
 ### Todo jogo abre ao ligar o aparelho, e só pergunta depois do ativador
 
 Ligou a TV Box na tomada, o jogo abre — **em todos os APKs**, sem escolher

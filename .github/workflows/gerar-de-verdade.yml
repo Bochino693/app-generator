@@ -9,7 +9,7 @@ on:
     inputs:
       exe: { type: string, default: "publicado" }
       versoes: { type: string, default: "" }
-      modos: { type: string, default: "serial,livre,serial" }
+      modos: { type: string, default: "serial,livre,serial,aberto" }
       video: { type: string, default: "sim" }
       motores: { type: string, default: "" }
   workflow_dispatch:
@@ -25,7 +25,7 @@ on:
       modos:
         description: "O que gerar de cada versão, em ordem, no mesmo PC: serial (com a trava) | livre (sem a trava)"
         required: false
-        default: "serial,livre,serial"
+        default: "serial,livre,serial,aberto"
       video:
         description: "Placa de vídeo: sim (OpenGL por software) | nao (PC sem OpenGL)"
         required: false
@@ -146,7 +146,7 @@ jobs:
         shell: bash
         env:
           VERSAO: ${{ matrix.versao }}
-          MODOS: ${{ inputs.modos || 'serial,livre,serial' }}
+          MODOS: ${{ inputs.modos || 'serial,livre,serial,aberto' }}
         run: |
           python tests/real/gerar_pela_tela.py --exe 'C:\baixado\GeradorLazerSport.exe' --versoes "$VERSAO" \
             --modos "$MODOS" --guardar apks-montados --saida provas

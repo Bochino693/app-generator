@@ -1378,7 +1378,8 @@ def finais(args) -> int:
         antes = len(defeitos)
         ficha = json.loads(arquivo.read_text(encoding="utf-8"))
         apk, serial = arquivo.with_suffix(".apk"), ficha["serial"]
-        rotulo = ("com serial" if serial else "SEM serial") + (", de novo" if repetido and not fila else "")
+        rotulo = ("com serial" if serial else "SEM serial") + (
+            "" if ficha.get("criptografado", True) else ", sem criptografia") + (", de novo" if repetido and not fila else "")
         with zipfile.ZipFile(apk) as zf:
             x = Axml(zf.read("AndroidManifest.xml"))
             pacote = x.atributo(x.raiz(), "package", android=False)

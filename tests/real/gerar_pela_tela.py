@@ -289,9 +289,9 @@ def abrir_o_jogo(arquivo: Path, serial: str, nome: str) -> tuple:
 def gerar(pagina, versao: str, provas: Path, op, modo: str = "serial", vez: int = 1) -> dict:
     jogo = next(j for j in CATALOGO for v in j["variantes"] if v["id"] == versao)
     v = next(v for v in jogo["variantes"] if v["id"] == versao)
-    livre = modo == "livre"
+    livre, aberto = modo == "livre", modo == "aberto"
     nome_da_vez = f"{versao}-{vez}-{modo}"
-    como = ("SEM serial" if livre else "com serial") + (", 1ª vez neste PC" if vez == 1 else f", {vez}ª vez (tudo já instalado)")
+    como = ("SEM serial" if livre else "com serial, SEM criptografia" if aberto else "com serial") + (", 1ª vez neste PC" if vez == 1 else f", {vez}ª vez (tudo já instalado)")
     dizer(f"===== {v['nome']}: {como}  (Godot {v['motor']}, {v['repo']})")
     pagina.evaluate("document.querySelector('#gerar-pronto').hidden || document.querySelector('#pronto-outra').click()")
     pagina.click(f"#jogos .jogo[data-slug='{jogo['slug']}']", timeout=20000)
@@ -304,7 +304,17 @@ def gerar(pagina, versao: str, provas: Path, op, modo: str = "serial", vez: int 
                 "erro": "a opção “sem a trava” ficou ligada de um pedido para o outro"}
     else:
         pagina.fill("#g-estab", f"Teste {versao} {vez}")
+    if not livre and pagina.is_checked("#g-cripto") == aberto:
+        pagina.click(".linha-opcao:has(#g-cripto) label.chave", timeout=20000)
     pagina.click("#btn-gerar", timeout=20000)
+    if aberto:      # (duas perguntas: o aviso de que o código sai legível e a de criar a máquina)
+        titulo = pagina.inner_text("#dlg-titulo", timeout=20000)
+        if "sem criptografia" not in titulo.lower():
+            return {"versao": versao, "como": como, "ok": False, "segundos": 0, "etapas": [],
+                    "erro": f"não avisou que sai sem criptografia: {titulo}"}
+        pagina.click("#dlg-sim", timeout=20000)
+        pagina.wait_for_function("!/sem criptografia/i.test(document.querySelector('#dlg-titulo').textContent)", timeout=20000)
+        time.sleep(0.5)
     pagina.click("#dlg-sim", timeout=20000)
     clicou = time.monotonic()
     dizer("cliquei em GERAR e confirmei")
@@ -356,6 +366,8 @@ def gerar(pagina, versao: str, provas: Path, op, modo: str = "serial", vez: int 
         serial = "" if livre else resultado["serial"]
         if bool(resultado.get("sem_trava")) != livre or ("SEM-TRAVA" in arquivo.name) != livre:
             res["ok"], res["erro"] = False, f"pedi {como} e saiu {arquivo.name}"
+        elif bool(resultado.get("criptografado")) == aberto:
+            res["ok"], res["erro"] = False, f"pedi {como} e a criptografia saiu {resultado.get('criptografado')}"
         elif arquivo.suffix == ".exe":
             res["abrir"], defeito = abrir_o_jogo(arquivo, serial, nome_da_vez)
             dizer(f"abrindo o .exe montado: {res['abrir']}" + (f" -- DEFEITO: {defeito}" if defeito else ""))
@@ -366,7 +378,8 @@ def gerar(pagina, versao: str, provas: Path, op, modo: str = "serial", vez: int 
             guardar.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(arquivo, guardar / f"{versao}-{modo}.apk")
             (guardar / f"{versao}-{modo}.json").write_text(json.dumps(
-                {"versao": versao, "titulo": v["nome"], "motor": v["motor"], "arquivo": arquivo.name, "serial": serial},
+                {"versao": versao, "titulo": v["nome"], "motor": v["motor"], "arquivo": arquivo.name, "serial": serial,
+                 "criptografado": not aberto},
                 ensure_ascii=False), encoding="utf-8")
     else:
         res["erro"] = r["falhaTexto"] if r["falha"] else "voltou para o formulário: " + r["erro"]
@@ -383,7 +396,7 @@ def main() -> int:
     p.add_argument("--saida", default="provas")
     p.add_argument("--limite", type=float, default=40)
     p.add_argument("--parado", type=float, default=240)
-    p.add_argument("--modos", default="serial", help="uma geração para cada: serial | livre (ex.: serial,serial,livre)")
+    p.add_argument("--modos", default="serial", help="uma geração para cada: serial | livre (sem a trava) | aberto (com a trava, sem criptografia)")
     p.add_argument("--guardar", default="", help="pasta para os .apk montados (para abrir num Android depois)")
     op = p.parse_args()
     provas = Path(op.saida)

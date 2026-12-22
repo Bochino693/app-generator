@@ -205,12 +205,37 @@ class TestMontarComMotorPronto(base.CasoMontar):
                 self.assertEqual(self.ordem, ["motor pronto"])
                 self.doCleanups()
 
-    def test_sem_criptografia_nem_pergunta_pelo_motor(self):
-        self.preparar_pronto(variante="3.6-windows")
+    # ------------------------------------------------------------ "Criptografar o jogo" desligado
+    def test_sem_criptografia_sai_do_motor_pronto_nos_quatro_tipos(self):
+        """Pedia o template oficial, que só existe em PC com o editor do Godot e os modelos instalados à mão."""
+        for variante in base.VARIANTES:
+            with self.subTest(variante=variante):
+                self.setUp()
+                motor, plataforma = self.preparar_pronto(variante)
+                self.site.chave = mock.Mock(side_effect=AssertionError("sem criptografia não há chave a pedir"))
+                with mock.patch.object(self.fer, "template_oficial", return_value=None):
+                    res = self.montador.montar(self.pedido(criptografar=False))
+                self.assertTrue(res.arquivo.exists())
+                self.assertFalse(res.criptografado)
+                self.assertEqual(self.ordem, ["motor pronto", "serial"])     # nem troca de chave, nem compilação
+                self.conferir_sem_demora()
+                self.assertIs(motor_blindado(res.arquivo), True)            # a trava continua sem atalho
+                self.assertEqual(self.fer.digitais_compiladas(motor, plataforma), [])
+                self.assertFalse(self.site.registrados[0]["criptografado"])
+                self.assertEqual(self.site.registrados[0]["digital_chave"], "")
+                self.assertFalse(any("ligando a criptografia" in etapa for etapa in self.etapas))
+                self.conferir_projeto_limpo()
+                self.doCleanups()
+
+    def test_sem_criptografia_e_sem_motor_pronto_vale_o_oficial(self):
+        self.preparar_pronto(variante="3.6-windows", publicado=False)
+        oficial = self.fer.p.raiz / "oficial.exe"
+        with mock.patch.object(self.fer, "template_oficial", return_value=oficial):
+            self.assertEqual(self.montador._motor_sem_cripto("3.6", "windows"), (oficial, False))
         with mock.patch.object(self.fer, "template_oficial", return_value=None):
-            with self.assertRaises(ErroGerador):
+            with self.assertRaisesRegex(ErroGerador, "Ligue “Criptografar o jogo”"):
                 self.montador.montar(self.pedido(criptografar=False))
-        self.assertEqual(self.ordem, [])
+        self.assertNotIn("serial", self.ordem)                               # nenhuma máquina criada à toa
 
 
 class TestMontadorSemMotores(base.CasoMontar):
