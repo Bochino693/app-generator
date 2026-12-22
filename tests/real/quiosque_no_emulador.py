@@ -786,14 +786,26 @@ def motores_do_apk(apk: Path) -> list:
         return sorted({nome.split("/")[1] for nome in z.namelist() if nome.startswith("lib/") and nome.count("/") == 2})
 
 
-def limite_do_tradutor(linhas: list) -> str:
+# Instruções do conjunto BÁSICO do ARM de 64 bits (todo aparelho tem) que o tradutor do emulador do Android 11
+# não conhece: (máscara, valor, nome). O tradutor deixa a instrução em que parou no registrador r12.
+BASICAS_SEM_TRADUCAO = ((0xFFFFFC00, 0x5EA1B800, "fcvtzs s,s: converter número quebrado em inteiro"),)
+
+
+def limite_do_tradutor(linhas: list, rodou: bool = False) -> str:
     """O jogo caiu DENTRO do tradutor de ARM do emulador? (devolve a explicação; "" se não foi isso)
 
     O emulador é um PC: ele traduz o motor de ARM instrução por instrução, e o tradutor das imagens
     mais antigas não conhece todas (o do Android 11 para no motor de 64 bits do Godot 4, na parte de
     vídeo, antes de qualquer código do jogo). Aparelho de verdade não tem tradutor.
+    Com o jogo já rodando (`rodou`), só vale se a instrução for uma das BASICAS_SEM_TRADUCAO.
     """
     texto = "\n".join(linhas)
+    if rodou:
+        paradas = {int(p, 16) for p in re.findall(r"\br12 ([0-9a-f]{16})\b", texto)}
+        nomes = {nome for p in paradas for mascara, valor, nome in BASICAS_SEM_TRADUCAO if p & mascara == valor}
+        if not nomes or len(paradas) > 1 or "libndk_translation.so" not in texto:
+            return ""
+        return f"o tradutor de ARM deste emulador não conhece uma instrução básica do ARM ({nomes.pop()})"
     if re.search(r"Fatal signal 4 \(SIGILL\)", texto) and re.search(r"libndk_translation\.so|libhoudini", texto):
         return ("o tradutor de ARM deste emulador não conhece uma instrução do motor "
                 "(SIGILL dentro do tradutor, antes de o jogo rodar)")
@@ -893,6 +905,7 @@ def abrir_um(apk: Path, ficha: dict, provas: Path, rotulo: str, abi: str) -> tup
     log(f"--- {rotulo}: {apk.name} ({apk.stat().st_size / 1e6:.1f} MB), motor de {abi}")
     adb("uninstall", pacote)
     adb("logcat", "-c")
+    adb("logcat", "-b", "all", "-c")        # (a queda do APK anterior não pode ser contada neste)
     instalou = adb("install", "-r", "--abi", abi, apk, tempo=420)
     if not conferir("Success" in instalou, f"o APK instala para rodar o motor de {abi}", instalou[-300:]):
         return defeitos, ""
@@ -902,7 +915,7 @@ def abrir_um(apk: Path, ficha: dict, provas: Path, rotulo: str, abi: str) -> tup
     time.sleep(ASSENTAR_DEPOIS_DE_INSTALAR)
     viu, pid, girou = abrir_e_esperar(a, marca, rotulo)
     caiu = a.mostrar_quedas("ao abrir")
-    limite = limite_do_tradutor(desde_a_marca(rotulo)) if caiu and not viu else ""
+    limite = limite_do_tradutor(desde_a_marca(rotulo), rodou=bool(viu)) if caiu else ""
     if limite:
         log(f"   LIMITE DO EMULADOR: {limite}. Aqui este motor não foi provado (nem reprovado).")
     else:
@@ -1023,6 +1036,11 @@ def criptografados(args) -> int:
     prender_a_tela(False)
     for ficha_do_jogo in sorted(pasta.rglob("jogo.json")):
         log(f"=== O roteiro do quiosque com o jogo criptografado ({ficha_do_jogo.parent.name})")
+        parou = [limite for rotulo, limite in limites if "godot-3" in rotulo and "instrução básica" in limite]
+        if parou:       # (o jogo do quiosque é do mesmo motor: cairia no tradutor a cada abertura)
+            limites.append((f"quiosque-{ficha_do_jogo.parent.name}", parou[0]))
+            log(f"   LIMITE DO EMULADOR: {parou[0]}. Este roteiro é provado no Android 14 e no trabalho “Quiosque”.")
+            continue
         codigo = provar(argparse.Namespace(pasta=str(ficha_do_jogo.parent), saida=str(provas)))
         resultados.append((f"quiosque-{ficha_do_jogo.parent.name}",
                            [] if codigo == 0 else ["o roteiro do quiosque não passou (está contado acima)"]))
