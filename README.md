@@ -74,10 +74,10 @@ o andamento na tela:
    gasto.
 
 Com tudo instalado, a montagem leva **segundos**: na medição da 2.1.9, num
-Windows do GitHub, os EXEs saíram em 8 a 18 s e os APKs em 10 a 40 s, com ou
+Windows do GitHub, os EXEs saíram em 6 a 15 s e os APKs em 10 a 31 s, com ou
 sem a trava do serial (na primeira vez de cada PC, de 20 segundos a 2
 minutos; o Strike Kids para TV Box, com 110 imagens grandes para converter,
-uns 7 minutos, uma vez só). O que já foi convertido fica guardado:
+7 a 10 minutos, uma vez só). O que já foi convertido fica guardado:
 
 - as **imagens e os sons** de cada jogo (código novo no GitHub só converte o
   que mudou);
@@ -744,7 +744,14 @@ padrão (vale para todos os jogos):
 - o teclado do Android cobria o campo;
 - em tela inteira o Android 10 ou mais antigo não diz a altura do teclado
   (devolve um número negativo): o quadro fica então, sempre, na parte da tela
-  que nenhum teclado cobre.
+  que nenhum teclado cobre;
+- a janela do Windows abre pequena e só depois vira tela cheia: por um
+  instante o jogo aparecia numa faixa em volta da ativação. O fundo da trava
+  agora passa muito das bordas.
+
+Depois do serial a trava some inteira: na tela fica **só o jogo**, sem aviso,
+sem número e sem marca do Gerador. Aberto de novo, a ativação não aparece nem
+por um instante.
 
 `python3 tests/real/trava_no_godot.py <godot 3> <godot 4>` prova isso num Godot
 de verdade, com um jogo de mentira que atrapalha a trava de propósito.

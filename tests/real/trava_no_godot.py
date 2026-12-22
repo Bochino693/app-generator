@@ -7,6 +7,9 @@ nunca pausa e "come" a tecla 5 (crédito), e desenha na camada 9999. O robô dig
 como um teclado, e confere: o serial chega inteiro ao campo, o quadro fica todo dentro da tela (com e sem o
 teclado do Android aberto), o jogo só anda depois do serial, e o que a trava parou volta a andar.
 
+A janela que muda de tamanho (a de Windows abre e só depois vira tela cheia) não pode mostrar o jogo em volta
+da ativação, nem por um quadro: o robô olha as bordas da tela em cada quadro depois da mudança.
+
 Tela limpa: depois do serial, e em toda abertura seguinte, na tela só fica o que o jogo desenha. Nada da
 trava, nem um aviso, nem um número: quem confere são as cores da própria tela.
 """
@@ -81,6 +84,23 @@ func cores():
 		for x in range(0, int(i.get_size().x), 4):
 			achadas[i.get_pixel(x, y).to_html(false)] = true
 	return achadas.size()
+func do_jogo(cor):
+	# as duas cores do jogo de mentira: a faixa roxa e o fundo dele
+	for c in [Color(0.6, 0, 0.6), Color(0.3, 0.3, 0.3)]:
+		if abs(cor.r - c.r) + abs(cor.g - c.g) + abs(cor.b - c.b) < 0.03:
+			return 1
+	return 0
+func bordas_do_jogo():
+	# quantos pontos das bordas da tela são do jogo
+	var i = @IMAGEM@
+	var w = int(i.get_size().x)
+	var h = int(i.get_size().y)
+	var fora = 0
+	for x in range(0, w, 4):
+		fora += do_jogo(i.get_pixel(x, 0)) + do_jogo(i.get_pixel(x, h - 1))
+	for y in range(0, h, 4):
+		fora += do_jogo(i.get_pixel(0, y)) + do_jogo(i.get_pixel(w - 1, y))
+	return fora
 func a_mostra(no):
 	# as partes da trava que estão sendo desenhadas
 	var quantas = 1 if no is CanvasItem and no.is_visible_in_tree() else 0
@@ -112,7 +132,15 @@ func andar():
 	dizer(toda.size == (Vector2(720, 1280) if @GIRO@ else Vector2(1280, 720)), "a trava usa a tela como o jogo a desenha: " + str(toda))
 	for c in [trava._titulo, trava._msg, trava._linha, trava._botao]:
 		dizer(c.visible and dentro(c, toda), "dentro da tela: " + str(c.get_global_rect()))
-	dizer(trava._fundo.get_global_rect().is_equal_approx(toda), "o fundo cobre a tela toda")
+	dizer(trava._fundo.get_global_rect().encloses(toda), "o fundo cobre a tela toda")
+	for tamanho in [Vector2(800, 450), Vector2(1280, 720)]:
+		@JANELA@
+		var vazou = 0
+		for _n in range(8):
+			@QUADRO@
+			vazou = max(vazou, bordas_do_jogo())
+		dizer(vazou == 0, "a tela mudou para " + str(tamanho) + " e o jogo não apareceu em volta da ativação (" + str(vazou) + " pontos)")
+		@ESPERA@(0.3)
 	foto("aberta")
 	trava.teclado_falso = 400
 	@ESPERA@(0.5)
@@ -168,6 +196,8 @@ def provar(godot: str, motor: str, giro: bool, fotos: Path | None) -> list:
     else:
         trocas["@FOTO@"] = "pass"
 
+    trocas["@JANELA@"] = "OS.window_size = tamanho" if g3 else "get_tree().root.size = Vector2i(tamanho)"
+    trocas["@QUADRO@"] = ('yield(VisualServer, "frame_post_draw")' if g3 else "await RenderingServer.frame_post_draw")
     trocas["@IMAGEM@"] = ("get_tree().root.get_texture().get_data()\n\ti.lock()" if g3
                           else "get_tree().root.get_texture().get_image()")
 

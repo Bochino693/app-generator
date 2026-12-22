@@ -404,8 +404,11 @@ func _acompanhar_a_tela() -> void:
 	_area = area
 	var toda := _area_da_tela(0.0)
 	_fundo.set_anchors_preset(Control.PRESET_TOP_LEFT)
-	_fundo.position = toda.position
-	_fundo.size = toda.size
+	# O fundo passa MUITO das bordas: quando a janela cresce (abre pequena e vira tela cheia),
+	# o quadro seguinte já sai do tamanho novo, e o jogo apareceria na sobra.
+	var sobra := toda.size * 4.0
+	_fundo.position = toda.position - sobra
+	_fundo.size = toda.size + sobra * 2.0
 	_titulo.visible = teclado <= 0.0
 	_ajustar_tamanhos()
 	_centro.set_anchors_preset(Control.PRESET_TOP_LEFT)
