@@ -79,7 +79,7 @@ def retrato(motivo: str):
     for linha in janelas_abertas():
         print("    janela:", linha, flush=True)
     r = subprocess.run(["powershell", "-NoProfile", "-Command",
-                        "Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'godot|java|cmd|keytool|Gerador|curl' } | "
+                        "Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'godot|java|cmd|keytool|Gerador|curl|webview2' -and $_.CommandLine -notmatch '--type=' } | "
                         "ForEach-Object { '{0} pid={1} pai={2} cpu={3:n0}s  {4}' -f $_.Name,$_.ProcessId,$_.ParentProcessId,"
                         "(($_.KernelModeTime+$_.UserModeTime)/1e7),$_.CommandLine }"],
                        capture_output=True, text=True, errors="replace", timeout=90)
@@ -212,6 +212,11 @@ def main() -> int:
     dizer(f"site de teste em {endereco}")
 
     opcoes = f"--remote-debugging-port={PORTA} --remote-allow-origins=*"
+    if os.name == "nt":   # a porta de depuração da janela (WebView2) DESTE programa, só nesta máquina de teste
+        for raiz in ("HKLM", "HKCU"):
+            for nome in (Path(op.exe).name, "*"):
+                subprocess.run(["reg", "add", raiz + r"\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments",
+                                "/v", nome, "/t", "REG_SZ", "/d", opcoes, "/f"], capture_output=True)
     ambiente = {**os.environ, "LSGERADOR_SITE": endereco, "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": opcoes,
                 "NO_PROXY": "127.0.0.1,localhost"}
     programa = subprocess.Popen([op.exe], env=ambiente)
@@ -219,7 +224,7 @@ def main() -> int:
     resultados = []
     from playwright.sync_api import sync_playwright
     try:
-        esperar(lambda: urllib.request.urlopen(f"http://127.0.0.1:{PORTA}/json/version", timeout=3).status == 200, 120,
+        esperar(lambda: urllib.request.urlopen(f"http://127.0.0.1:{PORTA}/json/version", timeout=3).status == 200, 60,
                 "a janela do Gerador abrir")
         with sync_playwright() as pw:
             navegador = pw.chromium.connect_over_cdp(f"http://127.0.0.1:{PORTA}")

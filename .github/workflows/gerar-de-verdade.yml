@@ -95,12 +95,17 @@ jobs:
       - name: Antivírus ligado, como num PC comum
         shell: pwsh
         run: |
-          try {
-            Set-MpPreference -DisableRealtimeMonitoring $false -ErrorAction Stop
-            $e = (Get-MpPreference).ExclusionPath
-            if ($e) { Remove-MpPreference -ExclusionPath $e -ErrorAction Stop }
-          } catch { Write-Host "não deu para ligar: $_" }
-          Get-MpComputerStatus | Select-Object AMRunningMode, RealTimeProtectionEnabled | Format-List
+          foreach ($vez in 1..12) {
+            try {
+              $e = (Get-MpPreference).ExclusionPath
+              if ($e) { Remove-MpPreference -ExclusionPath $e -ErrorAction Stop }
+              Set-MpPreference -DisableRealtimeMonitoring $false -ErrorAction Stop
+            } catch { Write-Host "não deu para ligar: $_" }
+            if ((Get-MpComputerStatus).RealTimeProtectionEnabled) { break }
+            Start-Sleep 5
+          }
+          Get-MpComputerStatus | Select-Object AMRunningMode, RealTimeProtectionEnabled, IsTamperProtected | Format-List
+          Write-Host "exclusões: $((Get-MpPreference).ExclusionPath -join ', ')"
 
       - name: Abrir, clicar em GERAR e esperar o jogo pronto
         shell: bash
