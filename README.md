@@ -287,10 +287,13 @@ Na máquina, na primeira vez:
 
 Pronto: da próxima vez que o aparelho ligar, o jogo abre direto.
 
-- A página do “Sobrepor” só é aberta com o jogo na frente há 8 segundos, e
-  só no primeiro minuto e meio depois da ativação (ou de abrir). Passado isso
-  ela não aparece: pode haver alguém jogando. Se ninguém permitir, ela volta nas duas aberturas
-  seguintes e depois não insiste mais: aí é em *Configurações → Apps →
+- A página do “Sobrepor” só é aberta com alguém na frente da máquina: com o
+  jogo parado na frente há 8 segundos, e só no primeiro minuto e meio depois da
+  ativação (ou de abrir). Passado isso ela não aparece: pode haver alguém
+  jogando. Também não aparece com o aparelho acabando de ligar, nem se o jogo já
+  é a tela inicial (o quiosque), que abre sem precisar dela.
+- Se ninguém permitir, ela volta nas duas vezes seguintes em que o jogo for
+  aberto à mão e depois não insiste mais: aí é em *Configurações → Apps →
   (o jogo) → Sobrepor a outros apps*.
 - O jogo precisa ter sido **aberto uma vez** depois de instalado: antes disso
   o Android não avisa o aplicativo que o aparelho ligou.

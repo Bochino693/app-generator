@@ -778,6 +778,9 @@ def provar_um(apk: Path, pacote: str, provas: Path, rotulo: str, titulo: str = "
              "30 segundos depois o jogo continua aberto e o quiosque ligado", f"na frente: {a.na_frente()}")
     uma_copia("depois de religar")
     sem_queda("depois de religar")
+    log("   sobrepor a outros apps: " + (" ".join(sh("appops", "get", a.pacote, "SYSTEM_ALERT_WINDOW").split())[:160] or "?"))
+    for linha in adb("logcat", "-d", "-s", "LazerLigar", tempo=120).splitlines()[-12:]:
+        log("      : " + linha[:200])
     criadas = a.telas_criadas("(o aparelho acabou de ligar: o registro começa do zero)")[0]
     log(f"   desde que o aparelho ligou, o Android abriu o jogo {criadas} vez(es)"
         + (" (o jogo fechou no meio da partida do aparelho e a tela de entrada o abriu de novo)" if criadas > 1 else ""))
@@ -1300,6 +1303,7 @@ def religar(a: "Aparelho", conferir) -> bool:
         log(f"   aberto {time.monotonic() - ligado:.0f} s depois de o Android terminar de ligar")
         time.sleep(40)      # (a tela da TV Box termina de carregar depois e podia ficar por cima)
         abriu = conferir(a.jogo_na_frente() and a.pid(), "40 s depois ele continua na frente", f"na frente: {a.na_frente()}")
+    log("   sobrepor a outros apps: " + (" ".join(sh("appops", "get", a.pacote, "SYSTEM_ALERT_WINDOW").split())[:160] or "?"))
     if not abriu:
         for linha in [x for x in adb("logcat", "-d", "-v", "time", tempo=180).splitlines() if re.search(
                 r"LazerLigar|Background activity|BOOT_COMPLETED|Ligou|ActivityTaskManager.*START|ActivityManager.*START|"

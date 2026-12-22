@@ -150,10 +150,20 @@ class TestCodigoJava(unittest.TestCase):
         fonte = self.fontes["Ligar"]
         self.assertEqual(fonte.count("abrirPortas();\n"), fonte.count("tirarOferta();\n"))     # (sempre juntas)
         oferta = fonte.split("private void tirarOferta()", 1)[1].split("\n    }\n", 1)[0]
-        self.assertIn("getPackageName().equals(atual.activityInfo.packageName)", oferta)
+        self.assertIn("if (jaEhATelaInicial() || unicaTelaInicial()) {", oferta)
         self.assertIn("== PackageManager.COMPONENT_ENABLED_STATE_DEFAULT", oferta)
         volta = fonte.split("private void abrirPortas()", 1)[1].split("\n    }\n", 1)[0]
         self.assertIn("era != PackageManager.COMPONENT_ENABLED_STATE_DEFAULT || !daCasa(c) || unicaTelaInicial()", volta)
+
+    def test_a_pagina_do_sobrepor_so_abre_com_alguem_na_frente_da_maquina(self):
+        """Religado o aparelho, o jogo que é a tela inicial (ou que a própria TV Box abre) punha a página por cima
+        de si mesmo, sem ninguém ali para responder."""
+        fonte = self.fontes["Ligar"]
+        self.assertIn("if (temAlguemNaFrente() && !jaEhATelaInicial()) {\n            pedirSobrepor(tela);", fonte)
+        self.assertEqual(fonte.count("pedirSobrepor("), 2)      # (o método e este único pedido)
+        quem = fonte.split("private boolean temAlguemNaFrente()", 1)[1].split("\n    }\n", 1)[0]
+        for parte in ("ativadoAgora", "elapsedRealtime() > ACABOU_DE_LIGAR_MS", '"vezes", 0) == 0'):
+            self.assertIn(parte, quem)
 
     def test_a_tv_box_nunca_fica_sem_tela_inicial(self):
         """Preparada pelo PREPARAR_TV.bat de um jogo, a de fábrica está desligada: a do jogo é a única que sobra."""

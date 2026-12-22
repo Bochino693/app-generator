@@ -32,7 +32,9 @@ import java.util.List;
  *    Android 9 isso basta. Do 10 em diante o Android só deixa um app abrir
  *    sozinho com "Sobrepor a outros apps" permitido: a página dessa permissão é
  *    aberta uma vez, logo depois da ativação, com o operador ainda na frente da
- *    máquina. Nunca no meio de uma partida: só nos primeiros segundos.
+ *    máquina. Nunca no meio de uma partida: só nos primeiros segundos. Nunca com
+ *    o aparelho acabando de ligar (há TV Box que abre o jogo por conta própria, e
+ *    não haveria ninguém ali para responder), nem se o jogo já é a tela inicial.
  *
  * 2. DEPOIS DO ATIVADOR: enquanto o serial não foi digitado, as portas do jogo
  *    por onde o Android faz perguntas (usar o Arduino que está no USB, ser a
@@ -67,6 +69,8 @@ public class Ligar extends Application {
     private static final long SOSSEGO_MS = 8000;
     /** Depois disto (da abertura ou da ativação) não pede mais nada: pode haver alguém jogando. */
     private static final long PRAZO_MS = 90 * 1000;
+    /** O aparelho acabou de ligar: o jogo pode ter sido aberto por ele, sem ninguém na frente da máquina. */
+    private static final long ACABOU_DE_LIGAR_MS = 3 * 60 * 1000;
     /** Quantas vezes a página é aberta, no total, se o operador não permitir. */
     private static final int VEZES = 3;
 
@@ -87,6 +91,8 @@ public class Ligar extends Application {
     private List<ComponentName> asPortas;
     private boolean liberado;
     private boolean pedido = false;
+    /** O serial foi digitado nesta abertura: o operador está na frente da máquina. */
+    private boolean ativadoAgora = false;
     private long desde;
     private long sossegadoDesde;
 
@@ -213,6 +219,7 @@ public class Ligar extends Application {
                 return true;
             }
             liberado = true;
+            ativadoAgora = true;
             desde = agora;
             sossegadoDesde = agora;
             Log.i(MARCA, "ativado: as perguntas do Android estao liberadas");
@@ -234,7 +241,9 @@ public class Ligar extends Application {
             return true;
         }
         pedido = true;
-        pedirSobrepor(tela);
+        if (temAlguemNaFrente() && !jaEhATelaInicial()) {
+            pedirSobrepor(tela);
+        }
         return false;
     }
 
@@ -245,6 +254,12 @@ public class Ligar extends Application {
         } catch (Throwable erro) {
             return false;
         }
+    }
+
+    /** O serial acabou de ser digitado, é a primeira abertura do jogo, ou o aparelho já está ligado há um tempo. */
+    private boolean temAlguemNaFrente() {
+        return ativadoAgora || SystemClock.elapsedRealtime() > ACABOU_DE_LIGAR_MS
+                || getSharedPreferences(GUARDADO, MODE_PRIVATE).getInt("vezes", 0) == 0;
     }
 
     private void pedirSobrepor(Activity a) {
@@ -362,6 +377,12 @@ public class Ligar extends Application {
         }
     }
 
+    /** O jogo já é a tela inicial deste aparelho? Então o Android o abre ao ligar, sem permissão nenhuma. */
+    private boolean jaEhATelaInicial() {
+        ResolveInfo atual = getPackageManager().resolveActivity(casa(), PackageManager.MATCH_DEFAULT_ONLY);
+        return atual != null && atual.activityInfo != null && getPackageName().equals(atual.activityInfo.packageName);
+    }
+
     private boolean daCasa(ComponentName c) {
         return achar(getPackageManager(), casa()).contains(c);
     }
@@ -386,11 +407,7 @@ public class Ligar extends Application {
     private void tirarOferta() {
         try {
             PackageManager pm = getPackageManager();
-            ResolveInfo atual = pm.resolveActivity(casa(), PackageManager.MATCH_DEFAULT_ONLY);
-            if (atual != null && atual.activityInfo != null && getPackageName().equals(atual.activityInfo.packageName)) {
-                return;     // o jogo já é a tela inicial desta TV Box
-            }
-            if (unicaTelaInicial()) {
+            if (jaEhATelaInicial() || unicaTelaInicial()) {
                 return;
             }
             for (ComponentName c : portas()) {
