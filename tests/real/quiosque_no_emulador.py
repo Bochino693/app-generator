@@ -431,6 +431,36 @@ class Aparelho:
                 log("      | " + t[:230])
         return caiu
 
+    def por_que(self, linhas_do_jogo: int = 80) -> None:
+        """O jogo saiu da frente, fechou ou ficou preto: põe no log o que o Android sabe disso."""
+        log("   POR QUÊ? As janelas na tela, de cima para baixo:")
+        janela = ""
+        for linha in sh("dumpsys", "window", "windows").splitlines():
+            if re.match(r"\s*Window #\d+ Window\{", linha):
+                janela = linha.strip()
+            elif janela and re.search(r"isOnScreen=true|mHasSurface=true.*isReadyForDisplay\(\)=true", linha):
+                log("      : " + janela[:200])
+                janela = ""
+        for linha in re.findall(r"^.*(?:mCurrentFocus|mFocusedApp|mRotation=|init=\d+x\d+).*$",
+                                sh("dumpsys", "window", "displays"), re.M)[:8]:
+            log("      : " + linha.strip()[:200])
+        log("   As camadas com imagem:")
+        for linha in [x for x in sh("dumpsys", "SurfaceFlinger", "--list").splitlines()
+                      if self.pacote in x or "SurfaceView" in x][:20]:
+            log("      : " + linha.strip()[:200])
+        log("   Quem o Android abriu, encerrou ou trocou de tela:")
+        for linha in [x for x in adb("logcat", "-b", "events", "-d", "-v", "time", tempo=120).splitlines() if re.search(
+                r"am_(kill|proc_died|crash|anr|low_memory|proc_start)|wm_(set_resumed|finish|destroy|restart|relaunch|"
+                r"on_paused|on_stop|create|new_intent)|killinfo", x)
+                and re.search(re.escape(self.pacote) + r"|kill|died|crash|anr|low_memory|resumed", x)][-50:]:
+            log("      : " + linha[:260])
+        log("   O que o jogo e o Android escreveram:")
+        for linha in [x for x in adb("logcat", "-d", "-v", "time", tempo=180).splitlines() if re.search(
+                r"godot|DragonBowling|LazerLigar|EGL_BAD|OpenGL|ColorBuffer|ActivityTaskManager|lowmemorykiller|Killing|"
+                r"BLASTBufferQueue|SurfaceView|Vigia|guarda:|" + re.escape(self.pacote), x, re.I)
+                and "app_time_stats" not in x][-linhas_do_jogo:]:
+            log("      : " + linha[:230])
+
     def marcar(self, passo: str) -> None:
         """Deixa uma marca no registro do Android: o rastro de um passo começa nela."""
         sh("log", "-t", "LSPROVA", passo)
@@ -1203,10 +1233,13 @@ def finais(args) -> int:
         return bool(certo)
 
     fichas = sorted(pasta.glob("*.json"))
-    for arquivo in fichas:
+    fila, repetido = list(fichas), False
+    while fila:
+        arquivo = fila.pop(0)
+        antes = len(defeitos)
         ficha = json.loads(arquivo.read_text(encoding="utf-8"))
         apk, serial = arquivo.with_suffix(".apk"), ficha["serial"]
-        rotulo = "com serial" if serial else "SEM serial"
+        rotulo = ("com serial" if serial else "SEM serial") + (", de novo" if repetido and not fila else "")
         with zipfile.ZipFile(apk) as zf:
             x = Axml(zf.read("AndroidManifest.xml"))
             pacote = x.atributo(x.raiz(), "package", android=False)
@@ -1241,13 +1274,9 @@ def finais(args) -> int:
             certo = conferir(not viu_a_trava, f"{quando}, a tela do serial não aparece", f"{viu_a_trava:.0%} da tela")
             certo &= conferir(not a.mostrar_quedas(quando), f"{quando}, o jogo não caiu")
             certo &= conferir(a.pid(), f"{quando}, o jogo continua aberto")
-            if not conferir(foto is not None and tela_da_trava.cores(foto) > 20, f"{quando}, o jogo está desenhando"):
-                certo = False
-                log("   o que o Android escreveu:")
-                for linha in [x for x in adb("logcat", "-d", "-v", "time", tempo=180).splitlines() if re.search(
-                        r"godot|EGL|OpenGLRenderer|gralloc|ColorBuffer|TelaCheia|DragonBowling|ActivityTaskManager.*Displayed|"
-                        r"ActivityTaskManager.*START", x, re.I)][-70:]:
-                    log("      : " + linha[:230])
+            certo &= conferir(foto is not None and tela_da_trava.cores(foto) > 20, f"{quando}, o jogo está desenhando")
+            if not certo:
+                a.por_que()
             return certo
 
         if serial:
@@ -1267,6 +1296,11 @@ def finais(args) -> int:
         a.mostrar_quedas("no fim")
         (provas / f"{arquivo.stem}-registro.txt").write_text(adb("logcat", "-d", "-v", "time", tempo=180), encoding="utf-8")
         adb("uninstall", pacote)
+        if len(defeitos) > antes and not repetido and arquivo == fichas[0]:
+            # o primeiro divide o aparelho com o Android que acabou de ligar. Repetir não apaga o defeito: só diz se é
+            # do jogo (acontece de novo) ou da hora em que ele foi aberto
+            repetido = True
+            fila.append(arquivo)
     if not fichas:
         defeitos.append("não chegou nenhum APK para abrir")
     log("TUDO CERTO" if not defeitos else "FALHOU: " + "; ".join(defeitos))
