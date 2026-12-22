@@ -695,8 +695,14 @@ O log conta quanto cada etapa demorou. Use antes de publicar.
 **Peças Android num Android de verdade.** O alvo `pecas` do
 `validar-real.yml` monta os sete jogos que trazem peças, instala cada um em
 emuladores do Android 7.1 e 11, abre e confere no registro do Android que o
-Godot carregou cada peça e que o jogo ficou aberto. O emulador não tem
-Arduino nem câmera: a conversa com a placa só se prova no aparelho.
+Godot carregou cada peça. Depois confere que o jogo está **parado na trava**,
+digita o serial como o operador, e exige que o jogo destrave e ande. As fotos
+da tela saem no log (linhas `MINIATURA`). O emulador não tem Arduino nem
+câmera: a conversa com a placa só se prova no aparelho.
+
+**O teclado e o serial.** No Android de tela deitada o teclado cobria o campo,
+e o serial era digitado às cegas (errar demais bloqueia a máquina). Com o
+teclado aberto, a tela de ativação agora sobe para a parte livre.
 
 **Godot 3.6.** O motor da linha 3.6 é o **3.6.3** (o mesmo dos roteiros de
 APK dos jogos). Os `extras.zip` guardados nos jogos foram feitos para ele: o

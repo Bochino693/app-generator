@@ -47,6 +47,8 @@ var _erros := 0          # tentativas erradas já feitas neste aparelho
 var _bloqueado := false  # máquina bloqueada de vez
 
 var _cortina : CanvasLayer = null
+var _centro : CenterContainer = null
+var _altura_teclado := 0.0
 var _vb : VBoxContainer = null
 var _titulo : Label = null
 var _msg : Label = null
@@ -215,6 +217,8 @@ func _processo_trava() -> void:
 
 func _process(_delta) -> void:
 	_processo_trava()
+	if _trancado:
+		_desviar_do_teclado()
 
 func _liberar() -> void:
 	_trancado = false
@@ -302,6 +306,7 @@ func _montar_cortina() -> void:
 	centro.set_anchors_and_margins_preset(Control.PRESET_WIDE)
 	centro.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_cortina.add_child(centro)
+	_centro = centro
 
 	_vb = VBoxContainer.new()
 	_vb.alignment = BoxContainer.ALIGN_CENTER
@@ -339,6 +344,21 @@ func _montar_cortina() -> void:
 
 	get_viewport().connect("size_changed", self, "_ajustar_tamanhos")
 	call_deferred("_ajustar_tamanhos")
+
+# O teclado do Android, aberto na tela deitada, cobria o campo: o serial era digitado
+# sem ver, e errar demais bloqueia a maquina. Com ele aberto o quadro sobe para a
+# parte livre da tela, e o titulo sai para sobrar lugar.
+func _desviar_do_teclado() -> void:
+	if _centro == null:
+		return
+	var altura := 0.0
+	if OS.window_size.y > 0.0:
+		altura = OS.get_virtual_keyboard_height() * get_viewport().get_visible_rect().size.y / OS.window_size.y
+	if abs(altura - _altura_teclado) < 1.0:
+		return
+	_altura_teclado = altura
+	_centro.margin_bottom = -altura
+	_titulo.visible = altura <= 0.0
 
 func _ajustar_tamanhos() -> void:
 	if _vb == null:

@@ -1131,10 +1131,18 @@ def pecas(args) -> int:
                 if not a.jogo_na_frente():
                     a.abrir_pela_lista()
                     time.sleep(6)
-            sh("input", "text", ficha["serial"])
-            time.sleep(2)
+            livre = lambda: sonda() and not sonda()[-1][1]
+            if vez == 0:
+                sh("input", "text", ficha["serial"])
+                time.sleep(2)
             a.tecla("ENTER")
-            if esperar(lambda: sonda() and not sonda()[-1][1], 20):
+            if esperar(livre, 8):
+                break
+            # com o teclado na tela (Android 7.1) o Enter do robô não chega ao jogo: toca no ✓ dele, como o operador
+            largura, altura = tela_agora()
+            log(f"   tocando no ✓ do teclado ({largura}x{altura})")
+            sh("input", "tap", int(largura * 0.95), int(altura * 0.95))
+            if esperar(livre, 12):
                 break
             log(f"   o serial não entrou ({vez + 1}ª vez): na frente {a.na_frente()}; foto: {a.foto(f'serial{vez}')}")
         liberou = sonda()

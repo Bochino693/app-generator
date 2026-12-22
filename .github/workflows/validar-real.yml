@@ -292,7 +292,8 @@ jobs:
           - { jogo: strike-kids, godot: "3.6.3" }
           - { jogo: dragon-bowling-tvbox, godot: "3.6.3" }
           - { jogo: lazer-shot, godot: "3.6.3" }
-          - { jogo: gol-flash-arena, godot: "4.6.1" }
+          # (o vídeo comum do emulador não aguenta o desenho do Godot 4: a tela sai preta. O "swangle" aguenta)
+          - { jogo: gol-flash-arena, godot: "4.6.1", video: swangle_indirect }
     env:
       PYTHONUTF8: "1"
       GODOT: ${{ matrix.godot }}
@@ -346,7 +347,7 @@ jobs:
           ram-size: 3072M
           disk-size: 4096M
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none
+          emulator-options: -no-window -gpu ${{ matrix.video || 'swiftshader_indirect' }} -noaudio -no-boot-anim -no-snapshot -camera-back none
           script: python tests/real/quiosque_no_emulador.py pecas --pasta apks --saida provas/7
 
       - name: Abrir no Android 11
@@ -359,7 +360,7 @@ jobs:
           ram-size: 3072M
           disk-size: 4096M
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none
+          emulator-options: -no-window -gpu ${{ matrix.video || 'swiftshader_indirect' }} -noaudio -no-boot-anim -no-snapshot -camera-back none
           script: python tests/real/quiosque_no_emulador.py pecas --pasta apks --saida provas/11
 
   quiosque-emulador:
