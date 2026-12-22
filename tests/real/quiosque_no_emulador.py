@@ -1263,6 +1263,9 @@ def responder_perguntas(a: "Aparelho", conferir, segundos: int = 110) -> None:
             continue
         vistas.append(frente)
         log(f"   o Android pergunta: {frente}; foto: {a.foto(f'pergunta{len(vistas)}')}")
+        if not a.pid() or "launcher" in frente.lower():     # (isso não é pergunta: o jogo fechou ou foi para trás)
+            a.por_que()
+            break
         permitido = re.search(r"SYSTEM_ALERT_WINDOW: allow", sh("appops", "get", a.pacote, "SYSTEM_ALERT_WINDOW"))
         if "settings" in frente.lower() and not permitido:
             sobrepor = True

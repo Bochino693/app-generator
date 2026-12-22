@@ -46,6 +46,10 @@ on:
         description: "Só o emulador: abrir os APKs criptografados que a execução de número… montou (use com alvos = nenhum)"
         required: false
         default: ""
+      jogos:
+        description: "Só estes jogos no alvo pecas (ex.: swish-arena,swish-arena repete duas vezes) — vazio = todos"
+        required: false
+        default: ""
       publicar_motores:
         description: "PUBLICAR na release “motores” os motores feitos pela execução de número… (use com alvos = nenhum)"
         required: false
@@ -277,30 +281,43 @@ jobs:
   # O jogo DE VERDADE, montado pelo Gerador com as peças dele (Arduino pelo USB, câmera), instalado e aberto
   # no Android 7.1 (o das TV Box) e no 11: o registro do Android tem que contar que o Godot carregou cada peça.
   # O APK fica só nesta máquina do GitHub: não vira artefato.
-  pecas:
-    name: Peças Android · ${{ matrix.jogo }}
+  pecas-lista:
+    name: Quais jogos
     if: ${{ contains(format(',{0},', github.event.inputs.alvos), ',pecas,') }}
+    runs-on: ubuntu-latest
+    outputs:
+      jogos: ${{ steps.lista.outputs.jogos }}
+    steps:
+      - id: lista
+        env:
+          PEDIDOS: ${{ github.event.inputs.jogos }}
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os
+          # (os que não trazem peça própria levam só a do Gerador, que abre o jogo ao ligar o aparelho)
+          todos = """super-boxing swish-arena slam-arena strike-kids dragon-bowling-tvbox lazer-shot craque-de-botao
+                     grid-blast speed-kids-android moto-jet-kids-android sky-kids-android aqua-kids-android
+                     gol-flash-arena""".split()
+          pedidos = [j.strip() for j in os.environ["PEDIDOS"].split(",") if j.strip()] or todos
+          lista = []
+          for i, jogo in enumerate(pedidos):
+              vez = pedidos[:i + 1].count(jogo)
+              lista.append({"jogo": jogo, "nome": jogo + (f" ({vez})" if pedidos.count(jogo) > 1 else ""),
+                            "godot": "4.6.1" if jogo == "gol-flash-arena" else "3.6.3",
+                            # (o vídeo comum do emulador não aguenta o desenho do Godot 4: a tela sai preta)
+                            "video": "swangle_indirect" if jogo == "gol-flash-arena" else "swiftshader_indirect"})
+          print("jogos=" + json.dumps(lista))
+          PY
+
+  pecas:
+    name: Peças Android · ${{ matrix.nome }}
+    needs: pecas-lista
     runs-on: ubuntu-latest
     timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { jogo: super-boxing, godot: "3.6.3" }
-          - { jogo: swish-arena, godot: "3.6.3" }
-          - { jogo: slam-arena, godot: "3.6.3" }
-          - { jogo: strike-kids, godot: "3.6.3" }
-          - { jogo: dragon-bowling-tvbox, godot: "3.6.3" }
-          - { jogo: lazer-shot, godot: "3.6.3" }
-          # (estes não trazem peça: levam só a do Gerador, que abre o jogo ao ligar o aparelho)
-          - { jogo: craque-de-botao, godot: "3.6.3" }
-          - { jogo: grid-blast, godot: "3.6.3" }
-          - { jogo: speed-kids-android, godot: "3.6.3" }
-          - { jogo: moto-jet-kids-android, godot: "3.6.3" }
-          - { jogo: sky-kids-android, godot: "3.6.3" }
-          - { jogo: aqua-kids-android, godot: "3.6.3" }
-          # (o vídeo comum do emulador não aguenta o desenho do Godot 4: a tela sai preta. O "swangle" aguenta)
-          - { jogo: gol-flash-arena, godot: "4.6.1", video: swangle_indirect }
+        include: ${{ fromJSON(needs.pecas-lista.outputs.jogos) }}
     env:
       PYTHONUTF8: "1"
       GODOT: ${{ matrix.godot }}
