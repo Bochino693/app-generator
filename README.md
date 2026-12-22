@@ -283,6 +283,11 @@ O que mais vale saber:
 
 - **Antes de o jogo ser aberto pela primeira vez, nada muda na caixa.** Ele
   só se oferece como tela inicial depois de aberto com o quiosque ligado.
+- **Ao ligar o aparelho.** O Android às vezes fecha a tela do jogo no meio
+  da abertura e abre de novo. Com o motor ainda subindo, a desmontagem do
+  Godot caía — e, quando cai o app que é a tela inicial, o Android esquece a
+  escolha e volta a perguntar qual usar. O complemento encerra o jogo limpo
+  antes disso, e ele abre de novo sozinho.
 - **Saída de emergência.** Se o jogo cair logo ao abrir cinco vezes
   seguidas, o quiosque se desliga sozinho e a caixa volta para a tela de
   fábrica — ela não fica presa. Abrindo o jogo de novo, ele volta a se
@@ -690,7 +695,17 @@ Use depois de mexer em `compilar.py`, `montar.py`, `verificar.py`,
 todas` (ou os ids das versões) abre o `.exe` recém-montado num Windows limpo
 do GitHub, entra num site de teste e clica em **Gerar** para cada versão do
 catálogo, com o código real de cada jogo (`tests/real/gerar_pela_tela.py`).
-O log conta quanto cada etapa demorou. Use antes de publicar.
+Cada versão é gerada **três vezes seguidas no mesmo PC**: com serial (a
+primeira vez, baixando tudo), **sem a trava** (a opção avançada) e com serial
+de novo, para outra máquina. O log conta quanto demorou cada vez e cada etapa.
+
+O arquivo que sai é **aberto**. O EXE, ali mesmo: com a trava a ativação tem
+que aparecer, o serial é digitado no teclado, o jogo tem que começar e, aberto
+de novo, não pedir mais nada; sem a trava, tem que abrir direto no jogo. O APK
+final (criptografado, com o motor ARM) vai para um Android 14 e passa pelo
+mesmo roteiro (trabalho “Abrir…”). Quem diz se a tela é a da ativação ou a do
+jogo é a foto dela (`tests/real/tela_da_trava.py`); as fotos ficam no log.
+Use antes de publicar.
 
 **Peças Android num Android de verdade.** O alvo `pecas` do
 `validar-real.yml` monta os sete jogos que trazem peças, instala cada um em
@@ -700,7 +715,7 @@ digita o serial como o operador, e exige que o jogo destrave e ande. As fotos
 da tela saem no log (linhas `MINIATURA`). O emulador não tem Arduino nem
 câmera: a conversa com a placa só se prova no aparelho.
 
-**A tela de ativação.** Quatro defeitos vistos no Android, corrigidos na trava
+**A tela de ativação.** Cinco defeitos vistos no Android, corrigidos na trava
 padrão (vale para todos os jogos):
 
 - partes do jogo que "nunca pausam" seguiam vivas atrás da trava e pegavam as
@@ -709,7 +724,10 @@ padrão (vale para todos os jogos):
   serial entrar; depois tudo volta ao que era;
 - no Gol Flash Arena a tela de carregar do jogo ficava na frente da ativação;
 - no jogo que gira a tela para a TV em pé o quadro saía cortado;
-- o teclado do Android cobria o campo.
+- o teclado do Android cobria o campo;
+- em tela inteira o Android 10 ou mais antigo não diz a altura do teclado
+  (devolve um número negativo): o quadro fica então, sempre, na parte da tela
+  que nenhum teclado cobre.
 
 `python3 tests/real/trava_no_godot.py <godot 3> <godot 4>` prova isso num Godot
 de verdade, com um jogo de mentira que atrapalha a trava de propósito.
