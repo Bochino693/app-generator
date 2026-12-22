@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import html
 import io
 import json
 import os
@@ -361,8 +362,9 @@ def esperar(condicao, segundos: float, passo: float = 3.0):
 class Aparelho:
     _quedas_vistas: set = set()     # de todos os APKs: a queda de um não pode ser contada no seguinte
 
-    def __init__(self, pacote: str, provas: Path):
+    def __init__(self, pacote: str, provas: Path, titulo: str = ""):
         self.pacote = pacote
+        self.titulo = titulo        # (é por ele que o robô acha o jogo na lista de aplicativos do Android)
         self.provas = provas
         self.inicio = f"{pacote}/{TELA_DE_INICIO}"
         self.foto_no_log = False
@@ -563,7 +565,7 @@ class Aparelho:
 
 def provar_um(apk: Path, pacote: str, provas: Path, rotulo: str, titulo: str = "", serial: str = "") -> tuple:
     """Roda o roteiro inteiro com um APK. Devolve (defeitos, limites do aparelho); sem defeitos = tudo certo."""
-    a = Aparelho(pacote, provas)
+    a = Aparelho(pacote, provas, titulo)
     defeitos, limites = [], []
 
     def mostrar_rastro(passo: str, maximo: int = 30) -> None:
@@ -769,9 +771,7 @@ def provar_um(apk: Path, pacote: str, provas: Path, rotulo: str, titulo: str = "
     time.sleep(8)
 
     log("8. RELIGAR O APARELHO")
-    adb("reboot")
-    time.sleep(15)
-    if not conferir(a.esperar_ligar(), "o aparelho ligou de novo"):
+    if not conferir(desligar_e_ligar(a), "o aparelho ligou de novo"):
         return defeitos, limites
     direto = esperar(lambda: a.jogo_na_frente() and a.pid(), 240, 4)
     conferir(direto, "ao ligar, o aparelho abre DIRETO no jogo", f"na frente: {a.na_frente()}")
@@ -1277,19 +1277,44 @@ def nada_perguntado(a: "Aparelho", conferir, segundos: int = 45) -> None:
         log("   portas do jogo fechadas até a ativação: " + ", ".join(sorted(set(fechadas))))
 
 
-def tocar_na_chave(a: "Aparelho") -> bool:
-    """Na página do Android com uma chave só (permitir ou não), toca nela, como o operador."""
-    for _ in range(4):
+def sobrepor_dado(a: "Aparelho") -> bool:
+    return bool(re.search(r"SYSTEM_ALERT_WINDOW: allow", sh("appops", "get", a.pacote, "SYSTEM_ALERT_WINDOW")))
+
+
+def permitir_na_pagina(a: "Aparelho") -> bool:
+    """Na página "Sobrepor a outros apps", faz o que o operador faz: acha o jogo na lista (do Android 11 em diante ela
+    abre na lista), toca nele e liga a chave. Responde se o Android passou a permitir."""
+    palavras = lambda texto: set(re.findall(r"\w+", re.sub(r"\(.*?\)|\u2014.*", "", html.unescape(texto)).lower()))
+    do_jogo, vistos = palavras(a.titulo), []
+    for _ in range(12):
         sh("uiautomator", "dump", "/sdcard/lsprova.xml", tempo=40)
+        nos = []
         for no in re.findall(r"<node [^>]*>", sh("cat", "/sdcard/lsprova.xml")):
             onde = re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', no)
-            if 'checkable="true"' in no and onde:
-                if 'checked="true"' in no:
-                    return True
-                x1, y1, x2, y2 = map(int, onde.groups())
-                a.tocar(((x1 + x2) // 2, (y1 + y2) // 2))
-                return True
-        time.sleep(2)
+            if onde:
+                nos.append((no, tuple(map(int, onde.groups()))))
+        meio = lambda c: ((c[0] + c[2]) // 2, (c[1] + c[3]) // 2)
+        chave = next(((no, c) for no, c in nos if 'checkable="true"' in no), None)
+        if chave:
+            if 'checked="true"' not in chave[0]:
+                a.tocar(meio(chave[1]))
+                time.sleep(2)
+            return sobrepor_dado(a)
+        textos = [(re.search(r'\btext="([^"]+)"', no), c) for no, c in nos]
+        textos = [(html.unescape(m.group(1)), c) for m, c in textos if m]
+        vistos += [x for x, _ in textos if x not in vistos]
+        achado = next((c for x, c in textos if palavras(x) and do_jogo and
+                       len(palavras(x) & do_jogo) * 2 > len(palavras(x) | do_jogo)), None)
+        if achado:
+            a.tocar(meio(achado))
+            time.sleep(3)
+        elif nos:
+            largura, altura = max(c[2] for _, c in nos), max(c[3] for _, c in nos)
+            sh("input", "swipe", largura // 2, altura * 3 // 4, largura // 2, altura // 3, 500)
+            time.sleep(2)
+        else:
+            time.sleep(2)
+    log("      (não achei o jogo ou a chave na página; o que estava escrito: " + " | ".join(vistos)[:400] + ")")
     return False
 
 
@@ -1313,11 +1338,17 @@ def responder_perguntas(a: "Aparelho", conferir, segundos: int = 110) -> None:
         if not a.pid() or "launcher" in frente.lower():     # (isso não é pergunta: o jogo fechou ou foi para trás)
             a.por_que()
             break
-        permitido = re.search(r"SYSTEM_ALERT_WINDOW: allow", sh("appops", "get", a.pacote, "SYSTEM_ALERT_WINDOW"))
-        if a.sdk >= 29 and "settings" in frente.lower() and not permitido:
+        if a.sdk >= 29 and "settings" in frente.lower() and not sobrepor_dado(a):
             sobrepor = True
-            sh("appops", "set", a.pacote, "SYSTEM_ALERT_WINDOW", "allow")
-            a.tecla("BACK")
+            if permitir_na_pagina(a):
+                log("      liguei a chave do jogo na página, como o operador")
+            else:       # (o resto da prova continua; o log diz que não foi pela tela)
+                log("      dei a permissão pelo comando")
+                sh("appops", "set", a.pacote, "SYSTEM_ALERT_WINDOW", "allow")
+            for _ in range(4):      # (a chave, a lista, o jogo)
+                a.tecla("BACK")
+                if esperar(a.jogo_na_frente, 4, 1):
+                    break
         else:
             sh("uiautomator", "dump", "/sdcard/lsprova.xml", tempo=40)
             achados = re.findall(r'resource-id="[^"]*:id/(permission_allow\w*)"[^>]*?bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"',
@@ -1335,7 +1366,20 @@ def responder_perguntas(a: "Aparelho", conferir, segundos: int = 110) -> None:
     log("   depois do serial o Android perguntou: " + (", ".join(vistas) or "nada"))
     if a.sdk >= 29:
         conferir(sobrepor, "depois do serial, o Android pede o “Sobrepor a outros apps” (é o que deixa abrir ao ligar)")
+        conferir(sobrepor_dado(a), "…e a permissão fica dada")
     conferir(esperar(a.jogo_na_frente, 20, 2), "respondidas as perguntas, o jogo está na frente", a.na_frente())
+
+
+def desligar_e_ligar(a: "Aparelho") -> bool:
+    """Do Android 10 em diante religa pelo próprio Android, que grava tudo antes, como no menu de desligar. O
+    "adb reboot" corta: num Android 14 recém-instalado o arquivo das permissões ainda não existe (nasce no primeiro
+    desligamento normal) e o "Sobrepor" se perdia."""
+    sessao = lambda: sh("cat", "/proc/sys/kernel/random/boot_id", tempo=20)
+    antes = sessao()
+    adb(*(("shell", "svc", "power", "reboot") if a.sdk >= 29 else ("reboot",)), tempo=30)
+    time.sleep(12)
+    nova = lambda: re.fullmatch(r"[0-9a-f-]{36}", sessao()) and sessao() != antes
+    return bool(esperar(nova, 180, 3) and a.esperar_ligar())
 
 
 def religar(a: "Aparelho", conferir, tolera: int = 0) -> bool:
@@ -1344,9 +1388,7 @@ def religar(a: "Aparelho", conferir, tolera: int = 0) -> bool:
     `tolera`: por quantos segundos uma página do Android pode cobrir o jogo antes de ele voltar sozinho (o Dragon
     Bowling e o Strike Kids abrem a da tela inicial enquanto ninguém os escolhe)."""
     log("   RELIGANDO O APARELHO")
-    adb("reboot")
-    time.sleep(12)
-    if not conferir(a.esperar_ligar(), "o aparelho ligou de novo"):
+    if not conferir(desligar_e_ligar(a), "o aparelho ligou de novo"):
         return False
     registro_grande()
     ligado = time.monotonic()
@@ -1453,7 +1495,7 @@ def finais(args) -> int:
         with zipfile.ZipFile(apk) as zf:
             x = Axml(zf.read("AndroidManifest.xml"))
             pacote = x.atributo(x.raiz(), "package", android=False)
-        a = Aparelho(pacote, provas)
+        a = Aparelho(pacote, provas, ficha["titulo"])
         a.foto_no_log = True
         nome = arquivo.stem.rsplit("-", 1)[-1]
         log(f"=== {ficha['titulo']} {rotulo}, no Android {sh('getprop', 'ro.build.version.release')}: {ficha['arquivo']} "
@@ -1533,7 +1575,7 @@ def pecas(args) -> int:
     prender_a_tela(True)
     ficha = json.loads((pasta / "jogo.json").read_text(encoding="utf-8"))
     pacote, titulo = ficha["pacote"], ficha["titulo"]
-    a = Aparelho(pacote, provas)
+    a = Aparelho(pacote, provas, titulo)
     log(f"=== {titulo} no Android {sh('getprop', 'ro.build.version.release')}: {ficha['arquivo']}")
     defeitos = []
 
@@ -1621,7 +1663,7 @@ def permissao(args) -> int:
     provas.mkdir(parents=True, exist_ok=True)
     adb("wait-for-device", tempo=300)
     apk, pacote = pasta / "jogo.apk", json.loads((pasta / "jogo.json").read_text(encoding="utf-8"))["pacote"]
-    a = Aparelho(pacote, provas)
+    a = Aparelho(pacote, provas, json.loads((pasta / "jogo.json").read_text(encoding="utf-8"))["titulo"])
     a.foto_no_log = True
     if a.sdk < 29:
         log("antes do Android 10 não há essa pergunta")
@@ -1642,20 +1684,17 @@ def permissao(args) -> int:
     def pelo_comando():
         log("   comando: " + (sh("appops", "set", pacote, "SYSTEM_ALERT_WINDOW", "allow") or "sem resposta"))
 
-    def pela_chave():
-        log("   " + sh("am", "start", "-a", "android.settings.action.MANAGE_OVERLAY_PERMISSION", "-d",
-                       f"package:{pacote}")[:200])
+    def pela_pagina():
+        sh("am", "start", "-a", "android.settings.action.MANAGE_OVERLAY_PERMISSION", "-d", f"package:{pacote}")
         time.sleep(6)
-        log("   " + ("toquei na chave" if tocar_na_chave(a) else "não achei a chave na página")
-            + "; foto: " + a.foto("chave"))
-        time.sleep(2)
+        log("   foto: " + a.foto("pagina"))
+        log("   " + ("liguei a chave" if permitir_na_pagina(a) else "não consegui pela página"))
         a.tecla("HOME")
 
     for dar, como, espera, religar_com in (
-            (pelo_comando, "pelo comando", 25, ("reboot",)),
-            (pela_chave, "tocando na chave", 25, ("reboot",)),
-            (pela_chave, "tocando na chave", 25, ("shell", "svc", "power", "reboot")),
-            (pelo_comando, "pelo comando", 90, ("shell", "svc", "power", "reboot"))):
+            (pela_pagina, "na página do Android", 5, ("shell", "svc", "power", "reboot")),
+            (pela_pagina, "na página do Android", 25, ("reboot",)),
+            (pelo_comando, "pelo comando", 25, ("reboot",))):
         log(f"=== {como}, {espera} s antes de religar com “adb {' '.join(religar_com)}”")
         sh("appops", "set", pacote, "SYSTEM_ALERT_WINDOW", "default")
         log("   antes: " + estado())

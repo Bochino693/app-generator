@@ -290,9 +290,10 @@ Na máquina, na primeira vez:
 2. Digite o serial. **Agora** o Android faz as perguntas daquele jogo: a
    câmera, o Arduino no USB...
 3. Do **Android 10 em diante** ele abre também a página **“Sobrepor a outros
-   apps”**: permita e aperte **VOLTAR**. Sem isso o Android não deixa nenhum
-   aplicativo abrir sozinho ao ligar. Até o Android 9 essa página não existe
-   e não aparece.
+   apps”**: permita e aperte **VOLTAR**. Do Android 11 em diante ela abre na
+   lista de aplicativos: toque no nome do jogo (o aviso na tela diz qual),
+   ligue a chave e volte. Sem isso o Android não deixa nenhum aplicativo abrir
+   sozinho ao ligar. Até o Android 9 essa página não existe e não aparece.
 
 Pronto: da próxima vez que o aparelho ligar, o jogo abre direto.
 
@@ -304,6 +305,9 @@ Pronto: da próxima vez que o aparelho ligar, o jogo abre direto.
 - Se ninguém permitir, ela volta nas duas vezes seguintes em que o jogo for
   aberto à mão e depois não insiste mais: aí é em *Configurações → Apps →
   (o jogo) → Sobrepor a outros apps*.
+- Aparelho **novo** com Android 14: depois de permitir, desligue a primeira vez
+  **pelo menu do Android**. Puxando a tomada antes disso, o Android pode ainda não
+  ter gravado a permissão e a esquece; o jogo pede de novo quando for aberto.
 - O jogo precisa ter sido **aberto uma vez** depois de instalado: antes disso
   o Android não avisa o aplicativo que o aparelho ligou.
 - Nada aparece por cima do jogo: nenhum aviso, janela ou botão.

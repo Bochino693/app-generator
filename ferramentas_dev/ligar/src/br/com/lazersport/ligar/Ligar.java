@@ -276,7 +276,10 @@ public class Ligar extends Application {
         }
         pedindo = true;
         p.edit().putInt("vezes", vezes + 1).apply();
-        final String aviso = "Para o jogo abrir sozinho ao ligar: permita e aperte VOLTAR.";
+        // (do Android 11 em diante essa página abre na lista de aplicativos, mesmo pedindo a deste jogo)
+        final String aviso = Build.VERSION.SDK_INT >= 30
+                ? "Toque em " + getApplicationInfo().loadLabel(getPackageManager()) + ", permita e aperte VOLTAR"
+                : "Para o jogo abrir sozinho ao ligar: permita e aperte VOLTAR.";
         Toast.makeText(this, aviso, Toast.LENGTH_LONG).show();
         relogio.postDelayed(new Runnable() {
             @Override

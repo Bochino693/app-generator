@@ -174,6 +174,12 @@ class TestCodigoJava(unittest.TestCase):
         for parte in ("ativadoAgora", "elapsedRealtime() > ACABOU_DE_LIGAR_MS", '"vezes", 0) == 0'):
             self.assertIn(parte, quem)
 
+    def test_o_aviso_diz_o_nome_do_jogo_quando_a_pagina_abre_na_lista(self):
+        """Do Android 11 em diante a página abre na lista de aplicativos: sem o nome, não se sabe em qual tocar."""
+        corpo = self.fontes["Ligar"].split("private void pedirSobrepor(", 1)[1].split("\n    }\n", 1)[0]
+        self.assertIn('Build.VERSION.SDK_INT >= 30\n                ? "Toque em " + getApplicationInfo().loadLabel(', corpo)
+        self.assertIn("permita e aperte VOLTAR", ligar.CODIGO.read_bytes().decode("utf-8", "replace"))
+
     def test_quem_diz_se_o_jogo_e_a_tela_inicial_e_o_android(self):
         """Do Android 11 em diante o app só enxerga a própria tela inicial: perguntando "qual abre?", ele achava
         que já era a escolhida e nunca pedia o "Sobrepor" (os jogos com quiosque não abriam ao ligar)."""
