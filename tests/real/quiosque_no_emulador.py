@@ -616,10 +616,12 @@ def provar_um(apk: Path, pacote: str, provas: Path, rotulo: str, titulo: str = "
     log(f"   tela inicial de fábrica: {fabrica}")
 
     log("2. Abrir o jogo pela lista de apps")
+    time.sleep(ASSENTAR_DEPOIS_DE_INSTALAR)
     a.abrir_pela_lista()
     if serial:
         # antes do serial o jogo não se oferece como tela inicial: o quiosque dele fica esperando a ativação
-        conferir(esperar(lambda: "LSSONDA" in do_jogo_agora(), 150), "o jogo abriu na tela do serial")
+        if not conferir(esperar(lambda: "LSSONDA" in do_jogo_agora(), 150), "o jogo abriu na tela do serial"):
+            a.por_que()
         nada_perguntado(a, conferir, 25)
         livre = lambda: "ativado: " in adb("logcat", "-d", "-s", "LazerLigar", tempo=120)
         conferir(digitar_o_serial(a, serial, livre, lambda: onde_esta_o_ativar(do_jogo_agora())),
