@@ -573,6 +573,13 @@ class TestConferenciaDosJogos(CasoNucleo):
         s = self.conferir(n)
         self.assertEqual((s["baixados"], s["erros"]), (["Outro Jogo"], []))
 
+    def test_pedido_logo_depois_do_fim_nao_se_perde(self):
+        """Num PC lento, quem clicava em "Conferir agora" enquanto a anterior escrevia o registro era ignorado."""
+        n = self.logado()
+        registrar = n.log
+        n.log = lambda texto: (time.sleep(0.4 if texto.startswith("Jogos conferidos") else 0), registrar(texto))[1]
+        self.assertEqual([self.conferir(n)["n"], self.conferir(n)["n"]], [1, 2])
+
     def test_falhou_numa_versao_mas_a_outra_do_mesmo_repositorio_trouxe_o_codigo(self):
         self.mundo["jogos"] = DOIS_JOGOS
         self.mundo["erro_fonte"] = {"outro": "GitHub fora do ar ou lento: Timeout."}

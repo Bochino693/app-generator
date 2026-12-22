@@ -798,8 +798,12 @@ class Nucleo:
         if self.fila.ocupada():
             self._sync_depois = True
             return {"ok": True, "depois": True}
-        if self._sync_thread is not None and self._sync_thread.is_alive():
-            return {"ok": True, "ja_conferindo": True}
+        anterior = self._sync_thread
+        if anterior is not None and anterior.is_alive():
+            if not self.sync["ativo"] and anterior is not threading.current_thread():
+                anterior.join(5)       # a de antes já terminou e só escreve o registro: este pedido não se perde
+            if anterior.is_alive():
+                return {"ok": True, "ja_conferindo": True}
         if catalogo is None:
             catalogo = forcar
         if not catalogo and not any(j.get("variantes") for j in (self.jogos or [])):
