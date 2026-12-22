@@ -30,13 +30,16 @@ ALIAS_ASSINATURA = "lazersport"
 
 _BASE_GODOT = "https://github.com/godotengine/godot-builds/releases/download"
 GODOT = {
+    # O "3.6" do catálogo é a linha 3.6; a versão usada é a 3.6.3, a mesma dos roteiros de APK dos jogos:
+    # as peças Android que eles trazem prontas (USB do Arduino, câmera) são feitas para o Java dela.
     "3.6": {
-        "tag": "3.6-stable",
-        "zip": f"{_BASE_GODOT}/3.6-stable/Godot_v3.6-stable_win64.exe.zip",
-        "exes": ["Godot_v3.6-stable_win64.exe"],
+        "versao": "3.6.3",
+        "tag": "3.6.3-stable",
+        "zip": f"{_BASE_GODOT}/3.6.3-stable/Godot_v3.6.3-stable_win64.exe.zip",
+        "exes": ["Godot_v3.6.3-stable_win64.exe"],
         "settings": "editor_settings-3.tres",
         "formato": 2,
-        "oficiais": ("templates", "3.6.stable"),
+        "oficiais": ("templates", "3.6.3.stable"),
     },
     "4.6.1": {
         "tag": "4.6.1-stable",
@@ -173,8 +176,10 @@ class Ferramentas:
         return pasta
 
     def pasta_cripto(self, motor: str, plataforma: str) -> Path:
-        """Onde ficam os templates criptografados de (motor, plataforma), um por digital."""
-        return self.p.templates / motor / plataforma
+        """Onde ficam os templates criptografados de (motor, plataforma), um por digital.
+
+        A pasta é da VERSÃO exata: o motor de uma versão anterior, guardado neste PC, não serve para a nova."""
+        return self.p.templates / GODOT[motor].get("versao", motor) / plataforma
 
     def template_por_digital(self, motor: str, plataforma: str, digital: str) -> Path:
         return self.pasta_cripto(motor, plataforma) / digital / NOME_TEMPLATE[(motor, plataforma)]

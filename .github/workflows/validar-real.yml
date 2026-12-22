@@ -242,9 +242,9 @@ jobs:
       - name: Godot 3.6 (de Linux, sem tela) e o modelo oficial de Android
         run: |
           mkdir -p "$RUNNER_TEMP/godot" && cd "$RUNNER_TEMP/godot"
-          base=https://github.com/godotengine/godot-builds/releases/download/3.6-stable
-          curl -fsSL --retry 3 -o godot.zip "$base/Godot_v3.6-stable_linux_headless.64.zip"
-          curl -fsSL --retry 3 -o modelos.tpz "$base/Godot_v3.6-stable_export_templates.tpz"
+          base=https://github.com/godotengine/godot-builds/releases/download/3.6.3-stable
+          curl -fsSL --retry 3 -o godot.zip "$base/Godot_v3.6.3-stable_linux_headless.64.zip"
+          curl -fsSL --retry 3 -o modelos.tpz "$base/Godot_v3.6.3-stable_export_templates.tpz"
           unzip -q godot.zip
           unzip -q -j modelos.tpz templates/android_release.apk
           rm modelos.tpz
@@ -254,7 +254,7 @@ jobs:
         run: |
           python -m pip install "zstandard>=0.22,<1"
           python tests/real/quiosque_no_emulador.py montar --raiz "$RUNNER_TEMP/lsg" \
-            --godot "$RUNNER_TEMP/godot/Godot_v3.6-stable_linux_headless.64" \
+            --godot "$RUNNER_TEMP/godot/Godot_v3.6.3-stable_linux_headless.64" \
             --modelo "$RUNNER_TEMP/godot/android_release.apk" --saida "$RUNNER_TEMP/apks"
 
       - name: Os APKs para os emuladores

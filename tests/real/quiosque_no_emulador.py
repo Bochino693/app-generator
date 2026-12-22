@@ -142,7 +142,7 @@ def montar(args) -> int:
     godot.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(args.godot, godot)
     godot.chmod(0o755)
-    oficial = raiz / "appdata" / "Godot" / "templates" / "3.6.stable" / "android_release.apk"
+    oficial = raiz / "appdata" / "Godot" / "templates" / "3.6.3.stable" / "android_release.apk"
     oficial.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(args.modelo, oficial)
     fer.garantir_keystore()
