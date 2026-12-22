@@ -436,7 +436,8 @@ jobs:
           disk-size: 4096M
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none
-          script: python tests/real/quiosque_no_emulador.py provar --pasta apks --saida provas
+          # ("quiosque,permissao": só mede se o "Sobrepor a outros apps" continua dado depois de religar)
+          script: python tests/real/quiosque_no_emulador.py ${{ contains(github.event.inputs.alvos, 'permissao') && 'permissao' || 'provar' }} --pasta apks --saida provas
 
       - name: Fotos da tela e registro do Android
         if: always()

@@ -1277,6 +1277,22 @@ def nada_perguntado(a: "Aparelho", conferir, segundos: int = 45) -> None:
         log("   portas do jogo fechadas até a ativação: " + ", ".join(sorted(set(fechadas))))
 
 
+def tocar_na_chave(a: "Aparelho") -> bool:
+    """Na página do Android com uma chave só (permitir ou não), toca nela, como o operador."""
+    for _ in range(4):
+        sh("uiautomator", "dump", "/sdcard/lsprova.xml", tempo=40)
+        for no in re.findall(r"<node [^>]*>", sh("cat", "/sdcard/lsprova.xml")):
+            onde = re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', no)
+            if 'checkable="true"' in no and onde:
+                if 'checked="true"' in no:
+                    return True
+                x1, y1, x2, y2 = map(int, onde.groups())
+                a.tocar(((x1 + x2) // 2, (y1 + y2) // 2))
+                return True
+        time.sleep(2)
+    return False
+
+
 def responder_perguntas(a: "Aparelho", conferir, segundos: int = 110) -> None:
     """Liberado o jogo, faz o papel do operador: permite o que o Android perguntar. Do Android 10 em diante uma
     das perguntas tem que ser o "Sobrepor a outros apps": sem ele o jogo não abre sozinho ao ligar."""
@@ -1598,6 +1614,68 @@ def pecas(args) -> int:
     return 1 if defeitos else 0
 
 
+def permissao(args) -> int:
+    """Só uma pergunta: o "Sobrepor a outros apps" continua dado depois de religar? Dá de cada jeito (pelo comando e
+    tocando na chave, como o operador), diz o que o Android guardou no disco e religa de cada jeito. Só mede."""
+    pasta, provas = Path(args.pasta), Path(args.saida)
+    provas.mkdir(parents=True, exist_ok=True)
+    adb("wait-for-device", tempo=300)
+    apk, pacote = pasta / "jogo.apk", json.loads((pasta / "jogo.json").read_text(encoding="utf-8"))["pacote"]
+    a = Aparelho(pacote, provas)
+    a.foto_no_log = True
+    if a.sdk < 29:
+        log("antes do Android 10 não há essa pergunta")
+        return 0
+    log(f"{apk.name} ({pacote}) no Android {sh('getprop', 'ro.build.version.release')}, "
+        f"{sh('getprop', 'ro.build.fingerprint')}: {instalar(apk)[-60:]}")
+
+    def estado() -> str:
+        return " ".join(sh("appops", "get", pacote, "SYSTEM_ALERT_WINDOW").split())[:120]
+
+    def no_disco() -> str:
+        sh("su", "0", "sh", "-c", "'cp /data/system/appops.xml /data/local/tmp/lsops; chmod 644 /data/local/tmp/lsops'")
+        texto = sh("su", "0", "sh", "-c", "'abx2xml /data/local/tmp/lsops - 2>/dev/null || cat /data/local/tmp/lsops'")
+        achado = re.search(r'<pkg n="' + re.escape(pacote) + r'".*?</pkg>', texto, re.S)
+        quando = sh("su", "0", "ls", "-l", "/data/system/appops.xml")
+        return f"{quando} | {' '.join(achado.group(0).split())[:300] if achado else 'o jogo não está no arquivo'}"
+
+    def pelo_comando():
+        log("   comando: " + (sh("appops", "set", pacote, "SYSTEM_ALERT_WINDOW", "allow") or "sem resposta"))
+
+    def pela_chave():
+        log("   " + sh("am", "start", "-a", "android.settings.action.MANAGE_OVERLAY_PERMISSION", "-d",
+                       f"package:{pacote}")[:200])
+        time.sleep(6)
+        log("   " + ("toquei na chave" if tocar_na_chave(a) else "não achei a chave na página")
+            + "; foto: " + a.foto("chave"))
+        time.sleep(2)
+        a.tecla("HOME")
+
+    for dar, como, espera, religar_com in (
+            (pelo_comando, "pelo comando", 25, ("reboot",)),
+            (pela_chave, "tocando na chave", 25, ("reboot",)),
+            (pela_chave, "tocando na chave", 25, ("shell", "svc", "power", "reboot")),
+            (pelo_comando, "pelo comando", 90, ("shell", "svc", "power", "reboot"))):
+        log(f"=== {como}, {espera} s antes de religar com “adb {' '.join(religar_com)}”")
+        sh("appops", "set", pacote, "SYSTEM_ALERT_WINDOW", "default")
+        log("   antes: " + estado())
+        dar()
+        log("   dado: " + estado())
+        time.sleep(espera)
+        log("   no disco: " + no_disco())
+        adb(*religar_com)
+        time.sleep(12)
+        if not a.esperar_ligar():
+            log("   o aparelho não ligou de novo")
+            return 1
+        log("   no disco, ligado de novo: " + no_disco())
+        log("   DEPOIS DE RELIGAR: " + estado())
+        for linha in [x for x in adb("logcat", "-d", "-v", "time", tempo=120).splitlines()
+                      if re.search(r"AppOps|appops", x)][:14]:
+            log("      : " + linha[:220])
+    return 0
+
+
 def main() -> int:
     for fluxo in (sys.stdout, sys.stderr):
         try:
@@ -1625,8 +1703,11 @@ def main() -> int:
     f = sub.add_parser("finais")
     f.add_argument("--pasta", required=True, help="os .apk que o .exe do Gerador montou (gerar_pela_tela.py --guardar)")
     f.add_argument("--saida", required=True)
+    s = sub.add_parser("permissao")
+    s.add_argument("--pasta", required=True)
+    s.add_argument("--saida", required=True)
     args = ap.parse_args()
-    return {"montar": montar, "provar": provar, "criptografados": criptografados, "pecas": pecas,
+    return {"permissao": permissao, "montar": montar, "provar": provar, "criptografados": criptografados, "pecas": pecas,
             "finais": finais}[args.o_que](args)
 
 
