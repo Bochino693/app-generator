@@ -292,6 +292,69 @@ def provar(godot: str, motor: str, giro: bool, fotos: Path | None) -> list:
     return [f"{rotulo}: {r}" for r in ruins]
 
 
+JOGO_SEM_TRAVA = '''extends Node
+var ouvidas = ""
+func ouvir(permissao, dada):
+	ouvidas += str(permissao).to_lower() + "=" + str(dada).to_lower() + " "
+func dizer(certo, frase):
+	print("LSTRAVA ", "OK " if certo else "FALHOU ", frase)
+func _ready():
+	@OUVIR@
+	call_deferred("andar")
+func andar():
+	var tudo = OS.request_permissions()
+	var camera: bool = OS.request_permission("CAMERA")
+	var _som = OS.request_permission("RECORD_AUDIO")
+	@ESPERA@(0.3)
+	if OS.get_environment("LSVEZ") == "1":
+		dizer(ouvidas == "", "sem a trava, aberto à mão: os pedidos vão para o Android")
+	else:
+		dizer(not tudo and not camera and ouvidas == "android.permission.camera=false android.permission.read_media_images=false android.permission.camera=false ", "sem a trava, ligou sozinho: nada é perguntado, e o jogo ouve um não: " + ouvidas)
+	print("LSTRAVA FIM")
+	get_tree().quit()
+'''
+
+
+def provar_sem_trava(godot: str, motor: str) -> list:
+    """O APK sem serial não leva a trava: os pedidos do jogo passam pelo Permissao_godot*.gd."""
+    g3 = motor.startswith("3.")
+    rotulo = f"godot{motor[0]}-sem-trava"
+    texto = JOGO_SEM_TRAVA.replace("@OUVIR@", (
+        'get_tree().connect("on_request_permissions_result", self, "ouvir")' if g3 else
+        "get_tree().on_request_permissions_result.connect(ouvir)")).replace(
+        "@ESPERA@(0.3)", 'yield(get_tree().create_timer(0.3), "timeout")' if g3 else "await get_tree().create_timer(0.3).timeout")
+    linhas = []
+    with tempfile.TemporaryDirectory() as pasta:
+        p = Path(pasta)
+        (p / "jogo.gd").write_text(texto, encoding="utf-8")
+        (p / "m.tscn").write_text(f'[gd_scene format={2 if g3 else 3}]\n\n[node name="Menu" type="Node"]\n')
+        (p / "project.godot").write_text(
+            f'config_version={4 if g3 else 5}\n[application]\nconfig/name="{rotulo}"\nrun/main_scene="res://m.tscn"\n'
+            f'config/use_custom_user_dir=true\nconfig/custom_user_dir_name="{rotulo}"\n'
+            '[autoload]\nJogo="*res://jogo.gd"\n[rendering]\nquality/driver/driver_name="GLES2"\n'
+            'renderer/rendering_method="gl_compatibility"\n', encoding="utf-8")
+        assert ligar.segurar_pedidos(p, trava.TravaPosta(p), motor, sem_trava=True) == ["jogo.gd"]
+        comando = [godot, "--path", pasta, "--audio-driver", "Dummy"]
+        if not os.environ.get("DISPLAY") and sys.platform.startswith("linux"):
+            comando = ["xvfb-run", "-a", "-s", "-screen 0 1280x720x24", *comando]
+        for vez in ("1", "2"):
+            if vez == "2":
+                recado = p / "dados" / rotulo / "lazer_sem_ninguem"
+                recado.parent.mkdir(parents=True, exist_ok=True)
+                recado.write_text("android.permission.CAMERA\nandroid.permission.READ_MEDIA_IMAGES\n", encoding="utf-8")
+            saida = subprocess.run(comando, capture_output=True, timeout=50, stdin=subprocess.DEVNULL,
+                                   env={**os.environ, "HOME": pasta, "XDG_DATA_HOME": pasta + "/dados", "LSVEZ": vez})
+            linhas += (saida.stdout + saida.stderr).decode("utf-8", "replace").splitlines()
+    ditas = [linha for linha in linhas if linha.startswith("LSTRAVA ")]
+    for linha in ditas:
+        print(f"   {rotulo}: {linha[8:]}")
+    ruins = [linha for linha in linhas if " FALHOU " in linha or "SCRIPT ERROR" in linha]
+    if ditas.count("LSTRAVA FIM") != 2:
+        ruins.append("o roteiro não chegou ao fim")
+        print("\n".join(linhas[-25:]))
+    return [f"{rotulo}: {r}" for r in ruins]
+
+
 def main() -> int:
     if len(sys.argv) < 3:
         print(__doc__)
@@ -303,6 +366,7 @@ def main() -> int:
     for godot, motor in ((sys.argv[1], "3.6"), (sys.argv[2], "4.6.1")):
         for giro in (False, True):
             ruins += provar(godot, motor, giro, fotos)
+        ruins += provar_sem_trava(godot, motor)
     print("TUDO CERTO" if not ruins else "FALHOU:\n  " + "\n  ".join(ruins))
     return 1 if ruins else 0
 

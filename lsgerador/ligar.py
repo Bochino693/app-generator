@@ -11,7 +11,9 @@ O Gerador põe a mesma peça em todos (ferramentas_dev/ligar -> modelos/ligar.de
 
 A outra parte são as permissões que o código do jogo pede (a câmera, por exemplo): `segurar_pedidos`
 troca, só na montagem, `OS.request_permission(s)` pela fila da trava (Licenca_godot*.gd), que faz os
-pedidos quando o jogo é liberado. O repositório do jogo não muda.
+pedidos quando o jogo é liberado. Quando foi o aparelho que abriu o jogo, ao ligar, nenhuma permissão é
+perguntada: não há ninguém ali. No APK sem a trava quem cuida disso é o Permissao_godot*.gd. O repositório
+do jogo não muda.
 """
 from __future__ import annotations
 
@@ -30,6 +32,8 @@ SEM_TRAVA, JOGO_ABRE = PACOTE + "SEM_TRAVA", PACOTE + "JOGO_ABRE"
 _LIGOU = ("android.intent.action.BOOT_COMPLETED", "android.intent.action.QUICKBOOT_POWERON",
           "com.htc.intent.action.QUICKBOOT_POWERON")
 _PERMISSOES = ("android.permission.RECEIVE_BOOT_COMPLETED", "android.permission.SYSTEM_ALERT_WINDOW")
+#: No APK sem a trava, o script por onde passam os pedidos de permissão do jogo.
+PERMISSAO = "lazer_permissao.gd"
 _PEDIDO = re.compile(rb"\bOS\s*\.\s*request_permissions?\s*\(")
 
 
@@ -82,15 +86,24 @@ def por(arquivos: dict, motor: Path, sem_trava: bool) -> None:
     arquivos[f"classes{max(numeros) + 1}.dex" if numeros else "classes.dex"] = codigo
 
 
-def segurar_pedidos(projeto: Path, trava_posta) -> list:
-    """Faz os pedidos de permissão do código do jogo passarem pela trava. Devolve os arquivos mexidos."""
+def segurar_pedidos(projeto: Path, trava_posta, motor: str = "", sem_trava: bool = False) -> list:
+    """Faz os pedidos de permissão do código do jogo passarem pela trava. Devolve os arquivos mexidos.
+
+    Sem a trava, passam por um script só disso (PERMISSAO): ligando sozinho, o jogo também não pergunta nada."""
     projeto, mexidos = Path(projeto), []
+    quem = f'preload("res://{PERMISSAO}")' if sem_trava else "Licenca"
     for script in sorted(projeto.rglob("*.gd")):
         nome = script.relative_to(projeto).as_posix()
         if nome == CAMINHO or nome.startswith((".import/", ".godot/")):
             continue
         dados = script.read_bytes()
         if _PEDIDO.search(dados):
-            trava_posta.escrever(script, _PEDIDO.sub(b"Licenca.pedir_permissao(", dados))
+            trava_posta.escrever(script, _PEDIDO.sub(f"{quem}.pedir_permissao(".encode(), dados))
             mexidos.append(nome)
+    if mexidos and sem_trava:
+        modelo = f"Permissao_godot{'3' if motor.startswith('3.') else '4'}.gd"
+        try:
+            trava_posta.escrever(projeto / PERMISSAO, (pasta_modelos() / modelo).read_bytes())
+        except OSError as exc:
+            raise ErroGerador(f"O Gerador está sem uma parte dele ({modelo}). Baixe o programa de novo.") from exc
     return mexidos

@@ -915,7 +915,8 @@ recado e não abre nada. Os pedidos do código do jogo
 `Licenca.pedir_permissao()`, que espera o serial. E, quando foi o próprio
 aparelho que abriu o jogo ao ligar, nada é perguntado: a `Ligar.java` deixa em
 `user://lazer_sem_ninguem` as permissões que o Android ainda perguntaria, e a
-trava responde “não” ao jogo no lugar dele. Sem isso, a câmera negada (ou só
+trava responde “não” ao jogo no lugar dele (no APK sem a trava, quem responde é
+o `Permissao_godot*.gd`, que entra só na montagem). Sem isso, a câmera negada (ou só
 “algumas fotos” permitidas) era perguntada de novo a cada ligada, por cima do
 jogo, sem ninguém ali. Aberto à mão com o aparelho ligado há mais de 3
 minutos, o jogo volta a perguntar. Mexeu no Java, compile com o mesmo comando

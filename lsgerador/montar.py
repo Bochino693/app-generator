@@ -610,6 +610,8 @@ class Montador:
                 if estado_trava != "nenhuma":
                     self.log("Tirando a trava de licença que veio no código do jogo (só nesta montagem).")
                 trava_posta = trava.tirar(projeto)
+                if plataforma == "android":
+                    ligar.segurar_pedidos(projeto, trava_posta, motor, sem_trava=True)
             else:
                 self._etapa("Gravando o serial (hash)" + (" e ligando a criptografia" if chave else ""), "montar")
                 # A trava que vai para a máquina é SEMPRE a do Gerador. A que vem no código

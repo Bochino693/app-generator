@@ -115,6 +115,41 @@ class TestPedidos(CasoComPasta):
         posta.desfazer()
         self.assertEqual({n: (proj / n).read_bytes() for n in antes}, antes)
 
+    def test_sem_a_trava_os_pedidos_passam_por_um_script_so_disso(self):
+        """O APK sem serial não tem a trava para calar a pergunta: ela voltava a cada ligada, por cima do jogo."""
+        for motor, sem_nada in (("3.6", "empty()"), ("4.6.1", "is_empty()")):
+            with self.subTest(motor=motor):
+                proj = self.tmp / f"jogo-{motor}"
+                (proj / "s").mkdir(parents=True)
+                antes = {"s/foto.gd": b"func _ready():\n\tOS.request_permissions()\n\tvar ok = OS.request_permission('CAMERA')\n",
+                         "project.godot": b"config_version=4\n"}
+                for nome, dados in antes.items():
+                    (proj / nome).write_bytes(dados)
+                posta = trava.tirar(proj)
+                self.assertEqual(ligar.segurar_pedidos(proj, posta, motor, sem_trava=True), ["s/foto.gd"])
+                quem = b'preload("res://lazer_permissao.gd").pedir_permissao('
+                self.assertEqual((proj / "s/foto.gd").read_bytes(),
+                                 b"func _ready():\n\t" + quem + b")\n\tvar ok = " + quem + b"'CAMERA')\n")
+                dele = (proj / ligar.PERMISSAO).read_text(encoding="utf-8")
+                self.assertIn(f"if calar.{sem_nada}:", dele)
+                # as mesmas regras da trava, palavra por palavra
+                regra = lambda texto, comeco: texto.split(comeco, 1)[1].split("\n\n", 1)[0].strip().replace(
+                    "Engine.get_main_loop()", "get_tree()")
+                da_trava = trava.texto_da_trava(motor, "Jogo")
+                for comeco in ("\tvar calar := _sem_ninguem()\n", "func _sem_ninguem() -> Array:\n"):
+                    self.assertEqual(regra(dele, comeco), regra(da_trava, comeco))
+                self.assertIn(re.search(r'const SEM_NINGUEM := .*', dele).group(0), da_trava)
+                posta.desfazer()
+                self.assertEqual({p.relative_to(proj).as_posix(): p.read_bytes() for p in proj.rglob("*") if p.is_file()}, antes)
+
+    def test_jogo_que_nao_pede_nada_nao_ganha_o_script(self):
+        proj = self.tmp / "quieto"
+        proj.mkdir()
+        (proj / "project.godot").write_bytes(b"config_version=4\n")
+        (proj / "a.gd").write_bytes(b"extends Node\n")
+        self.assertEqual(ligar.segurar_pedidos(proj, trava.tirar(proj), "3.6", sem_trava=True), [])
+        self.assertFalse((proj / ligar.PERMISSAO).exists())
+
     def test_a_trava_dos_dois_motores_tem_a_fila(self):
         for motor in ("3.6", "4.6.1"):
             with self.subTest(motor=motor):
