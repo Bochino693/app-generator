@@ -299,7 +299,9 @@ Pronto: da próxima vez que o aparelho ligar, o jogo abre direto.
   **tela inicial** do Android, para abrir ao ligar. Não precisam mais, e a
   oferta sai: por causa dela o Dragon Bowling abria uma página do Android por
   cima dele mesmo, 20 segundos depois de ligar. Máquina que já escolheu o jogo
-  como tela inicial continua como está, e o quiosque dos Kids também.
+  como tela inicial continua como está, e o quiosque dos Kids também. TV Box
+  que está com a tela de fábrica desligada (preparada pelo `PREPARAR_TV.bat` de
+  um jogo) fica com a do jogo, para nunca ficar sem nenhuma.
 - APK gerado **sem a trava** também abre sozinho; nele as perguntas vêm logo
   que o jogo abre.
 - Caixa com um gerenciador de inicialização próprio pode ter a sua lista de

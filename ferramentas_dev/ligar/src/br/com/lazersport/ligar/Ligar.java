@@ -42,8 +42,10 @@ import java.util.List;
  * Kids, Swish Arena). Ela servia para o jogo abrir ao ligar, o que agora é desta
  * peça; e, com ela, o jogo abria a página "tela inicial" do Android por cima de
  * si mesmo 20 s depois de ligar, sem ninguém na frente da máquina. Fica como está
- * se o jogo já foi escolhido como tela inicial, ou se foi o operador que a ligou
- * nas configurações do jogo (o quiosque dos Kids).
+ * se o jogo já foi escolhido como tela inicial, se foi o operador que a ligou nas
+ * configurações do jogo (o quiosque dos Kids), ou se é a única: a TV Box preparada
+ * pelo PREPARAR_TV.bat de um jogo está com a de fábrica desligada, e desligar
+ * também a do jogo a deixaria sem nenhuma.
  *
  * Quem diz que o jogo está liberado é a trava: ela grava o arquivo LIBERADO na
  * pasta do jogo. Esse arquivo não abre nada: sem o serial a trava continua lá.
@@ -325,7 +327,7 @@ public class Ligar extends Application {
         for (ComponentName c : portas()) {
             try {
                 int era = pm.getComponentEnabledSetting(c);
-                if (era == PackageManager.COMPONENT_ENABLED_STATE_DISABLED) {
+                if (era == PackageManager.COMPONENT_ENABLED_STATE_DISABLED || (daCasa(c) && unicaTelaInicial())) {
                     continue;
                 }
                 // (guarda antes de desligar: se a luz cair no meio, a volta continua certa)
@@ -349,7 +351,7 @@ public class Ligar extends Application {
             ComponentName c = new ComponentName(getPackageName(), classe);
             int era = p.getInt(chave, 0);
             try {
-                if (era != PackageManager.COMPONENT_ENABLED_STATE_DEFAULT || !achar(pm, casa()).contains(c)) {
+                if (era != PackageManager.COMPONENT_ENABLED_STATE_DEFAULT || !daCasa(c) || unicaTelaInicial()) {
                     pm.setComponentEnabledSetting(c, era, PackageManager.DONT_KILL_APP);
                     Log.i(MARCA, "de volta: " + classe);
                 }
@@ -360,6 +362,26 @@ public class Ligar extends Application {
         }
     }
 
+    private boolean daCasa(ComponentName c) {
+        return achar(getPackageManager(), casa()).contains(c);
+    }
+
+    /** Não há outra tela inicial ligada neste aparelho? (Do Android 11 em diante um app não enxerga as dos
+     *  outros: lá responde não.) */
+    private boolean unicaTelaInicial() {
+        if (Build.VERSION.SDK_INT >= 30) {
+            return false;
+        }
+        for (ResolveInfo x : getPackageManager().queryIntentActivities(casa(), PackageManager.MATCH_DEFAULT_ONLY)) {
+            // (prioridade negativa: a tela vazia que o Android usa enquanto liga)
+            if (x.activityInfo != null && x.priority >= 0 && !"android".equals(x.activityInfo.packageName)
+                    && !getPackageName().equals(x.activityInfo.packageName)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     /** Desliga a oferta de fábrica de ser a tela inicial (a que ninguém ligou nem escolheu). */
     private void tirarOferta() {
         try {
@@ -368,9 +390,11 @@ public class Ligar extends Application {
             if (atual != null && atual.activityInfo != null && getPackageName().equals(atual.activityInfo.packageName)) {
                 return;     // o jogo já é a tela inicial desta TV Box
             }
-            List<ComponentName> daCasa = achar(pm, casa());
+            if (unicaTelaInicial()) {
+                return;
+            }
             for (ComponentName c : portas()) {
-                if (daCasa.contains(c) && pm.getComponentEnabledSetting(c) == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT) {
+                if (daCasa(c) && pm.getComponentEnabledSetting(c) == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT) {
                     pm.setComponentEnabledSetting(c, PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP);
                     Log.i(MARCA, "nao se oferece como tela inicial: " + c.getClassName());
                 }

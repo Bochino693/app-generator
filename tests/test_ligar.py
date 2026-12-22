@@ -153,7 +153,14 @@ class TestCodigoJava(unittest.TestCase):
         self.assertIn("getPackageName().equals(atual.activityInfo.packageName)", oferta)
         self.assertIn("== PackageManager.COMPONENT_ENABLED_STATE_DEFAULT", oferta)
         volta = fonte.split("private void abrirPortas()", 1)[1].split("\n    }\n", 1)[0]
-        self.assertIn("era != PackageManager.COMPONENT_ENABLED_STATE_DEFAULT || !achar(pm, casa()).contains(c)", volta)
+        self.assertIn("era != PackageManager.COMPONENT_ENABLED_STATE_DEFAULT || !daCasa(c) || unicaTelaInicial()", volta)
+
+    def test_a_tv_box_nunca_fica_sem_tela_inicial(self):
+        """Preparada pelo PREPARAR_TV.bat de um jogo, a de fábrica está desligada: a do jogo é a única que sobra."""
+        fonte = self.fontes["Ligar"]
+        for metodo in ("fecharPortas", "abrirPortas", "tirarOferta"):
+            corpo = fonte.split(f"private void {metodo}()", 1)[1].split("\n    }\n", 1)[0]
+            self.assertIn("unicaTelaInicial()", corpo, metodo)
 
     def test_o_aviso_de_ligou_e_devolvido_na_hora_e_nao_esconde_pergunta(self):
         self.assertNotIn("goAsync", self.fontes["Ligou"])

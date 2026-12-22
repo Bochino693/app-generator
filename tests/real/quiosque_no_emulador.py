@@ -1308,6 +1308,37 @@ def religar(a: "Aparelho", conferir) -> bool:
     return bool(abriu)
 
 
+def so_a_do_jogo(a: "Aparelho", apk: Path, serial: str, conferir) -> None:
+    """A TV Box preparada pelo PREPARAR_TV.bat de um jogo está com a tela inicial de fábrica desligada, e o jogo é
+    trocado pelo APK do Gerador: a tela inicial que ele traz é a única do aparelho e não pode ser desligada."""
+    fabrica = sorted({x.split("/", 1)[0].strip() for x in a.candidatos("HOME").splitlines() if "/" in x}
+                     - {a.pacote, "android", "com.android.settings", "com.android.tv.settings"})
+    log("   SEM A TELA INICIAL DE FÁBRICA: " + ", ".join(fabrica))
+    adb("uninstall", a.pacote, tempo=120)
+    try:
+        for pacote in fabrica:
+            log("      " + sh("pm", "disable-user", "--user", "0", pacote).strip()[:160])
+        if not conferir("Success" in instalar(apk), "o APK instala na TV Box sem a tela de fábrica"):
+            return
+        time.sleep(ASSENTAR_DEPOIS_DE_INSTALAR)
+        a.marcar("sozinha")
+        a.abrir_pela_lista()
+        sonda = lambda: re.findall(r"LSSONDA quadros=\d+ parado=(\w+)", "\n".join(desde_a_marca("sozinha")))
+        conferir(esperar(sonda, 120), "…e abre")
+        time.sleep(8)
+        conferir(a.pacote in a.candidatos("HOME"), "antes do serial, a tela inicial do jogo (a única) continua ligada")
+        digitar_o_serial(a, serial, lambda: sonda() and sonda()[-1].lower() == "false",
+                         lambda: onde_esta_o_ativar("\n".join(desde_a_marca("sozinha"))))
+        conferir(sonda() and sonda()[-1].lower() == "false", "…o serial libera o jogo")
+        time.sleep(12)
+        conferir(a.pacote in a.candidatos("HOME"), "…e depois do serial ela também continua")
+        for linha in adb("logcat", "-d", "-s", "LazerLigar", tempo=120).splitlines()[-8:]:
+            log("      : " + linha[:200])
+    finally:
+        for pacote in fabrica:
+            sh("pm", "enable", pacote)
+
+
 # ====================================================================== o arquivo FINAL, o que vai para a máquina
 def finais(args) -> int:
     """Os APKs que o .exe do Gerador montou (criptografados, com o motor ARM), sem mexer em nada neles.
@@ -1488,11 +1519,16 @@ def pecas(args) -> int:
         for linha in [x for x in registro() if re.match(r"\w/[Gg]odot\s*\(", x) and "LSSONDA" not in x and "LSBOTAO" not in x][-25:]:
             log("      " + linha[:220])
         (provas / "registro.txt").write_text(adb("logcat", "-d", "-v", "time", tempo=180), encoding="utf-8")
+        oferecia = any("nao se oferece como tela inicial: " in linha for linha in registro())
+        if oferecia:
+            conferir(a.pacote not in a.candidatos("HOME"), "depois do serial, o jogo não pede mais para ser a tela inicial")
         if liberou and religar(a, conferir):
             agora = esperar(lambda: re.findall(r"LSSONDA quadros=(\d+) parado=(\w+)", "\n".join(
                 adb("logcat", "-d", "-v", "brief", tempo=120).splitlines())), 60, 4)
             conferir(agora and agora[-1][1].lower() == "false", "aberto sozinho, o jogo já está liberado", str(agora[-1:]))
             log("   foto: " + a.foto("religado"))
+        if oferecia and a.sdk < 30:
+            so_a_do_jogo(a, pasta / "jogo-emulador.apk", ficha["serial"], conferir)
     log("TUDO CERTO" if not defeitos else f"FALHOU: {'; '.join(defeitos)}")
     return 1 if defeitos else 0
 
