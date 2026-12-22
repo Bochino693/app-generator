@@ -2,18 +2,20 @@ import json
 import os
 import re
 import sys
+import threading
 import unittest
 import zipfile
+from pathlib import Path
 from unittest import mock
 
 from ajuda import (chave_pool, CHAVE, GODOT_FALSO, OUTRA_CHAVE, SHA, CasoComPasta, SiteFalso, arquivos_de_jogo,
                    chave_do_build, fixture, instalar_pool_falso, instalar_template_falso, zip_github)
-from lsgerador import trava
+from lsgerador import montar, trava
 from lsgerador.chaves import chave_do_serial, digital_da_chave
 from lsgerador.ferramentas import Ferramentas
 from lsgerador.licenca import hash_serial
 from lsgerador.montar import Montador, Pedido, ler_historico, nome_do_arquivo
-from lsgerador.util import ErroGerador
+from lsgerador.util import Cancelado, ErroGerador
 from lsgerador.verificar import motor_blindado, motor_tem_a_chave
 
 VARIANTES = {
@@ -69,6 +71,8 @@ class CasoMontar(CasoComPasta):
         ambiente = mock.patch.dict(os.environ, {"GODOT_FALSO_MODO": modo, "GODOT_FALSO_ESPIAO": str(self.espiao)})
         ambiente.start()
         self.addCleanup(ambiente.stop)
+        for pausas in ("PAUSAS_DO_ANTIVIRUS", "PAUSAS_DE_OUTRA_FALHA"):      # as mesmas tentativas, sem a espera
+            self.enterContext(mock.patch.object(montar, pausas, tuple(0 for _ in getattr(montar, pausas))))
         self.etapas = []
         self.montador = Montador(self.site, self.fer, self.pastas, self.conf, log=self.log,
                                  progresso=lambda etapa, feito, total: self.etapas.append(etapa),
@@ -260,6 +264,63 @@ class TestMontar(CasoMontar):
         with self.assertRaisesRegex(ErroGerador, "SLAM-ARENA"):
             self.montador.montar(self.pedido(nova=False, busca="0007"))
 
+    # ------------------------------------------------------------ o que falha uma vez e passa na outra
+    def _vezes(self) -> int:
+        return int(Path(str(self.espiao) + ".vezes").read_text())
+
+    def test_antivirus_segurando_o_arquivo_monta_de_novo_sozinho(self):
+        for variante, presas in (("3.6-android", 1), ("4.6.1-android", 3), ("3.6-windows", 2)):
+            with self.subTest(variante=variante):
+                self.setUp()
+                self.preparar(variante, modo=f"preso:{presas}")
+                res = self.montador.montar(self.pedido())
+                self.assertTrue(res.arquivo.exists())
+                self.assertEqual(self._vezes(), presas + 1)
+                self.assertTrue(any("antivírus segurou" in e for e in self.etapas))
+                self.assertEqual(len(self.site.registrados), 1)      # uma máquina só, um serial só
+                self.conferir_projeto_limpo()
+
+    def test_antivirus_que_nao_solta_para_e_diz_o_que_fazer(self):
+        self.preparar("3.6-android", modo="preso:99")
+        with self.assertRaisesRegex(ErroGerador, "coloque a pasta .* nas exclusões"):
+            self.montador.montar(self.pedido())
+        self.assertEqual(self._vezes(), len(montar.PAUSAS_DO_ANTIVIRUS) + 1)
+        self.conferir_projeto_limpo()
+
+    def test_godot_que_falha_uma_vez_tem_outra_chance(self):
+        self.preparar("4.6.1-windows", modo="falha_uma_vez")
+        self.assertTrue(self.montador.montar(self.pedido()).arquivo.exists())
+        self.assertEqual(self._vezes(), 2)
+        self.conferir_projeto_limpo()
+
+    def test_cancelar_na_espera_para_na_hora(self):
+        self.preparar("3.6-android", modo="preso:99")
+        cancelar = threading.Event()
+        self.montador.cancelar = cancelar
+        antes = self.montador.progresso
+
+        def progresso(etapa, feito, total):
+            if "antivírus segurou" in etapa:
+                cancelar.set()
+            antes(etapa, feito, total)
+        self.montador.progresso = progresso
+        with mock.patch.object(montar, "PAUSAS_DO_ANTIVIRUS", (60,)), self.assertRaises(Cancelado):
+            self.montador.montar(self.pedido())
+        self.assertEqual(self._vezes(), 1)
+        self.conferir_projeto_limpo()
+
+    def test_arquivo_pronto_aberto_em_outro_programa(self):
+        self.preparar("3.6-windows")
+        verdadeiro = montar.trocar_de_lugar
+
+        def preso(origem, destino):
+            if str(destino).endswith("0007.exe") or "REPROVADO" not in str(destino):
+                raise PermissionError(13, "em uso")
+            return verdadeiro(origem, destino)
+        with mock.patch.object(montar, "trocar_de_lugar", preso), \
+                self.assertRaisesRegex(ErroGerador, "aberto em outro programa"):
+            self.montador.montar(self.pedido())
+
     # ------------------------------------------------------------ o que NÃO pode acontecer
     def test_falha_do_godot_desfaz_tudo_e_ensina_a_tentar_de_novo(self):
         self.preparar("4.6.1-windows", modo="falha")
@@ -284,10 +345,10 @@ class TestMontar(CasoMontar):
         self.conferir_projeto_limpo()
 
     # ------------------------------------------------------------ jogo novo: sem trava e/ou sem preset
-    def _exportou(self):
+    def _exportou(self, vezes=1):
         exportou = [x for x in self.vistos() if x["tipo"] == "exportar"]
-        self.assertEqual(len(exportou), 1)
-        return exportou[0]
+        self.assertEqual(len(exportou), vezes)
+        return exportou[-1]
 
     def test_jogo_sem_trava_ganha_a_trava_padrao_do_gerador(self):
         for variante in ("3.6-android", "4.6.1-windows"):
@@ -337,7 +398,7 @@ class TestMontar(CasoMontar):
         self.preparar("4.6.1-windows", modo="falha")
         with self.assertRaises(ErroGerador):
             self.montador.montar(self.pedido())
-        self.assertEqual(self._exportou()["trava"], trava.texto_da_trava("4.6.1", "HIT MUSIC (Windows)"))
+        self.assertEqual(self._exportou(vezes=2)["trava"], trava.texto_da_trava("4.6.1", "HIT MUSIC (Windows)"))
         self.conferir_projeto_limpo()
 
     # ------------------------------------------------------------ o arquivo pronto tem que ter a trava dentro
@@ -798,7 +859,7 @@ class TestMontar(CasoMontar):
         with self.assertRaises(ErroGerador) as ctx:
             self.montador.montar(self.pedido(sem_trava=True))
         self.assertNotIn("JÁ FOI CRIADO", str(ctx.exception))   # não há serial para reaproveitar
-        self.assertEqual(self._exportou()["trava"], "")
+        self.assertEqual(self._exportou(vezes=2)["trava"], "")
         self.conferir_projeto_limpo()
 
     # ------------------------------------------------------------ todos os scripts criptografados

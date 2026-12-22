@@ -26,14 +26,13 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import time
 import urllib.error
 import zipfile
 from pathlib import Path
 
 from .chaves import chave_valida, digital_da_chave
-from .util import ErroGerador, baixar, sha256_arquivo, tamanho_legivel
+from .util import ErroGerador, baixar, sha256_arquivo, tamanho_legivel, trocar_de_lugar
 from .verificar import MARCA_BLINDAGEM, motor_blindado, motor_tem_a_chave
 
 #: A chave com que os motores prontos são compilados. Pública, de propósito: só marca o LUGAR da chave.
@@ -159,7 +158,7 @@ def garantir(fer, motor: str, plataforma: str, site=None, baixar_fn=baixar) -> P
                 sem_rede = exc
             continue
         if _confere(temporario, info):
-            os.replace(temporario, local)
+            trocar_de_lugar(temporario, local)
             fer.log(f"Motor pronto do Godot {motor} para {alvo} baixado e conferido.")
             return local
         fer.log("O motor pronto que veio NÃO confere com o que este programa espera (sha256). Não vou usá-lo.")
@@ -202,7 +201,9 @@ def trocar_chave(origem: Path, destino: Path, de: str, para: str) -> int:
                         dados, vezes = _trocar(dados, velha, nova)
                         por_arquitetura[partes[1]] = por_arquitetura.get(partes[1], 0) + vezes
                         total += vezes
-                    saida.writestr(item, dados, compress_type=item.compress_type)
+                    # nível 1: em menos da metade do tempo. Este arquivo fica no PC; no APK do jogo o Godot
+                    # compacta tudo de novo, no nível dele
+                    saida.writestr(item, dados, compress_type=item.compress_type, compresslevel=1)
             sem_chave = sorted(a for a, vezes in por_arquitetura.items() if not vezes)
             if not por_arquitetura or sem_chave:
                 raise ErroGerador("O motor pronto não tem a chave de lugar "
@@ -243,7 +244,7 @@ def instalar(fer, motor: str, plataforma: str, chave: str, pronto: Path) -> Path
         if motor_blindado(novo) is not True:
             raise ErroGerador(f"O motor pronto do Godot {motor} não é o blindado (ele leria um “override.cfg” "
                               "ao lado do jogo). Nada foi instalado.")
-        os.replace(novo, destino)
+        trocar_de_lugar(novo, destino)
     except (ErroGerador, OSError) as exc:
         novo.unlink(missing_ok=True)
         if isinstance(exc, ErroGerador):

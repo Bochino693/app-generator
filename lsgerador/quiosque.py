@@ -37,9 +37,10 @@ import shutil
 import zipfile
 from pathlib import Path
 
+from . import convertidos
 from .axml import Axml, ErroAxml, Referencia
 from .trava import pasta_modelos
-from .util import Cancelado, ErroGerador, apagar_pasta, eh_windows, rodar
+from .util import Cancelado, ErroGerador, apagar_pasta, eh_windows, rodar, sha256_arquivo, trocar_de_lugar
 
 #: O nome pelo qual o jogo chama o complemento: Engine.get_singleton("LazerQuiosque").
 NOME = "LazerQuiosque"
@@ -243,8 +244,8 @@ def _reembalar(origem: Path, destino: Path, manifesto: bytes, codigo: list):
             if _DEX.fullmatch(info.filename):
                 if modelo_do_codigo is None:   # o código novo entra onde o antigo começava
                     modelo_do_codigo = info
-                    for arquivo in codigo:
-                        gravar(arquivo.name, arquivo.read_bytes(), info)
+                    for nome, dados in codigo:
+                        gravar(nome, dados, info)
                 continue
             gravar(info.filename, manifesto if info.filename == "AndroidManifest.xml" else entrada.read(info), info)
 
@@ -299,14 +300,21 @@ def aplicar(apk: Path, fer, senha: str, log=print, cancelar=None, rodar_fn=None)
                               "o Gerador conhece). Nada foi gerado.")
         manifesto = mudar_manifesto(original)
 
-        # 1. o complemento junto do código Java do motor
-        ferramenta("d8", onde["java"], "-cp", onde["d8"], "com.android.tools.r8.D8", "--release",
-                   "--min-api", android_minimo(original), "--output", trabalho / "depois",
-                   *[trabalho / "antes" / n for n in antigos], onde["complemento"])
-        codigo = sorted((p for p in (trabalho / "depois").iterdir() if _DEX.fullmatch(p.name)),
-                        key=lambda p: (len(p.name), p.name))
-        if not codigo:
-            raise ErroGerador("Não consegui colocar o modo quiosque no APK: o d8 não devolveu o código Java.")
+        # 1. o complemento junto do código Java do motor (o mesmo motor já convertido neste PC não passa de novo)
+        minimo, guardados = android_minimo(original), fer.base / "convertidos"
+        nome = convertidos.nome_de("quiosque", sha256_arquivo(onde["d8"]), minimo, onde["complemento"].read_bytes(),
+                                   *[(trabalho / "antes" / n).read_bytes() for n in antigos])
+        codigo = convertidos.ler(guardados, nome)
+        if codigo is None:
+            ferramenta("d8", onde["java"], "-cp", onde["d8"], "com.android.tools.r8.D8", "--release",
+                       "--min-api", minimo, "--output", trabalho / "depois",
+                       *[trabalho / "antes" / n for n in antigos], onde["complemento"])
+            codigo = [(p.name, p.read_bytes())
+                      for p in sorted((p for p in (trabalho / "depois").iterdir() if _DEX.fullmatch(p.name)),
+                                      key=lambda p: (len(p.name), p.name))]
+            if not codigo:
+                raise ErroGerador("Não consegui colocar o modo quiosque no APK: o d8 não devolveu o código Java.")
+            convertidos.guardar(guardados, nome, codigo)
 
         # 2. o APK de novo, 3. alinhado e 4. assinado com a chave do Gerador
         _reembalar(apk, trabalho / "sem-assinatura.apk", manifesto, codigo)
@@ -327,7 +335,7 @@ def aplicar(apk: Path, fer, senha: str, log=print, cancelar=None, rodar_fn=None)
             raise ErroGerador("O modo quiosque não ficou inteiro no APK: " + "; ".join(faltas) + ".")
         novo = apk.with_name(apk.name + ".quiosque")
         shutil.copyfile(trabalho / "assinado.apk", novo)
-        os.replace(novo, apk)
+        trocar_de_lugar(novo, apk)
     except Cancelado:
         raise
     except OSError as exc:

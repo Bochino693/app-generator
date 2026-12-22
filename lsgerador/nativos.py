@@ -37,6 +37,7 @@ import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import convertidos
 from .arsc import DENSIDADES, ErroArsc, Tabela
 from .axml import ANDROID, Axml, ErroAxml, Referencia, atributos_do_xml
 from .presets import Presets
@@ -665,13 +666,22 @@ def o_que_falta(pecas: Pecas, fer) -> list:
 
 
 def _dex(classes: dict, minimo: int, fer, trabalho: Path, log, cancelar, rodar_fn) -> list:
-    """Passa as classes Java para o formato do Android (d8). Devolve os .dex, na ordem."""
+    """Passa as classes Java para o formato do Android (d8). Devolve os .dex, na ordem.
+
+    As mesmas classes já convertidas neste PC não passam de novo (convertidos.py)."""
+    d8 = fer.build_tools("lib/d8.jar") / "lib" / "d8.jar"
+    ordenadas = sorted(classes.items())
+    guardados = fer.base / "convertidos"
+    nome = convertidos.nome_de("peças", sha256_arquivo(d8), minimo, *(parte for item in ordenadas for parte in item))
+    prontos = convertidos.ler(guardados, nome)
+    if prontos:
+        return [dados for _nome, dados in prontos]
     entrada, saida = trabalho / "pecas.jar", trabalho / "dex"
     apagar_pasta(saida)
     saida.mkdir(parents=True)
     with zipfile.ZipFile(entrada, "w", zipfile.ZIP_STORED) as zf:
-        for nome, dados in sorted(classes.items()):
-            zf.writestr(nome + ".class", dados)
+        for classe, dados in ordenadas:
+            zf.writestr(classe + ".class", dados)
     ultimas = []
 
     def ouvir(linha):
@@ -682,14 +692,16 @@ def _dex(classes: dict, minimo: int, fer, trabalho: Path, log, cancelar, rodar_f
         del ultimas[:-6]
 
     codigo = (rodar_fn or rodar)(
-        [fer.java(), "-cp", fer.build_tools("lib/d8.jar") / "lib" / "d8.jar", "com.android.tools.r8.D8", "--release",
-         "--min-api", str(minimo), "--output", saida, entrada],
+        [fer.java(), "-cp", d8, "com.android.tools.r8.D8", "--release", "--min-api", str(minimo),
+         "--output", saida, entrada],
         cwd=trabalho, env=fer.env(), saida=ouvir, cancelar=cancelar, timeout=900)
     feitos = sorted((p for p in saida.iterdir() if _DEX.fullmatch(p.name)), key=lambda p: (len(p.name), p.name))
     if codigo != 0 or not feitos:
         raise ErroGerador(f"Não consegui preparar as peças Android do jogo: o d8 falhou (código {codigo}). "
                           + " | ".join(ultimas))
-    return [p.read_bytes() for p in feitos]
+    prontos = [(p.name, p.read_bytes()) for p in feitos]
+    convertidos.guardar(guardados, nome, prontos)
+    return [dados for _nome, dados in prontos]
 
 
 def _das_prontas(pecas: Pecas, modelo: zipfile.ZipFile, feitas: Preparadas):

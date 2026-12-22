@@ -263,5 +263,50 @@ class BaixarTeste(unittest.TestCase):
         self.assertEqual(len(self.servidor.pedidos), 1)
 
 
+class TestArquivoPreso(unittest.TestCase):
+    """O antivírus do Windows abre o arquivo que acaba de ser gravado: trocar o nome ou apagar tem que esperar."""
+
+    def setUp(self):
+        self.pasta = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.origem, self.destino = self.pasta / "novo", self.pasta / "pronto"
+        self.origem.write_bytes(b"novo")
+        self.destino.write_bytes(b"velho")
+        self.enterContext(mock.patch.object(util.time, "sleep", lambda _s: None))
+
+    def _preso(self, vezes, verdadeiro):
+        self.tentou = 0
+
+        def tentar(*a, **k):
+            self.tentou += 1
+            if self.tentou <= vezes:
+                raise PermissionError(13, "o antivírus está com ele")
+            return verdadeiro(*a, **k)
+        return tentar
+
+    def test_troca_quando_solta(self):
+        with mock.patch.object(util.os, "replace", self._preso(3, util.os.replace)):
+            util.trocar_de_lugar(self.origem, self.destino)
+        self.assertEqual((self.destino.read_bytes(), self.origem.exists(), self.tentou), (b"novo", False, 4))
+
+    def test_apaga_quando_solta(self):
+        with mock.patch.object(Path, "unlink", self._preso(2, Path.unlink)):
+            self.assertTrue(util.apagar_arquivo(self.origem))
+        self.assertFalse(self.origem.exists())
+        self.assertTrue(util.apagar_arquivo(self.origem))       # o que não existe já está apagado
+
+    def test_nunca_solta(self):
+        with mock.patch.object(util, "ESPERA_DO_ARQUIVO", 0), \
+                mock.patch.object(util.os, "replace", self._preso(99, None)), \
+                mock.patch.object(Path, "unlink", self._preso(99, None)):
+            with self.assertRaises(PermissionError):
+                util.trocar_de_lugar(self.origem, self.destino)
+            self.assertFalse(util.apagar_arquivo(self.origem))
+        self.assertEqual((self.origem.read_bytes(), self.destino.read_bytes()), (b"novo", b"velho"))
+
+    def test_outro_erro_nao_espera(self):
+        with self.assertRaises(FileNotFoundError):
+            util.trocar_de_lugar(self.pasta / "nao-existe", self.destino)
+
+
 if __name__ == "__main__":
     unittest.main()

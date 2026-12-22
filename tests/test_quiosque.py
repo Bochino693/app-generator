@@ -458,6 +458,23 @@ class TestAplicar(CasoComFerramentas):
         self.tools = kw.pop("tools", None) or FerramentasDeMentira()
         quiosque.aplicar(apk, self.fer, "s3nh4-da-chave", log=self.log, rodar_fn=self.tools, **kw)
 
+    def test_na_segunda_montagem_nao_converte_de_novo(self):
+        apks = []
+        for vez, passos in enumerate((["d8", "zipalign", "sign", "verify"], ["zipalign", "sign", "verify"])):
+            apks.append(apk_exportado(self.tmp / f"JOGO-{vez}.apk"))
+            self.aplicar(apks[-1])
+            self.assertEqual([p for p, _ in self.tools.chamadas], passos)
+        codigos = []
+        for apk in apks:
+            with zipfile.ZipFile(apk) as z:
+                self.assertEqual(quiosque.faltas_no_apk(z), [])
+                codigos.append(z.read("classes.dex"))
+        self.assertEqual(codigos[0], codigos[1])
+        # outro d8: o guardado não serve
+        (self.fer.sdk / "build-tools" / "35.0.1" / "lib" / "d8.jar").write_bytes(b"outro")
+        self.aplicar(apk_exportado(self.tmp / "JOGO-2.apk"))
+        self.assertEqual(self.tools.chamadas[0][0], "d8")
+
     def test_coloca_o_quiosque_e_assina_de_novo(self):
         apk = apk_exportado(self.tmp / "JOGO-N0001.montando.apk")
         with zipfile.ZipFile(apk) as z:

@@ -63,7 +63,7 @@ jobs:
     name: ${{ matrix.versao }}
     needs: lista
     runs-on: windows-latest
-    timeout-minutes: 90
+    timeout-minutes: 40
     permissions:
       contents: read
       actions: read
@@ -155,6 +155,7 @@ jobs:
       #  há jogo sem a trava. O último trabalho apaga)
       - name: Guardar os APKs para abrir num Android
         if: ${{ !cancelled() }}
+        timeout-minutes: 6
         uses: actions/cache/save@v4
         with:
           path: apks-montados
@@ -166,8 +167,11 @@ jobs:
         shell: bash
         run: mkdir -p provas && cp -r /c/LazerSport/gerador/logs provas/logs || true
 
+      # (já aconteceu de o envio não acabar nunca, com a prova pronta: não segura o resto)
       - name: Fotos da tela, registros
         if: always()
+        timeout-minutes: 4
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: provas-${{ matrix.versao }}

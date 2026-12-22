@@ -12,6 +12,8 @@ Guarda no arquivo do espião (GODOT_FALSO_ESPIAO) o que viu no projeto.
 GODOT_FALSO_MODO:
   ok           -> exporta normal (criptografado se a montagem pediu);
   falha        -> sai com erro sem gerar nada;
+  falha_uma_vez -> sai com erro na 1ª vez; da 2ª em diante monta;
+  preso:N      -> o antivírus está com o arquivo provisório nas N primeiras vezes (o recado do Godot de verdade);
   vaza         -> "esquece" de criptografar a licença (o hash fica aberto);
   sem_trava    -> o script da trava não entra no pacote;
   sem_registro -> o script entra, mas o autoload "Licenca" não fica registrado;
@@ -82,8 +84,18 @@ if modo == "sem_video" and not os.environ.get("GALLIUM_DRIVER"):
     print("ALERT: Unable to initialize Video driver: Your video card driver does not support any of the supported "
           "OpenGL versions.")
     sys.exit(255)
-if modo == "falha":
+vezes = Path((espiao or str(proj)) + ".vezes")
+vez = int(vezes.read_text()) + 1 if vezes.exists() else 1
+if modo.startswith(("falha", "preso")):
+    vezes.write_text(str(vez))
+if modo == "falha" or (modo == "falha_uma_vez" and vez == 1):
     print("ERROR: falha de mentira")
+    sys.exit(1)
+if modo.startswith("preso:") and vez <= int(modo.split(":")[1]):
+    print("ERROR: Safe save failed. This may be a permissions problem, but also may happen because you are running "
+          "a paranoid antivirus.")
+    print("ERROR: Export: Could not unzip temporary unaligned APK.")
+    print(f'ERROR: Project export for preset "{preset}" failed.')
     sys.exit(1)
 
 # --- a conversão das imagens e dos sons (o Godot de verdade faz na mesma chamada, antes de montar)

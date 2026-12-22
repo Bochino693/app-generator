@@ -64,9 +64,9 @@ def classe(nome: str) -> bytes:
     return nativos._classe_r(nome, {"um": 1})
 
 
-def peca_aar(destino: Path) -> Path:
+def peca_aar(destino: Path, extra: bytes = b"") -> Path:
     jar = zip_de(destino.with_suffix(".jar.tmp"), {"com/lazer/usb/Peca.class": classe("com/lazer/usb/Peca"),
-                                                   "com/lazer/usb/Ligou.class": classe("com/lazer/usb/Ligou")})
+                                                   "com/lazer/usb/Ligou.class": classe("com/lazer/usb/Ligou") + extra})
     zip_de(destino, {"AndroidManifest.xml": MANIFESTO_DA_PECA, "classes.jar": jar.read_bytes(),
                      "res/xml/placas.xml": PLACAS, "jni/arm64-v8a/libusb.so": b"usb de 64",
                      "jni/armeabi-v7a/libusb.so": b"usb de 32", "jni/x86/libusb.so": b"usb de PC"})
@@ -143,8 +143,11 @@ class CasoPecas(CasoComPasta):
         super().setUp()
         self.jogo = self.tmp / "jogo"
         self.jogo.mkdir()
+        self.d8 = self.tmp / "bt" / "lib" / "d8.jar"
+        self.d8.parent.mkdir(parents=True)
+        self.d8.write_bytes(b"o conversor")
         self.fer = SimpleNamespace(p=self.pastas, base=self.tmp / "ferramentas", env=dict,
-                                   java=lambda: Path("java"), build_tools=lambda *a: Path("bt"))
+                                   java=lambda: Path("java"), build_tools=lambda *a: self.tmp / "bt")
 
     def escrever(self, nome, texto):
         alvo = self.jogo / nome
@@ -281,6 +284,37 @@ class TestPreparar(CasoPecas):
             return 1
         with self.assertRaisesRegex(ErroGerador, "classe ruim"):
             nativos.preparar(self.procurar(), modelo(self.tmp / "motor.apk"), self.fer, self.log, rodar_fn=falha)
+
+    def test_na_segunda_montagem_nao_converte_de_novo(self):
+        self.com_plugin()
+        vezes = []
+
+        def d8(comando, **kw):
+            vezes.append(1)
+            return d8_falso(comando, **kw)
+
+        def preparar():
+            return nativos.preparar(self.procurar(), modelo(self.tmp / "motor.apk"), self.fer, self.log,
+                                    rodar_fn=d8).arquivos
+        primeira = preparar()
+        self.assertEqual(preparar(), primeira)
+        self.assertEqual(len(vezes), 1)                      # o mesmo código: o que já está convertido serve
+        self.d8.write_bytes(b"o conversor, mais novo")
+        self.assertEqual(preparar(), primeira)
+        self.assertEqual(len(vezes), 2)                      # outra ferramenta: converte de novo
+        peca_aar(self.jogo / "android/plugins/LazerUsb.aar", extra=b"de outra versao")
+        preparar()
+        self.assertEqual(len(vezes), 3)                      # o jogo mudou a peça: converte de novo
+        for guardado in (self.fer.base / "convertidos").iterdir():
+            guardado.write_bytes(b"cortado")
+        preparar()
+        self.assertEqual(len(vezes), 4)                      # guardado estragado não entra em jogo nenhum
+
+    def test_conversao_que_falha_nao_fica_guardada(self):
+        self.com_plugin()
+        with self.assertRaises(ErroGerador):
+            nativos.preparar(self.procurar(), modelo(self.tmp / "motor.apk"), self.fer, self.log, rodar_fn=lambda *a, **k: 1)
+        self.assertFalse((self.fer.base / "convertidos").exists())
 
     def test_ferramenta_que_falta(self):
         self.com_plugin()

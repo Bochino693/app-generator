@@ -19,7 +19,7 @@ import zipfile
 from pathlib import Path
 
 from .trava import pasta_modelos
-from .util import ErroGerador, baixar, tamanho_legivel
+from .util import ErroGerador, baixar, tamanho_legivel, trocar_de_lugar
 
 
 def ficha() -> dict:
@@ -70,7 +70,7 @@ def ligar(fer, pasta_godot: Path, site=None, baixar_fn=baixar) -> None:
                 temporario.unlink(missing_ok=True)
                 baixar_fn(url, temporario, progresso=fer._prog(etapa), cancelar=fer.cancelar,
                           limite=int(info["tamanho"]) * 2)
-                os.replace(temporario, pacote)
+                trocar_de_lugar(temporario, pacote)
                 falha = None
                 break
             except ErroGerador as exc:
@@ -91,7 +91,7 @@ def ligar(fer, pasta_godot: Path, site=None, baixar_fn=baixar) -> None:
                     raise zipfile.BadZipFile(f"{nome} não é o arquivo conferido")
                 temporario = destino.with_name(nome + ".novo")
                 temporario.write_bytes(dados)
-                os.replace(temporario, destino)
+                trocar_de_lugar(temporario, destino)
     except (zipfile.BadZipFile, KeyError) as exc:
         pacote.unlink(missing_ok=True)
         raise ErroGerador(f"O OpenGL por software que veio não é o que este programa espera ({exc}). Não vou usá-lo. "

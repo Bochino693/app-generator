@@ -15,7 +15,7 @@ import shutil
 from pathlib import Path
 
 from .presets import Presets
-from .util import ErroGerador, apagar_pasta, baixar, extrair_zip, rodar
+from .util import ErroGerador, apagar_pasta, baixar, extrair_zip, rodar, trocar_de_lugar
 
 URL_JDK = "https://api.adoptium.net/v3/binary/latest/17/ga/windows/x64/jdk/hotspot/normal/eclipse?project=jdk"
 URL_CMDLINE_TOOLS = "https://dl.google.com/android/repository/commandlinetools-win-11076708_latest.zip"
@@ -408,7 +408,7 @@ class Ferramentas:
         destino.parent.mkdir(parents=True, exist_ok=True)
         tmp = destino.with_suffix(destino.suffix + ".novo")
         shutil.copy2(origem, tmp)
-        os.replace(tmp, destino)
+        trocar_de_lugar(tmp, destino)
         self.log(f"Template criptografado instalado ({digital}): {destino}")
 
 

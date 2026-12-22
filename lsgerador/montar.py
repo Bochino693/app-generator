@@ -50,7 +50,8 @@ from .fonte import FilaDoCodigo, descartar_obra, preparar_fonte
 from .ferramentas import ALIAS_ASSINATURA
 from .licenca import conteudo_licenca_local, hash_serial, novo_sal, validar
 from .presets import PRESET_AUTOMATICO, aplicar_montagem, garantir_preset, pacote_android, preset_do_jogo
-from .util import Cancelado, ErroGerador, rodar, sha256_arquivo, tamanho_legivel
+from .util import (Cancelado, ErroGerador, apagar_arquivo, esperar, rodar, sha256_arquivo, tamanho_legivel,
+                   trocar_de_lugar)
 from .verificar import (motor_blindado, motor_tem_a_chave, scripts_com_outra_extensao, scripts_embutidos,
                         verificar)
 
@@ -59,6 +60,12 @@ from .verificar import (motor_blindado, motor_tem_a_chave, scripts_com_outra_ext
 #: nenhum recurso novo pronto); o tempo total é só a última rede de proteção.
 TEMPO_PARADO = 6 * 60
 TEMPO_EXPORTAR = 4 * 3600
+#: Montagem que o Godot não terminou: quanto esperar (s) antes de cada nova tentativa. O Godot grava o APK
+#: num arquivo provisório e o abre logo em seguida; se o antivírus do Windows ainda está olhando esse
+#: arquivo, ele desiste ("Safe save failed"). Aí vale insistir mais; qualquer outra falha ganha uma chance só.
+PAUSAS_DO_ANTIVIRUS = (3, 6, 12)
+PAUSAS_DE_OUTRA_FALHA = (2,)
+_ARQUIVO_PRESO = ("Safe save failed", "Could not unzip temporary unaligned APK")
 
 
 @dataclass
@@ -528,7 +535,7 @@ class Montador:
         saida_dir.mkdir(parents=True, exist_ok=True)
         destino = saida_dir / nome_do_arquivo(v, numero, sem_trava)
         temporario = destino.with_name(destino.stem + ".montando" + destino.suffix)
-        temporario.unlink(missing_ok=True)
+        apagar_arquivo(temporario)
 
         sal = "" if sem_trava else novo_sal()
         hash_hex = "" if sem_trava else hash_serial(serial, sal)
@@ -612,14 +619,17 @@ class Montador:
 
             log_godot = self.p.logs / f"godot-{v['id']}-{time.strftime('%Y%m%d-%H%M%S')}.log"
             self.p.logs.mkdir(parents=True, exist_ok=True)
-            pistas = {"sem_video": False, "erros": []}
+            pistas = {"sem_video": False, "preso": False, "erros": []}
             with open(log_godot, "w", encoding="utf-8", errors="replace") as lg:
                 def _saida(linha):
                     lg.write(linha + "\n")
                     self.log("   " + linha[:400])
                     if "Unable to initialize Video driver" in linha or "supported OpenGL versions" in linha:
                         pistas["sem_video"] = True
-                    elif linha.lstrip().startswith(("ERROR:", "SCRIPT ERROR:", "ALERT:")):
+                        return
+                    if any(recado in linha for recado in _ARQUIVO_PRESO):
+                        pistas["preso"] = True
+                    if linha.lstrip().startswith(("ERROR:", "SCRIPT ERROR:", "ALERT:")):
                         pistas["erros"].append(linha.strip()[:220])
                         del pistas["erros"][:-2]
 
@@ -640,6 +650,34 @@ class Montador:
                 montando = f"Montando o {'APK' if plataforma == 'android' else 'EXE'} no Godot {motor}"
                 pasta_godot = self.fer.pasta_godot(motor)
                 env = opengl.ambiente(pasta_godot, env)
+
+                def _saiu(codigo) -> bool:
+                    return codigo == 0 and temporario.exists() and temporario.stat().st_size >= 1024
+
+                def _outra_vez() -> int:
+                    pistas.update(sem_video=False, preso=False, erros=[])
+                    apagar_arquivo(temporario)
+                    return self._exportar(comando, projeto, env, _saida, montando, precisa)
+
+                def _insistir(codigo) -> int:
+                    """Falhou: monta de novo sozinho antes de dizer que não deu."""
+                    vez = 0
+                    while not _saiu(codigo) and not pistas["sem_video"]:
+                        pausas = PAUSAS_DO_ANTIVIRUS if pistas["preso"] else PAUSAS_DE_OUTRA_FALHA
+                        if vez >= len(pausas):
+                            break
+                        if pistas["preso"]:
+                            self.log("O antivírus do Windows estava com o arquivo que o Godot acabou de gravar: "
+                                     "espero ele soltar e monto de novo.")
+                            self._etapa("O antivírus segurou o arquivo do Godot: esperando para montar de novo")
+                        else:
+                            self.log(f"O Godot não terminou a montagem (código {codigo}): tentando mais uma vez.")
+                            self._etapa("O Godot não terminou a montagem: tentando mais uma vez")
+                        esperar(pausas[vez], self.cancelar)
+                        vez += 1
+                        codigo = _outra_vez()
+                    return codigo
+
                 codigo = self._exportar(comando, projeto, env, _saida, montando, precisa)
                 if (codigo != 0 and (pistas["sem_video"] or opengl.quebrou(codigo)) and opengl.serve(motor)
                         and not opengl.ligado(pasta_godot)):
@@ -649,21 +687,24 @@ class Montador:
                     self._etapa("O vídeo deste PC não serve para o Godot: preparando um por software")
                     opengl.ligar(self.fer, pasta_godot, self.site)
                     env = opengl.ambiente(pasta_godot, env)
-                    pistas.update(sem_video=False, erros=[])
-                    temporario.unlink(missing_ok=True)
-                    codigo = self._exportar(comando, projeto, env, _saida, montando, precisa)
+                    codigo = _outra_vez()
+                codigo = _insistir(codigo)
                 # O Godot pode sair "com sucesso" deixando recurso sem converter (acontece quando uma
                 # montagem anterior foi cancelada no meio): agora que ele já olhou a pasta, faz o que falta.
                 if codigo == 0 and importar.pendentes(projeto, precisa):
                     self.log("Alguns recursos do jogo não ficaram prontos: completando e montando de novo.")
-                    temporario.unlink(missing_ok=True)
-                    codigo = self._exportar(comando, projeto, env, _saida, montando, precisa)
+                    codigo = _insistir(_outra_vez())
             if codigo != 0 or not temporario.exists() or temporario.stat().st_size < 1024:
                 if pistas["sem_video"]:
                     raise ErroGerador(
                         f"O Godot {motor} não conseguiu usar o vídeo deste PC (precisa de OpenGL). Isso acontece por "
                         "Área de Trabalho Remota, em máquina virtual ou com o driver de vídeo desatualizado. "
                         "Abra o Gerador direto no PC (sem acesso remoto) ou atualize o driver de vídeo e tente de novo.")
+                if pistas["preso"]:
+                    raise ErroGerador(
+                        "O antivírus deste PC não deixou o Godot terminar o arquivo (tentei "
+                        f"{len(PAUSAS_DO_ANTIVIRUS) + 1} vezes). No antivírus, coloque a pasta {self.p.raiz} nas "
+                        f"exclusões e gere de novo. O log completo está em {log_godot.name} (pasta “logs”).")
                 motivo = (" Motivo: " + " | ".join(pistas["erros"])) if pistas["erros"] else ""
                 raise ErroGerador(f"O Godot não conseguiu montar (código {codigo}).{motivo} "
                                   f"O log completo está em {log_godot.name} (pasta “logs”).")
@@ -680,10 +721,7 @@ class Montador:
                     sobrou.append(f"{arquivo.name} ({exc.__class__.__name__})")
             if trava_posta is not None:
                 trava_posta.desfazer()
-            try:        # (por último: o antivírus pode estar segurando, e aí só sobra um arquivo temporário)
-                motor_com_pecas.unlink(missing_ok=True)
-            except OSError:
-                pass
+            apagar_arquivo(motor_com_pecas)     # (por último: se o antivírus não deixar, só sobra um temporário)
             if sobrou:
                 self.log("ATENÇÃO: não consegui devolver ao estado original: " + ", ".join(sobrou) +
                          ". O código deste jogo será baixado de novo na próxima montagem.")
@@ -691,7 +729,7 @@ class Montador:
 
         # o assinador do Android deixa um ".idsig" ao lado do APK (só serve para instalar pelo cabo, em
         # pedaços): não vai para a pasta de quem usa o Gerador
-        temporario.with_name(temporario.name + ".idsig").unlink(missing_ok=True)
+        apagar_arquivo(temporario.with_name(temporario.name + ".idsig"))
 
         # 7b. o modo quiosque (só no APK de jogo que pede): complemento + assinatura de novo
         if com_quiosque:
@@ -700,7 +738,7 @@ class Montador:
                 self._quiosque_fn(temporario, self.fer, self.config.senha_da_assinatura(), log=self.log,
                                   cancelar=self.cancelar)
             except (ErroGerador, Cancelado):
-                temporario.unlink(missing_ok=True)   # não entregar um APK pela metade
+                apagar_arquivo(temporario)   # não entregar um APK pela metade
                 raise
 
         # 8. confere e registra
@@ -710,11 +748,14 @@ class Montador:
         self.log(rel.texto())
         if not rel.ok:
             ruim = destino.with_name(destino.stem + ".REPROVADO" + destino.suffix)
-            ruim.unlink(missing_ok=True)
-            os.replace(temporario, ruim)
+            trocar_de_lugar(temporario, ruim)
             raise ErroGerador("O arquivo montado NÃO passou na conferência e não deve ser instalado:\n" +
                               "\n".join(rel.erros))
-        os.replace(temporario, destino)
+        try:
+            trocar_de_lugar(temporario, destino)
+        except PermissionError:
+            raise ErroGerador(f"O arquivo {destino.name} já existe e está aberto em outro programa (o jogo está "
+                              "rodando?). Feche-o e gere de novo.") from None
         avisos.extend(rel.avisos)
 
         tamanho = destino.stat().st_size

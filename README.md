@@ -73,13 +73,28 @@ o andamento na tela:
    serial da máquina é criado — se você cancelar no meio, nenhum serial é
    gasto.
 
-Da segunda vez em diante a montagem leva poucos minutos.
+Com tudo instalado, a montagem leva **segundos**: na medição da 2.1.9, num
+Windows do GitHub, os EXEs saíram em 8 a 18 s e os APKs em 10 a 40 s, com ou
+sem a trava do serial (na primeira vez de cada PC, de 20 segundos a 2
+minutos; o Strike Kids para TV Box, com 110 imagens grandes para converter,
+uns 7 minutos, uma vez só). O que já foi convertido fica guardado:
+
+- as **imagens e os sons** de cada jogo (código novo no GitHub só converte o
+  que mudou);
+- o **código Android** das peças e do quiosque (`ferramentas\convertidos`),
+  enquanto o jogo, a biblioteca e a ferramenta forem os mesmos.
 
 Enquanto gera, a tela mostra o que está sendo feito naquele instante, os MB
 que já chegaram e há quanto tempo foi a última novidade. **Nada espera para
 sempre**: download que para de receber é refeito, e programa que trava (sem
 escrever nada e sem usar o processador por 6 minutos) é fechado, com o
 motivo na tela.
+
+**O antivírus não estraga a montagem.** O do Windows abre todo arquivo que
+acaba de ser gravado, e às vezes o Godot perdia o APK por isso (“Safe save
+failed… paranoid antivirus”, no log dele). O Gerador espera o arquivo soltar
+e monta de novo sozinho; só se ele não soltar em quatro tentativas a tela
+pede para pôr a pasta do Gerador nas exclusões do antivírus.
 
 > **Até a 2.1.8 o GERAR podia ficar “pensando” sem terminar.** Ele esperava,
 > calado, o download automático de outro jogo; convertia de novo todas as
@@ -624,6 +639,8 @@ as cenas binárias compactadas do Godot 3 para procurar código embutido — o
   usadas (`d8`), o manifesto e os recursos (`arsc.py`) e põe no motor
   daquela montagem.
 - `importar.py` — a conversão das imagens e sons do jogo (só o que falta).
+- `convertidos.py` — o código Java já convertido, guardado para a próxima
+  montagem.
 - `web/` — a tela (HTML/CSS/JS, com as fontes e imagens junto).
 - `janela.py` — mostra a tela numa janela própria (WebView2; se não houver,
   o Edge em modo aplicativo). A caixa de escolher pasta de reserva é a do

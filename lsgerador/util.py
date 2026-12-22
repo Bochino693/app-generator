@@ -31,6 +31,42 @@ def eh_windows() -> bool:
     return os.name == "nt"
 
 
+#: Quanto tempo (s) se espera outro programa soltar um arquivo. O antivírus do Windows abre todo
+#: arquivo que acaba de ser gravado, e enquanto olha ninguém troca o nome dele nem o apaga.
+ESPERA_DO_ARQUIVO = 15.0
+
+
+def trocar_de_lugar(origem: Path, destino: Path) -> None:
+    """os.replace que espera quem estiver com o arquivo na mão (o antivírus) soltar, em vez de falhar na hora."""
+    fim, pausa = time.monotonic() + ESPERA_DO_ARQUIVO, 0.1
+    while True:
+        try:
+            os.replace(origem, destino)
+            return
+        except PermissionError:
+            if time.monotonic() >= fim:
+                raise
+        time.sleep(pausa)
+        pausa = min(pausa * 2, 1.0)
+
+
+def apagar_arquivo(arquivo: Path) -> bool:
+    """Apaga um arquivo que sobrou, esperando o antivírus soltar. Devolve se ele não está mais lá
+    (não conseguir nunca é motivo para perder uma montagem)."""
+    fim, pausa = time.monotonic() + ESPERA_DO_ARQUIVO, 0.1
+    while True:
+        try:
+            Path(arquivo).unlink(missing_ok=True)
+            return True
+        except PermissionError:
+            if time.monotonic() >= fim:
+                return False
+        except OSError:
+            return False
+        time.sleep(pausa)
+        pausa = min(pausa * 2, 1.0)
+
+
 def _checar_cancelar(cancelar):
     if cancelar is not None and cancelar.is_set():
         raise Cancelado()
@@ -109,7 +145,7 @@ def baixar(url: str, destino: Path, progresso=None, cancelar=None, tentativas: i
                     progresso(feito, total)
             if total and feito != total:
                 raise IOError(f"download incompleto ({feito} de {total} bytes)")
-            os.replace(parte, destino)
+            trocar_de_lugar(parte, destino)
             return destino
         except Cancelado:
             parte.unlink(missing_ok=True)
@@ -133,14 +169,20 @@ def baixar(url: str, destino: Path, progresso=None, cancelar=None, tentativas: i
     raise ErroGerador(f"Não consegui baixar {url.split('?')[0]}: {ultimo_erro}") from ultimo_erro
 
 
-def _esperar(segundos: float, cancelar, parte: Path):
+def esperar(segundos: float, cancelar=None):
     """A pausa entre duas tentativas, sem segurar o Cancelar."""
     fim = time.monotonic() + segundos
     while time.monotonic() < fim:
-        if cancelar is not None and cancelar.is_set():
-            parte.unlink(missing_ok=True)
-            raise Cancelado()
+        _checar_cancelar(cancelar)
         time.sleep(0.1)
+
+
+def _esperar(segundos: float, cancelar, parte: Path):
+    try:
+        esperar(segundos, cancelar)
+    except Cancelado:
+        parte.unlink(missing_ok=True)
+        raise
 
 
 def _destino_seguro(base: Path, nome: str) -> Path:
