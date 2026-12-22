@@ -344,11 +344,12 @@ def esperar(condicao, segundos: float, passo: float = 3.0):
 
 
 class Aparelho:
+    _quedas_vistas: set = set()     # de todos os APKs: a queda de um não pode ser contada no seguinte
+
     def __init__(self, pacote: str, provas: Path):
         self.pacote = pacote
         self.provas = provas
         self.inicio = f"{pacote}/{TELA_DE_INICIO}"
-        self._quedas_vistas = set()
         self.foto_no_log = False
         # Android TV: pelas características de fábrica ou pela marca "leanback" (o emulador de TV só tem a marca)
         self.de_tv = ("tv" in sh("getprop", "ro.build.characteristics")
@@ -920,7 +921,6 @@ def abrir_um(apk: Path, ficha: dict, provas: Path, rotulo: str, abi: str) -> tup
     log(f"--- {rotulo}: {apk.name} ({apk.stat().st_size / 1e6:.1f} MB), motor de {abi}")
     adb("uninstall", pacote)
     adb("logcat", "-c")
-    adb("logcat", "-b", "all", "-c")        # (a queda do APK anterior não pode ser contada neste)
     instalou = instalar(apk, "--abi", abi)
     if not conferir("Success" in instalou, f"o APK instala para rodar o motor de {abi}", instalou[-300:]):
         return defeitos, ""
