@@ -571,6 +571,11 @@ class Montador:
             if pecas is not None:       # o motor DESTA montagem leva as peças do jogo dentro
                 if isinstance(pecas, nativos.Pecas):
                     pecas = self._preparar_pecas(pecas, template, avisos)
+                for velho in self.p.downloads.glob("motor-com-pecas-*.apk"):    # (sobra de um PC que desligou)
+                    try:
+                        velho.unlink()
+                    except OSError:
+                        pass
                 template = nativos.por_no_motor(pecas, template, motor_com_pecas)
             if sem_trava:
                 self._etapa("Ligando a criptografia (SEM a trava do serial)", "montar")
@@ -650,7 +655,6 @@ class Montador:
                 raise ErroGerador(f"O Godot não conseguiu montar (código {codigo}).{motivo} "
                                   f"O log completo está em {log_godot.name} (pasta “logs”).")
         finally:
-            motor_com_pecas.unlink(missing_ok=True)
             # 7. desfaz SEMPRE: o serial e a chave não ficam no código. Cada arquivo é devolvido por si:
             #    um que não deixe (antivírus segurando, disco cheio) não impede a devolução dos outros.
             sobrou = []
@@ -663,6 +667,10 @@ class Montador:
                     sobrou.append(f"{arquivo.name} ({exc.__class__.__name__})")
             if trava_posta is not None:
                 trava_posta.desfazer()
+            try:        # (por último: o antivírus pode estar segurando, e aí só sobra um arquivo temporário)
+                motor_com_pecas.unlink(missing_ok=True)
+            except OSError:
+                pass
             if sobrou:
                 self.log("ATENÇÃO: não consegui devolver ao estado original: " + ", ".join(sobrou) +
                          ". O código deste jogo será baixado de novo na próxima montagem.")

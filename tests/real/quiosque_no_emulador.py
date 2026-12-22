@@ -1034,7 +1034,8 @@ def pecas(args) -> int:
         for linha in linhas:
             if re.search(r"GodotPluginRegistry|Unable to load|SCRIPT ERROR|UnsatisfiedLink|ClassNotFound|NoClassDef", linha):
                 log("      | " + linha[:220])
-        conferir(ficha["plugins"], "o APK traz peças para o Godot carregar")
+        if not ficha["plugins"]:    # (o Lazer Shot chama a câmera só na hora da foto: nada para o Godot carregar antes)
+            log("   este jogo não tem plugin: aqui só se prova que ele abre e fica aberto com as peças dentro")
         for nome in aberto():
             conferir(False, f"o Godot carregou a peça {nome}")
         for nome in set(ficha["plugins"]) - set(aberto()):

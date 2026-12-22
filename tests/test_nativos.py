@@ -370,6 +370,19 @@ class TestMontarComPecas(base.CasoMontar):
         self.assertEqual(list(self.pastas.downloads.glob("motor-com-pecas-*")), [])
         self.conferir_projeto_limpo()
 
+    def test_motor_temporario_preso_nao_impede_a_limpeza_do_serial(self):
+        self.preparar_jogo()
+        apagar = Path.unlink
+
+        def preso(caminho, *a, **k):
+            if caminho.name.startswith("motor-com-pecas-"):
+                raise PermissionError("o antivírus está usando")
+            return apagar(caminho, *a, **k)
+        with mock.patch.object(Path, "unlink", preso):
+            res = self.montador.montar(self.pedido())
+        self.assertTrue(res.arquivo.exists())
+        self.conferir_projeto_limpo()
+
     def test_apk_sem_as_pecas_nunca_e_entregue(self):
         self.preparar_jogo()
         with mock.patch.object(nativos, "por_no_motor", side_effect=lambda feitas, motor, destino: motor), \
