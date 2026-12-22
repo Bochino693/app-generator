@@ -251,8 +251,8 @@ placa que aparece aqui muda junto.
 Alguns jogos trazem código Android próprio — é ele que fala com o Arduino
 pelo USB, usa a câmera ou liga o jogo junto com o aparelho. O Gerador acha
 essas peças no código do jogo e **põe tudo no APK sozinho**; não há nada
-para marcar. No fim, a conferência diz *“As peças Android do jogo estão no
-APK”*, e um APK que saísse sem alguma delas não é entregue.
+para marcar. No fim, a conferência diz *“As peças Android estão no APK”*,
+e um APK que saísse sem alguma delas não é entregue.
 
 | Jogo | O que entra no APK |
 |---|---|
@@ -267,6 +267,39 @@ addon do Godot 4 ligado no projeto ou `extras.zip`) entra sem precisar de
 versão nova do Gerador. As bibliotecas do Android que elas usam são
 baixadas uma vez por PC. (Até a 2.1.8 o APK saía sem essas peças: o jogo
 abria, mas não falava com o Arduino.)
+
+### Todo jogo abre ao ligar o aparelho, e só pergunta depois do ativador
+
+Ligou a TV Box na tomada, o jogo abre — **em todos os APKs**, sem escolher
+nada na tela do Gerador (da 2.2.0 em diante). O jogo que já trazia isso no
+código dele continua do jeito dele; nos outros o Gerador põe a peça.
+
+Na máquina, na primeira vez:
+
+1. Instale e abra o jogo. A tela é só a da **ativação**: o Android não
+   pergunta nada antes do serial.
+2. Digite o serial. **Agora** o Android faz as perguntas daquele jogo: a
+   câmera, o Arduino no USB...
+3. Do **Android 10 em diante** ele abre também a página **“Sobrepor a outros
+   apps”**: permita e aperte **VOLTAR**. Sem isso o Android não deixa nenhum
+   aplicativo abrir sozinho ao ligar. Até o Android 9 essa página não existe
+   e não aparece.
+
+Pronto: da próxima vez que o aparelho ligar, o jogo abre direto.
+
+- A página do “Sobrepor” só é aberta com o jogo na frente há 8 segundos, e
+  só no primeiro minuto e meio depois da ativação (ou de abrir). Passado isso
+  ela não aparece: pode haver alguém jogando. Se ninguém permitir, ela volta nas duas aberturas
+  seguintes e depois não insiste mais: aí é em *Configurações → Apps →
+  (o jogo) → Sobrepor a outros apps*.
+- O jogo precisa ter sido **aberto uma vez** depois de instalado: antes disso
+  o Android não avisa o aplicativo que o aparelho ligou.
+- Nada aparece por cima do jogo: nenhum aviso, janela ou botão.
+- APK gerado **sem a trava** também abre sozinho; nele as perguntas vêm logo
+  que o jogo abre.
+- Caixa com um gerenciador de inicialização próprio pode ter a sua lista de
+  “iniciar com o sistema”: se houver, deixe o jogo permitido nela também.
+- APK gerado na 2.1.9 ou antes não tem isto: **gere de novo**.
 
 ### Modo quiosque: a TV Box abre direto no jogo
 
@@ -309,7 +342,7 @@ O que mais vale saber:
   oferecer.
 - **Android TV “de fábrica”** (as caixas com a tela inicial da Google) não
   deixa nenhum app trocar a tela inicial. Nelas o jogo aparece na lista de
-  apps de TV e abre normalmente, mas **não sozinho ao ligar**. Nas TV Box
+  apps de TV; ao ligar, quem o abre é a peça da seção anterior. Nas TV Box
   comuns (com o Android “de tablet”) a escolha funciona.
 - O passo é feito depois da exportação, e o Gerador **assina o APK de novo
   com a mesma chave** dele: a regra para atualizar um jogo já instalado
@@ -587,8 +620,9 @@ GitHub.
 | “O jogo pede o MODO QUIOSQUE, mas ele NÃO está inteiro dentro do APK” (arquivo `REPROVADO`) | O passo do quiosque não ficou completo no APK. Gere de novo; se repetir, mande o log da pasta `logs` |
 | “Este jogo traz peças Android… e falta neste PC para colocá-las no APK” | Falta o Java 17 ou o Android SDK. Abra **Este PC**, deixe o Gerador baixar o que falta e gere de novo. Nenhum serial foi criado |
 | “Este jogo usa a biblioteca … do Android e não consegui baixá-la” | É a primeira vez deste jogo neste PC e a internet falhou. Confira a internet e gere de novo |
-| “As peças Android deste jogo NÃO estão inteiras dentro do APK” (arquivo `REPROVADO`) | O jogo abriria sem falar com o Arduino ou com a câmera. Gere de novo; se repetir, mande o log da pasta `logs` |
+| “As peças Android deste jogo NÃO estão inteiras dentro do APK” (arquivo `REPROVADO`) | O jogo não ligaria com o aparelho, ou abriria sem falar com o Arduino ou com a câmera. Gere de novo; se repetir, mande o log da pasta `logs` |
 | “…parou de responder (nenhum sinal de trabalho…) e foi fechado” | Um programa auxiliar travou e o Gerador o fechou em vez de esperar para sempre. Gere de novo; se repetir, mande o log da pasta `logs` |
+| O jogo não abre sozinho ao ligar o aparelho | Abra o jogo uma vez e ative. No Android 10 ou mais novo, veja se *Configurações → Apps → (o jogo) → Sobrepor a outros apps* está permitido. APK da 2.1.9 ou antes: gere de novo |
 | Na TV Box, a tecla Home não leva ao jogo | O jogo ainda não foi escolhido como tela inicial (veja “Modo quiosque”), o QUIOSQUE está em NÃO nas configurações do jogo, ou a caixa é um Android TV “de fábrica”, que não deixa trocar a tela inicial |
 | Aviso de que o site está sem o token do GitHub | Configure `GERADOR_GITHUB_TOKEN` no site (veja acima) |
 | O Gerador fica muito tempo “carregando” ao gerar | Na 2.1.5 e anteriores a primeira montagem de cada motor compilava o Godot inteiro no PC (30 min a mais de 1 h, com trechos sem avanço na tela). Atualize para a 2.1.6 ou mais nova: ela baixa o motor pronto e mostra a barra do download. Se mesmo assim a tela disser que vai **compilar** o motor, é o plano B (o motor pronto não pôde ser baixado): confira a internet e tente de novo |
@@ -638,6 +672,8 @@ as cenas binárias compactadas do Godot 3 para procurar código embutido — o
   (fixadas por sha256 em `modelos/bibliotecas.json`), junta só as classes
   usadas (`d8`), o manifesto e os recursos (`arsc.py`) e põe no motor
   daquela montagem.
+- `ligar.py` — a peça que vai em todo APK: abre o jogo ao ligar o aparelho e
+  deixa as perguntas do Android para depois do ativador.
 - `importar.py` — a conversão das imagens e sons do jogo (só o que falta).
 - `convertidos.py` — o código Java já convertido, guardado para a próxima
   montagem.
@@ -837,6 +873,20 @@ o aparelho. No Android 11 e 14 o emulador traduz ARM e roda o APK
 **exatamente como o Gerador entrega**; nos outros roda o mesmo APK com o
 motor x86 do modelo oficial ao lado. Use depois de mexer em `quiosque.py`,
 `axml.py` ou no Java do complemento.
+
+**A peça que abre o jogo ao ligar.** Fica em `ferramentas_dev/ligar/src`:
+`Ligou.java` recebe o aviso de que o aparelho ligou e abre o jogo; `Ligar.java`
+fecha as portas por onde o Android pergunta sozinho (Arduino no USB, tela
+inicial) enquanto a trava não libera, e pede o “Sobrepor” depois. Quem conta
+que liberou é a trava, com o arquivo `user://lazer_liberado`; ele é só um
+recado e não abre nada. Os pedidos do código do jogo
+(`OS.request_permission(s)`) são trocados na montagem por
+`Licenca.pedir_permissao()`, que espera o serial. Mexeu no Java, compile com o
+mesmo comando de cima e `--qual ligar`. A prova é o alvo `pecas` do
+`validar-real.yml` (os 13 jogos, no Android 7.1 e no 11) e os trabalhos “Abrir”
+do `gerar-de-verdade.yml` (o APK final, no 14): instalado sem permissão
+nenhuma, o robô vigia a tela do serial, responde ao que o Android perguntar
+depois dela e **religa o aparelho**.
 
 Mudou algo que quebra a conversa com o site? Suba também o
 `VERSAO_MINIMA_APP` em `core/api/gerador_views.py`: o Gerador antigo deixa
