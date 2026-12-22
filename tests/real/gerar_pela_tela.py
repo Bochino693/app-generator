@@ -140,11 +140,36 @@ def janela_do(pid: int):
     return max(achadas)[1:] if achadas else None
 
 
+def por_na_frente(janela) -> bool:
+    """Traz a janela do jogo para a frente, por cima de tudo, com o teclado nela. Devolve se conseguiu.
+
+    O Windows não deixa um programa aberto por outro tomar a frente: o jogo abria ATRÁS do Gerador."""
+    import ctypes
+    from ctypes import wintypes
+    user32 = ctypes.windll.user32
+    user32.GetForegroundWindow.restype = wintypes.HWND
+    na_frente = lambda: user32.GetForegroundWindow() == janela[0]
+    if na_frente():
+        return True
+    user32.SetWindowPos(wintypes.HWND(janela[0]), wintypes.HWND(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0040)  # sempre por cima
+    user32.keybd_event(0x12, 0, 0, 0)       # (logo depois de uma tecla ele deixa trocar a janela da frente)
+    user32.keybd_event(0x12, 0, 2, 0)
+    user32.SetForegroundWindow(wintypes.HWND(janela[0]))
+    time.sleep(0.3)
+    if not na_frente():                     # como qualquer pessoa faria: um clique na janela (num canto vazio)
+        x1, y1, x2, y2 = janela[1]
+        user32.SetCursorPos(x1 + (x2 - x1) // 12, y1 + (y2 - y1) // 5)
+        user32.mouse_event(0x0002, 0, 0, 0, 0)
+        user32.mouse_event(0x0004, 0, 0, 0, 0)
+        time.sleep(0.5)
+    return na_frente()
+
+
 def foto_do_jogo(pid: int):
-    """A janela do jogo como está na tela agora (None se ela ainda não abriu)."""
+    """A janela do jogo como está na tela agora (None se ela ainda não abriu ou não está na frente)."""
     from PIL import ImageGrab
     janela = janela_do(pid)
-    if not janela:
+    if not janela or not por_na_frente(janela):
         return None
     x1, y1, x2, y2 = janela[1]
     tela = ImageGrab.grab()
@@ -165,9 +190,7 @@ def digitar(pid: int, texto: str):
 
     janela = janela_do(pid)
     if janela:
-        tecla(0x12)     # (o Windows só deixa trazer uma janela para a frente logo depois de uma tecla)
-        user32.SetForegroundWindow(janela[0])
-        time.sleep(0.5)
+        por_na_frente(janela)
     for letra in texto.upper():
         tecla(0xBD if letra == "-" else ord(letra))
     tecla(0x0D)
@@ -210,7 +233,7 @@ def abrir_o_jogo(arquivo: Path, serial: str, nome: str) -> tuple:
                     return foto, "a tela do serial apareceu"
             time.sleep(1)
         if ultima is None:
-            return None, "não abriu janela nenhuma"
+            return None, "não abriu janela nenhuma (ou ela não veio para a frente)"
         return ultima, "" if tela_da_trava.cores(ultima) > 20 else "a tela do jogo ficou vazia"
 
     visto = []
@@ -223,6 +246,9 @@ def abrir_o_jogo(arquivo: Path, serial: str, nome: str) -> tuple:
                 foto = foto_do_jogo(proc.pid)
                 if foto is not None:
                     tela_da_trava.miniatura(foto, f"{nome}-sem-ativacao")
+                    dizer(f"na tela: {tela_da_trava.parte_da_trava(foto):.0%} da cor da trava, {tela_da_trava.cores(foto)} cores")
+                for linha in janelas_abertas():
+                    print("    janela:", linha, flush=True)
                 return "", "a tela do serial não apareceu" + (f": fechou (código {codigo})" if codigo is not None else "")
             tela_da_trava.miniatura(foto, f"{nome}-ativacao")
             visto.append("pediu o serial")
