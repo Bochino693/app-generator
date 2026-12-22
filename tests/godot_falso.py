@@ -92,6 +92,7 @@ if modo == "falha" or (modo == "falha_uma_vez" and vez == 1):
     print("ERROR: falha de mentira")
     sys.exit(1)
 if modo.startswith("preso:") and vez <= int(modo.split(":")[1]):
+    Path(saida).write_bytes(b"PK pela metade" * 200)
     print("ERROR: Safe save failed. This may be a permissions problem, but also may happen because you are running "
           "a paranoid antivirus.")
     print("ERROR: Export: Could not unzip temporary unaligned APK.")

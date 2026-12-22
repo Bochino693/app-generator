@@ -535,7 +535,13 @@ class Montador:
         saida_dir.mkdir(parents=True, exist_ok=True)
         destino = saida_dir / nome_do_arquivo(v, numero, sem_trava)
         temporario = destino.with_name(destino.stem + ".montando" + destino.suffix)
-        apagar_arquivo(temporario)
+
+        def _tirar_o_velho():       # (com o de antes no lugar, não daria para saber se o Godot montou mesmo)
+            if not apagar_arquivo(temporario):
+                raise ErroGerador(f"O arquivo {temporario.name}, de uma montagem anterior, está aberto em outro "
+                                  "programa. Feche-o (ou reinicie o PC) e gere de novo.")
+        _tirar_o_velho()
+        montou = False
 
         sal = "" if sem_trava else novo_sal()
         hash_hex = "" if sem_trava else hash_serial(serial, sal)
@@ -656,7 +662,7 @@ class Montador:
 
                 def _outra_vez() -> int:
                     pistas.update(sem_video=False, preso=False, erros=[])
-                    apagar_arquivo(temporario)
+                    _tirar_o_velho()
                     return self._exportar(comando, projeto, env, _saida, montando, precisa)
 
                 def _insistir(codigo) -> int:
@@ -708,6 +714,7 @@ class Montador:
                 motivo = (" Motivo: " + " | ".join(pistas["erros"])) if pistas["erros"] else ""
                 raise ErroGerador(f"O Godot não conseguiu montar (código {codigo}).{motivo} "
                                   f"O log completo está em {log_godot.name} (pasta “logs”).")
+            montou = True
         finally:
             # 7. desfaz SEMPRE: o serial e a chave não ficam no código. Cada arquivo é devolvido por si:
             #    um que não deixe (antivírus segurando, disco cheio) não impede a devolução dos outros.
@@ -721,6 +728,8 @@ class Montador:
                     sobrou.append(f"{arquivo.name} ({exc.__class__.__name__})")
             if trava_posta is not None:
                 trava_posta.desfazer()
+            if not montou:      # falhou ou foi cancelado: ninguém pode instalar um arquivo pela metade por engano
+                apagar_arquivo(temporario)
             apagar_arquivo(motor_com_pecas)     # (por último: se o antivírus não deixar, só sobra um temporário)
             if sobrou:
                 self.log("ATENÇÃO: não consegui devolver ao estado original: " + ", ".join(sobrou) +

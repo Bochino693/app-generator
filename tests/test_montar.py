@@ -285,7 +285,15 @@ class TestMontar(CasoMontar):
         with self.assertRaisesRegex(ErroGerador, "coloque a pasta .* nas exclusões"):
             self.montador.montar(self.pedido())
         self.assertEqual(self._vezes(), len(montar.PAUSAS_DO_ANTIVIRUS) + 1)
+        self.assertEqual(list((self.tmp / "saida").iterdir()), [])      # nada pela metade na pasta de quem usa
         self.conferir_projeto_limpo()
+
+    def test_sobra_de_outra_montagem_que_nao_da_para_apagar(self):
+        self.preparar("3.6-android")
+        with mock.patch.object(montar, "apagar_arquivo", lambda _a: False), \
+                self.assertRaisesRegex(ErroGerador, "de uma montagem anterior, está aberto em outro programa"):
+            self.montador.montar(self.pedido())
+        self.assertEqual(self.vistos(), [])
 
     def test_godot_que_falha_uma_vez_tem_outra_chance(self):
         self.preparar("4.6.1-windows", modo="falha_uma_vez")
@@ -307,6 +315,7 @@ class TestMontar(CasoMontar):
         with mock.patch.object(montar, "PAUSAS_DO_ANTIVIRUS", (60,)), self.assertRaises(Cancelado):
             self.montador.montar(self.pedido())
         self.assertEqual(self._vezes(), 1)
+        self.assertEqual(list((self.tmp / "saida").iterdir()), [])
         self.conferir_projeto_limpo()
 
     def test_arquivo_pronto_aberto_em_outro_programa(self):
