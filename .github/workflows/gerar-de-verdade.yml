@@ -117,13 +117,16 @@ jobs:
           for ((i = 1; i < ${VEZES:-1}; i++)); do lista="$lista,$VERSAO"; done
           python tests/real/gerar_pela_tela.py --exe 'C:\baixado\GeradorLazerSport.exe' --versoes "$lista" --saida provas
 
+      - name: Juntar os registros
+        if: always()
+        shell: bash
+        run: mkdir -p provas && cp -r /c/LazerSport/gerador/logs provas/logs || true
+
       - name: Fotos da tela, registros
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: provas-${{ matrix.versao }}
-          path: |
-            provas
-            C:\LazerSport\gerador\logs
+          path: provas
           if-no-files-found: ignore
           retention-days: 7
