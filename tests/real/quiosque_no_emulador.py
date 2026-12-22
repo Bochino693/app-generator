@@ -1586,8 +1586,10 @@ def pecas(args) -> int:
             conferir(agora and agora[-1][1].lower() == "false", "aberto sozinho, o jogo já está liberado", str(agora[-1:]))
             log("   foto: " + a.foto("religado"))
         if inicio and a.sdk < 30:
-            log(f"   O OPERADOR ESCOLHE O JOGO COMO TELA INICIAL: {inicio}: "
-                + sh("pm", "set-home-activity", inicio).strip()[:120])
+            log(f"   O OPERADOR ESCOLHE O JOGO COMO TELA INICIAL: {inicio}")
+            resposta = sh("cmd", "package", "set-home-activity", inicio).strip()[:120]
+            conferir(esperar(lambda: a.tela_inicial_escolhida().startswith(a.pacote + "/"), 20, 2),
+                     "o Android aceitou o jogo como tela inicial", f"{resposta} | {a.tela_inicial_escolhida()}")
             religar(a, conferir)
             so_a_do_jogo(a, pasta / "jogo-emulador.apk", ficha["serial"], conferir)
     log("TUDO CERTO" if not defeitos else f"FALHOU: {'; '.join(defeitos)}")
