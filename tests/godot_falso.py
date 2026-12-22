@@ -22,6 +22,7 @@ GODOT_FALSO_MODO:
                   (para a montagem SEM TRAVA: o Gerador tem que reprovar);
   converte_na_segunda -> na 1ª vez exporta "com sucesso" sem converter as imagens (só na 2ª converte);
   nunca_converte -> exporta "com sucesso" e nunca converte as imagens;
+  sem_video    -> PC sem OpenGL: avisa e sai com erro, a não ser com o OpenGL por software (GALLIUM_DRIVER);
   desvio       -> as configurações saem com um desvio do registro da trava ("Licenca.standalone").
 
 O motor do arquivo exportado é o do template que o preset aponta
@@ -77,6 +78,10 @@ if f'name="{preset}"' not in presets:  # como o Godot de verdade
     print(f"ERROR: Invalid export preset name: {preset}")
     sys.exit(1)
 
+if modo == "sem_video" and not os.environ.get("GALLIUM_DRIVER"):
+    print("ALERT: Unable to initialize Video driver: Your video card driver does not support any of the supported "
+          "OpenGL versions.")
+    sys.exit(255)
 if modo == "falha":
     print("ERROR: falha de mentira")
     sys.exit(1)

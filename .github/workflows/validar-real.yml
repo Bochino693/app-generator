@@ -449,12 +449,7 @@ jobs:
           run-id: ${{ github.event.inputs.publicar_motores }}
           github-token: ${{ github.token }}
 
-      - name: Conferir com o que o programa traz fixado
-        run: |
-          ls -lR motores-baixados
-          python ferramentas_dev/fixar_motores.py --conferir motores-baixados
-
-      - name: Publicar na release "motores" (sem tirar a "latest" da release do Gerador)
+      - name: Publicar na release "motores" o que falta (sem tirar a "latest" da release do Gerador)
         run: |
           set -euo pipefail
           if ! gh release view motores >/dev/null 2>&1; then
@@ -462,55 +457,14 @@ jobs:
               --title "Motores prontos do Godot (para o Gerador)" \
               --notes "Arquivos que o Gerador Lazer & Sport baixa sozinho: o motor do Godot já compilado, em que ele só troca a chave de cada máquina. Não é para baixar à mão. O programa para instalar está na release “Gerador Lazer & Sport”."
           fi
-          ja=$(gh release view motores --json assets --jq '.assets[].name')
-          python - <<'PY' > a-publicar.txt
-          import sys
-          from pathlib import Path
-          sys.path.insert(0, ".")
-          from lsgerador import motores
-          for ficha in motores.PRONTOS.values():
-              print(next(Path("motores-baixados").rglob(ficha["arquivo"])))
-          PY
-          while read -r arquivo; do
-            nome=$(basename "$arquivo")
-            if echo "$ja" | grep -qxF "$nome"; then
-              echo "já está na release: $nome"
-            else
-              echo "publicando: $nome"
-              gh release upload motores "$arquivo"
-            fi
-          done < a-publicar.txt
+          gh release view motores --json assets --jq '.assets[].name' > ja.txt
+          python ferramentas_dev/publicacao.py juntar motores-baixados a-publicar < ja.txt
+          find a-publicar -type f | sort | while read -r arquivo; do
+            echo "publicando: $(basename "$arquivo")"
+            gh release upload motores "$arquivo"
+          done
           gh release edit motores --latest=false
           gh release view motores --json assets --jq '.assets[] | "\(.name)  \(.size) bytes"'
 
-      - name: O endereço público entrega o mesmo arquivo?
-        run: |
-          set -euo pipefail
-          python - <<'PY'
-          import hashlib, sys, time, urllib.request
-          sys.path.insert(0, ".")
-          from lsgerador import motores
-          ruins = 0
-          for par, ficha in motores.PRONTOS.items():
-              endereco = motores.ENDERECO.format(tag=motores.TAG, arquivo=ficha["arquivo"])
-              for tentativa in range(5):
-                  try:
-                      resumo, tamanho = hashlib.sha256(), 0
-                      with urllib.request.urlopen(endereco, timeout=120) as resposta:
-                          for pedaco in iter(lambda: resposta.read(1 << 20), b""):
-                              resumo.update(pedaco)
-                              tamanho += len(pedaco)
-                      break
-                  except OSError as exc:
-                      print(f"   (tentativa {tentativa + 1}: {exc})")
-                      time.sleep(15)
-              else:
-                  print(f"FALHOU: {par}: o endereço público não respondeu: {endereco}")
-                  ruins += 1
-                  continue
-              certo = resumo.hexdigest() == ficha["sha256"] and tamanho == int(ficha["tamanho"])
-              print(f"{'   ' if certo else 'FALHOU: '}{par}: {ficha['arquivo']}, {tamanho / 1e6:.1f} MB, "
-                    f"sha256 {'confere' if certo else 'NÃO confere'}")
-              ruins += 0 if certo else 1
-          sys.exit(1 if ruins else 0)
-          PY
+      - name: O endereço público entrega os mesmos arquivos?
+        run: python ferramentas_dev/publicacao.py no-ar

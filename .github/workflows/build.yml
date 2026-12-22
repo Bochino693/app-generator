@@ -133,6 +133,7 @@ jobs:
               elseif ($r.modelos -lt 2) { $falhas += "${jeito}: o .exe veio sem os modelos da trava de licenca" }
               elseif (-not $r.quiosque) { $falhas += "${jeito}: o .exe veio sem o complemento do modo quiosque" }
               elseif (-not $r.pecas) { $falhas += "${jeito}: o .exe veio sem o que poe as pecas Android dos jogos no APK" }
+              elseif (-not $r.opengl) { $falhas += "${jeito}: o .exe veio sem a ficha do OpenGL por software" }
               elseif (-not $r.zstd) { $falhas += "${jeito}: o .exe nao abre recurso compactado em Zstandard (faltou o zstandard no pacote)" }
               elseif ($r.tela.sobra_largura -gt 0) { $falhas += "${jeito}: a tela passou $($r.tela.sobra_largura) px da largura da janela" }
               else { "OK: $jeito abriu, tela de $($r.tela.largura) x $($r.tela.altura), codigo de saida $($p.ExitCode)" }

@@ -51,14 +51,14 @@ ENDERECO = "https://github.com/Bochino693/app-generator/releases/download/{tag}/
 # --- motores fixados (escrito por ferramentas_dev/fixar_motores.py) ---
 PRONTOS = {
     ("3.6", "android"): {
-        "arquivo": "motor-3.6-android-7cd5b0b4292a.apk",
-        "sha256": "7cd5b0b4292a88ad533429383911c64ece53d9771b861acfbc53133358dd24ff",
-        "tamanho": 24194230,
+        "arquivo": "motor-3.6-android-edc5a53f81e3.apk",
+        "sha256": "edc5a53f81e35276b1ec8ecfbcdfc78243eec1aaea52be883977a885da910c4e",
+        "tamanho": 25435463,
     },
     ("3.6", "windows"): {
-        "arquivo": "motor-3.6-windows-a223b54b4014.exe",
-        "sha256": "a223b54b40147247cac7d01253586da9a2385d5dfa04794533793358b0ce0938",
-        "tamanho": 31793152,
+        "arquivo": "motor-3.6-windows-b3b09d898c72.exe",
+        "sha256": "b3b09d898c726cd530e09579bd6d49e033a51df54241270913bc72a91085ec03",
+        "tamanho": 31966208,
     },
     ("4.6.1", "android"): {
         "arquivo": "motor-4.6.1-android-b6da105fa46f.apk",

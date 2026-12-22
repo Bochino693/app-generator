@@ -43,7 +43,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import VERSAO, importar, nativos, quiosque, trava
+from . import VERSAO, importar, nativos, opengl, quiosque, trava
 from .chaves import (TAMANHO_POOL_PADRAO, chave_do_serial, chave_pool, digital_da_chave, indice_pool, pool_de)
 from .compilar import compilar_template
 from .fonte import FilaDoCodigo, descartar_obra, preparar_fonte
@@ -638,7 +638,17 @@ class Montador:
                 flag = "--export" if motor.startswith("3.") else "--export-release"
                 comando = _comando_godot(godot_cmd, motor, "--path", projeto, flag, preset, temporario)
                 montando = f"Montando o {'APK' if plataforma == 'android' else 'EXE'} no Godot {motor}"
+                pasta_godot = self.fer.pasta_godot(motor)
+                env = opengl.ambiente(pasta_godot, env)
                 codigo = self._exportar(comando, projeto, env, _saida, montando, precisa)
+                if codigo != 0 and pistas["sem_video"] and opengl.serve(motor) and not opengl.ligado(pasta_godot):
+                    self.log("Este PC não tem OpenGL: vou usar um por software, só no Godot deste Gerador.")
+                    self._etapa("Este PC não tem OpenGL: preparando um por software")
+                    opengl.ligar(self.fer, pasta_godot, self.site)
+                    env = opengl.ambiente(pasta_godot, env)
+                    pistas.update(sem_video=False, erros=[])
+                    temporario.unlink(missing_ok=True)
+                    codigo = self._exportar(comando, projeto, env, _saida, montando, precisa)
                 # O Godot pode sair "com sucesso" deixando recurso sem converter (acontece quando uma
                 # montagem anterior foi cancelada no meio): agora que ele já olhou a pasta, faz o que falta.
                 if codigo == 0 and importar.pendentes(projeto, precisa):

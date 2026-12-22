@@ -167,6 +167,15 @@ def _pecas_no_pacote() -> bool:
         return False
 
 
+def _opengl_no_pacote() -> bool:
+    """A ficha do OpenGL por software (para PC sem OpenGL) veio com o programa?"""
+    try:
+        from . import opengl
+        return len(opengl.ficha()["dentro"]) == 2
+    except Exception:
+        return False
+
+
 class _Autoteste:
     """Abre, confere que a tela carregou de verdade, grava o resultado e fecha."""
 
@@ -185,6 +194,7 @@ class _Autoteste:
                  "atualizado_de": getattr(self.nucleo, "atualizado_de", ""),
                  "modelos": _modelos_no_pacote(), "quiosque": _quiosque_no_pacote(),
                  "pecas": _pecas_no_pacote(),
+                 "opengl": _opengl_no_pacote(),
                  "zstd": _abre_zstandard(), **dados}
         try:
             self.arquivo.parent.mkdir(parents=True, exist_ok=True)

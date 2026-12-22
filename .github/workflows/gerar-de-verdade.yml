@@ -111,6 +111,17 @@ jobs:
           done
           ls -l /c/LazerSport/gerador/ferramentas/motores
 
+      - name: O OpenGL por software do Gerador, enquanto não está publicado
+        if: inputs.video == 'nao'
+        shell: bash
+        run: |
+          arquivo=$(python -c "import json; print(json.load(open('lsgerador/modelos/opengl.json'))['arquivo'])")
+          if curl -fsSIL -o /dev/null "https://github.com/Bochino693/app-generator/releases/download/motores/$arquivo"; then
+            echo "já está publicado: o Gerador baixa sozinho"
+          else
+            python ferramentas_dev/opengl_por_software.py /c/LazerSport/gerador/ferramentas/motores
+          fi
+
       - name: Antivírus ligado, como num PC comum
         shell: pwsh
         run: |
