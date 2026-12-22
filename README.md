@@ -306,7 +306,7 @@ Pronto: da próxima vez que o aparelho ligar, o jogo abre direto.
   que o jogo abre.
 - Caixa com um gerenciador de inicialização próprio pode ter a sua lista de
   “iniciar com o sistema”: se houver, deixe o jogo permitido nela também.
-- APK gerado na 2.1.9 ou antes não tem isto: **gere de novo**.
+- APK gerado antes da 2.2.0 não tem isto: **gere de novo**.
 
 ### Modo quiosque: a TV Box abre direto no jogo
 
