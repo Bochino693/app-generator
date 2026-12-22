@@ -781,9 +781,10 @@ padrão (vale para todos os jogos):
 - em tela inteira o Android 10 ou mais antigo não diz a altura do teclado
   (devolve um número negativo): o quadro fica então, sempre, na parte da tela
   que nenhum teclado cobre;
-- a janela do Windows abre pequena e só depois vira tela cheia: por um
-  instante o jogo aparecia numa faixa em volta da ativação. O fundo da trava
-  agora passa muito das bordas.
+- a janela do Windows abre pequena e só depois vira tela cheia: o quadro
+  seguinte saía maior que o fundo da trava. O fundo agora passa muito das
+  bordas. (A imagem de abertura do jogo, que o motor mostra antes de rodar
+  qualquer código, continua a aparecer antes da ativação: ela não é o jogo.)
 
 Depois do serial a trava some inteira: na tela fica **só o jogo**, sem aviso,
 sem número e sem marca do Gerador. Aberto de novo, a ativação não aparece nem
