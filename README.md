@@ -305,9 +305,10 @@ Pronto: da próxima vez que o aparelho ligar, o jogo abre direto.
 - Se ninguém permitir, ela volta nas duas vezes seguintes em que o jogo for
   aberto à mão e depois não insiste mais: aí é em *Configurações → Apps →
   (o jogo) → Sobrepor a outros apps*.
-- Aparelho **novo** com Android 14: depois de permitir, desligue a primeira vez
-  **pelo menu do Android**. Puxando a tomada antes disso, o Android pode ainda não
-  ter gravado a permissão e a esquece; o jogo pede de novo quando for aberto.
+- No **Android 14** (e, por garantia, nos mais novos), depois de permitir,
+  desligue a primeira vez **pelo menu do Android**, e só depois pela tomada. Esse
+  Android demora a gravar a permissão: puxando a tomada antes, ele a esquece, e o
+  jogo pede de novo quando for aberto. No 11 ela é gravada na hora.
 - O jogo precisa ter sido **aberto uma vez** depois de instalado: antes disso
   o Android não avisa o aplicativo que o aparelho ligou.
 - Nada aparece por cima do jogo: nenhum aviso, janela ou botão.

@@ -1208,23 +1208,25 @@ def onde_esta_o_ativar(registro: str):
 def fechar_aviso_do_aparelho() -> bool:
     """O Android do emulador às vezes avisa que um programa DELE parou ("Messenger has stopped"), por cima do jogo:
     o serial ia para o aviso. O operador o fecharia; o robô também. Havia um?"""
-    foco = " ".join(re.findall(r"mCurrentFocus=.*", sh("dumpsys", "window", "windows") + sh("dumpsys", "window", "displays")))
-    aviso = re.search(r"Application (?:Error|Not Responding): *[\w.]*", foco)
-    if aviso:
+    qual = lambda: re.search(r"Application (?:Error|Not Responding): *[\w.]*", " ".join(re.findall(
+        r"mCurrentFocus=.*", sh("dumpsys", "window", "windows") + sh("dumpsys", "window", "displays"))))
+    aviso = havia = qual()
+    for _ in range(4):
+        if not aviso:
+            break
         log(f"   aviso do próprio aparelho por cima do jogo ({aviso[0]}): fecho")
         sh("am", "broadcast", "-a", "android.intent.action.CLOSE_SYSTEM_DIALOGS")
         time.sleep(2)
-    return bool(aviso)
+        aviso = qual()
+    return bool(havia)
 
 
 def digitar_o_serial(a: "Aparelho", serial: str, livre, botao=lambda: None) -> bool:
     """Digita o serial na tela de ativação, como o operador, até `livre()` dizer que o jogo foi liberado.
 
     `botao()`: onde está o ATIVAR agora, se a prova souber -- é onde o operador toca com o teclado fechado."""
-    digitado = False
-    for vez in range(3):
-        if fechar_aviso_do_aparelho():
-            digitado = False
+    for vez in range(4):
+        fechar_aviso_do_aparelho()
         if not a.jogo_na_frente():      # (há jogo que abre uma tela do Android por cima, na primeira vez)
             log("   por cima do jogo: " + a.na_frente() + " (volto para o jogo)")
             a.tecla("BACK")
@@ -1232,11 +1234,12 @@ def digitar_o_serial(a: "Aparelho", serial: str, livre, botao=lambda: None) -> b
             if not a.jogo_na_frente():
                 a.abrir_pela_lista()
                 time.sleep(6)
-        if not digitado:
-            digitado = True
-            sh("input", "text", serial)
-            time.sleep(2)
-            log("   serial digitado; foto: " + a.foto("digitado"))
+        if vez:     # (o que foi digitado pode ter ido para um aviso do Android: apaga e digita de novo)
+            sh("input", "keyevent", "KEYCODE_MOVE_END", *["KEYCODE_DEL"] * 24)
+            time.sleep(1)
+        sh("input", "text", serial)
+        time.sleep(2)
+        log("   serial digitado" + (" de novo" if vez else "") + "; foto: " + a.foto("digitado"))
         a.tecla("ENTER")
         if esperar(livre, 8):
             return True
