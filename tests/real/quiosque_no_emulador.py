@@ -1512,6 +1512,7 @@ def pecas(args) -> int:
     instalou = instalar(pasta / "jogo-emulador.apk")
     if conferir("Success" in instalou, "o APK instala", instalou[-300:]):
         time.sleep(ASSENTAR_DEPOIS_DE_INSTALAR)
+        oferecia = a.pacote in a.candidatos("HOME")     # (o Gol Flash Arena traz a dele desligada de fábrica)
         a.marcar("pecas")
         a.abrir_pela_lista()
         aberto = lambda: [nome for nome in ficha["plugins"] if not any(
@@ -1561,7 +1562,7 @@ def pecas(args) -> int:
             log("      " + linha[:220])
         (provas / "registro.txt").write_text(adb("logcat", "-d", "-v", "time", tempo=180), encoding="utf-8")
         inicio = next((x.strip() for x in a.candidatos("HOME").splitlines() if x.strip().startswith(a.pacote + "/")), "")
-        if any("desligada: " in x and re.search(r"Inicio", x) for x in registro()):
+        if oferecia:
             conferir(inicio, "depois do serial, a tela inicial do jogo volta a ser como ele traz")
         if liberou and religar(a, conferir, 35 if inicio and a.sdk < 29 else 0):
             agora = esperar(lambda: re.findall(r"LSSONDA quadros=(\d+) parado=(\w+)", "\n".join(
