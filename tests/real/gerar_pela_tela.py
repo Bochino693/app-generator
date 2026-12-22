@@ -89,6 +89,10 @@ def retrato(motivo: str):
     if registro.exists():
         for linha in registro.read_text(encoding="utf-8", errors="replace").splitlines()[-30:]:
             print("    log:", linha[:260], flush=True)
+    do_godot = sorted((RAIZ_DO_GERADOR / "logs").glob("godot-*.log"), key=lambda p: p.stat().st_mtime)
+    if do_godot:
+        for linha in do_godot[-1].read_text(encoding="utf-8", errors="replace").splitlines()[-25:]:
+            print("    godot:", linha[:260], flush=True)
 
 
 def esperar(condicao, limite, oque):

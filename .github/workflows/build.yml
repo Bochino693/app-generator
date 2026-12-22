@@ -27,6 +27,10 @@ on:
         description: "GERAR jogos de verdade pelo .exe, clicando na tela: todas | ids do catálogo separados por vírgula"
         required: false
         default: ""
+      gerar_video:
+        description: "Placa de vídeo na geração: sim (OpenGL por software) | nao (PC sem OpenGL)"
+        required: false
+        default: "sim"
       gerar_com:
         description: "Com qual .exe gerar: este (o que esta execução monta) | publicado | número de outra execução"
         required: false
@@ -36,7 +40,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: gerador-exe-${{ github.ref }}-${{ inputs.gerar_com }}
+  group: gerador-exe-${{ github.ref }}-${{ inputs.gerar_com }}-${{ inputs.gerar_video }}
   cancel-in-progress: true
 
 jobs:
@@ -502,3 +506,4 @@ jobs:
     with:
       exe: ${{ inputs.gerar_com == 'este' && github.run_id || inputs.gerar_com }}
       versoes: ${{ inputs.gerar != 'todas' && inputs.gerar || '' }}
+      video: ${{ inputs.gerar_video || 'sim' }}
