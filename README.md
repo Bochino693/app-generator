@@ -75,6 +75,20 @@ o andamento na tela:
 
 Da segunda vez em diante a montagem leva poucos minutos.
 
+Enquanto gera, a tela mostra o que está sendo feito naquele instante, os MB
+que já chegaram e há quanto tempo foi a última novidade. **Nada espera para
+sempre**: download que para de receber é refeito, e programa que trava (sem
+escrever nada e sem usar o processador por 6 minutos) é fechado, com o
+motivo na tela.
+
+> **Até a 2.1.8 o GERAR podia ficar “pensando” sem terminar.** Ele esperava,
+> calado, o download automático de outro jogo; convertia de novo todas as
+> imagens de um jogo grande na qualidade máxima (o Strike Kids passava de
+> meia hora, sem avanço na tela); e três jogos eram recusados pelo Godot por
+> causa do preset (Super Boxing, Swish Arena e Craque de Botão). Da 2.1.9 em
+> diante o jogo pedido passa na frente, a conversão mostra o avanço e só
+> refaz o que falta, e o preset é arrumado na hora de montar.
+
 > **Até a 2.1.5 este passo compilava o Godot inteiro no PC** — de 30
 > minutos a mais de 1 hora na primeira vez de cada motor, ~15 GB de disco e
 > a tela parada em “carregando”. Da 2.1.6 em diante o motor é compilado uma
@@ -216,6 +230,28 @@ o drive da placa). O que vai para a placa junto aparece em abas: o
 teste de bancada ficam na mesma página, recolhidos. É sempre o código do
 jogo que o Gerador baixou: quando o jogo muda no GitHub, o programa da
 placa que aparece aqui muda junto.
+
+### Peças Android dos jogos: Arduino pelo USB, câmera
+
+Alguns jogos trazem código Android próprio — é ele que fala com o Arduino
+pelo USB, usa a câmera ou liga o jogo junto com o aparelho. O Gerador acha
+essas peças no código do jogo e **põe tudo no APK sozinho**; não há nada
+para marcar. No fim, a conferência diz *“As peças Android do jogo estão no
+APK”*, e um APK que saísse sem alguma delas não é entregue.
+
+| Jogo | O que entra no APK |
+|---|---|
+| Super Boxing | Arduino pelo USB, câmera USB, ligar com o aparelho, tela cheia |
+| Swish Arena | Arduino pelo USB, tela cheia |
+| Slam Arena, Strike Kids, Dragon Bowling | as peças prontas que o jogo guarda em `android/modelo_android` |
+| Lazer Shot | câmera e a seta do mouse escondida |
+| Gol Flash Arena | Arduino pelo USB (addon do Godot 4) |
+
+Jogo novo que traga peças do mesmo jeito (plugin `.gdap` ligado no preset,
+addon do Godot 4 ligado no projeto ou `extras.zip`) entra sem precisar de
+versão nova do Gerador. As bibliotecas do Android que elas usam são
+baixadas uma vez por PC. (Até a 2.1.8 o APK saía sem essas peças: o jogo
+abria, mas não falava com o Arduino.)
 
 ### Modo quiosque: a TV Box abre direto no jogo
 
@@ -528,6 +564,10 @@ GitHub.
 | “O motor deste EXE/APK NÃO carrega a chave desta máquina” (arquivo `REPROVADO`) | O arquivo saiu com um motor compilado com outra chave. Gere de novo (o Gerador recompila o motor sozinho); se repetir, mande o log da pasta `logs` |
 | “Este jogo pede o modo quiosque… e falta neste PC para colocá-lo no APK” | Falta uma ferramenta do Android (Java 17, Android SDK ou a chave de assinatura). Abra **Este PC**, deixe o Gerador baixar o que falta e gere de novo. Nenhum serial foi criado |
 | “O jogo pede o MODO QUIOSQUE, mas ele NÃO está inteiro dentro do APK” (arquivo `REPROVADO`) | O passo do quiosque não ficou completo no APK. Gere de novo; se repetir, mande o log da pasta `logs` |
+| “Este jogo traz peças Android… e falta neste PC para colocá-las no APK” | Falta o Java 17 ou o Android SDK. Abra **Este PC**, deixe o Gerador baixar o que falta e gere de novo. Nenhum serial foi criado |
+| “Este jogo usa a biblioteca … do Android e não consegui baixá-la” | É a primeira vez deste jogo neste PC e a internet falhou. Confira a internet e gere de novo |
+| “As peças Android deste jogo NÃO estão inteiras dentro do APK” (arquivo `REPROVADO`) | O jogo abriria sem falar com o Arduino ou com a câmera. Gere de novo; se repetir, mande o log da pasta `logs` |
+| “…parou de responder (nenhum sinal de trabalho…) e foi fechado” | Um programa auxiliar travou e o Gerador o fechou em vez de esperar para sempre. Gere de novo; se repetir, mande o log da pasta `logs` |
 | Na TV Box, a tecla Home não leva ao jogo | O jogo ainda não foi escolhido como tela inicial (veja “Modo quiosque”), o QUIOSQUE está em NÃO nas configurações do jogo, ou a caixa é um Android TV “de fábrica”, que não deixa trocar a tela inicial |
 | Aviso de que o site está sem o token do GitHub | Configure `GERADOR_GITHUB_TOKEN` no site (veja acima) |
 | O Gerador fica muito tempo “carregando” ao gerar | Na 2.1.5 e anteriores a primeira montagem de cada motor compilava o Godot inteiro no PC (30 min a mais de 1 h, com trechos sem avanço na tela). Atualize para a 2.1.6 ou mais nova: ela baixa o motor pronto e mostra a barra do download. Se mesmo assim a tela disser que vai **compilar** o motor, é o plano B (o motor pronto não pôde ser baixado): confira a internet e tente de novo |
@@ -573,6 +613,11 @@ as cenas binárias compactadas do Godot 3 para procurar código embutido — o
   `AndroidManifest.xml` binário (lido e regravado em Python puro), o
   complemento `modelos/quiosque.dex` junto do código Java do motor (`d8`), o
   alinhamento e a assinatura de novo.
+- `nativos.py` — as peças Android dos jogos: acha, baixa as bibliotecas
+  (fixadas por sha256 em `modelos/bibliotecas.json`), junta só as classes
+  usadas (`d8`), o manifesto e os recursos (`arsc.py`) e põe no motor
+  daquela montagem.
+- `importar.py` — a conversão das imagens e sons do jogo (só o que falta).
 - `web/` — a tela (HTML/CSS/JS, com as fontes e imagens junto).
 - `janela.py` — mostra a tela numa janela própria (WebView2; se não houver,
   o Edge em modo aplicativo). A caixa de escolher pasta de reserva é a do
@@ -639,6 +684,22 @@ marca de app de TV). A entrada `cache: nao` compila do zero, sem
 o cache de compilação (demora bem mais).
 Use depois de mexer em `compilar.py`, `montar.py`, `verificar.py`,
 `motores.py` ou nos modelos da trava.
+
+**Os jogos de verdade, clicando em Gerar.** O `build.yml` com `gerar =
+todas` (ou os ids das versões) abre o `.exe` recém-montado num Windows limpo
+do GitHub, entra num site de teste e clica em **Gerar** para cada versão do
+catálogo, com o código real de cada jogo (`tests/real/gerar_pela_tela.py`).
+O log conta quanto cada etapa demorou. Use antes de publicar.
+
+**Peças Android num Android de verdade.** O alvo `pecas` do
+`validar-real.yml` monta os sete jogos que trazem peças, instala cada um em
+emuladores do Android 7.1 e 11, abre e confere no registro do Android que o
+Godot carregou cada peça e que o jogo ficou aberto. O emulador não tem
+Arduino nem câmera: a conversa com a placa só se prova no aparelho.
+
+**Godot 3.6.** O motor da linha 3.6 é o **3.6.3** (o mesmo dos roteiros de
+APK dos jogos). Os `extras.zip` guardados nos jogos foram feitos para ele: o
+Gerador confere os números dos recursos e recusa um feito para outro motor.
 
 **Motor pronto.** O Godot só abre o código criptografado de um jogo se o
 motor que vai dentro do APK/EXE carrega a mesma chave — e dentro do motor a

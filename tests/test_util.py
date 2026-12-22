@@ -15,7 +15,7 @@ from pathlib import Path
 from unittest import mock
 
 from lsgerador import util
-from lsgerador.util import Cancelado, ErroGerador, baixar, rodar
+from lsgerador.util import Cancelado, ErroGerador, baixar, eh_windows, rodar
 
 PY = sys.executable
 
@@ -76,6 +76,30 @@ class RodarTeste(unittest.TestCase):
                     "print('pronto')\n")
         rodar([PY, "-c", programa], saida=self.linhas.append)
         self.assertEqual(self.linhas, ["[=== ] 10% Baixando", "[=== ] 20% Baixando", "[=== ] 30% Baixando", "pronto"])
+
+    def test_programa_travado_e_parado_e_o_erro_diz(self):
+        # calado e sem usar o processador: travou (foi o que a tela mostrava como "carregando" sem fim)
+        inicio = time.monotonic()
+        with self.assertRaisesRegex(ErroGerador, "parou de responder"):
+            rodar([PY, "-c", "import time; time.sleep(60)"], parado=2)
+        self.assertLess(time.monotonic() - inicio, 20)
+
+    def test_programa_calado_que_trabalha_nao_e_parado(self):
+        # (gasta o processador sem escrever nada, como o Godot convertendo uma imagem grande)
+        programa = "import time\nf = time.monotonic() + 5\nwhile time.monotonic() < f: pass\nprint('fim')"
+        self.assertEqual(rodar([PY, "-c", programa], saida=self.linhas.append, parado=2.5), 0)
+        self.assertEqual(self.linhas, ["fim"])
+
+    def test_programa_calado_com_o_pulso_andando_nao_e_parado(self):
+        self.assertEqual(rodar([PY, "-c", "import time; time.sleep(5)"], pulso=lambda: True, parado=2), 0)
+
+    @unittest.skipUnless(eh_windows(), "caixa de aviso é do Windows")
+    def test_caixa_de_aviso_do_windows_e_fechada_e_o_texto_aparece(self):
+        programa = "import ctypes; ctypes.windll.user32.MessageBoxW(0, 'Sem OpenGL aqui', 'Aviso', 0)"
+        inicio = time.monotonic()
+        rodar([PY, "-c", programa], saida=self.linhas.append, timeout=60)
+        self.assertLess(time.monotonic() - inicio, 30)
+        self.assertTrue(any(x.startswith("ALERT:") and "Sem OpenGL aqui" in x for x in self.linhas), self.linhas)
 
     def test_a_entrada_chega_ao_programa(self):
         rodar([PY, "-c", "print(input().upper())"], saida=self.linhas.append, entrada="sim\n")

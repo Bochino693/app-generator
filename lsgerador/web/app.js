@@ -810,6 +810,7 @@ async function enviarPedido(p) {
   }
   maquinas.sujo = true;
   vista = "andamento";
+  temNovidade("");
   carregarEstado();
 }
 $("#btn-gerar").addEventListener("click", gerar);
@@ -855,17 +856,37 @@ function atualizarProgresso(t) {
   barra.classList.toggle("indefinida", !temTotal);
   $("i", barra).style.width = temTotal ? `${Math.min(100, Math.max(2, (t.feito / t.total) * 100)).toFixed(1)}%` : "";
   let etapa = t.etapa || "";
-  if (temTotal && /Baixando|Extraindo/.test(etapa)) etapa += ` — ${Math.round((t.feito / t.total) * 100)}%`;
-  else if (temTotal) etapa += ` — ${Math.round((t.feito / t.total) * 100)}%`;
+  if (temTotal) etapa += ` — ${Math.round((t.feito / t.total) * 100)}%`;
+  if (/Baixando/.test(etapa) && t.feito > 1e5) {
+    // sem o tamanho total (o GitHub não diz o de um jogo) os MB que já chegaram são o avanço
+    const mb = (n) => (n / 1048576).toLocaleString("pt-BR", { maximumFractionDigits: 1 });
+    etapa += temTotal ? ` (${mb(t.feito)} de ${mb(t.total)} MB)` : ` — ${mb(t.feito)} MB`;
+  }
   $("#and-etapa").textContent = etapa;
   if (/primeira vez|Compilando o motor|chave única/i.test(t.etapa || "")) demora = true;
   if (!["pc", "cripto"].includes(t.passo)) demora = false;
   $("#and-demora").hidden = !demora;
 }
 
+// A última notícia do trabalho: sem nada novo por um tempo, a tela diz há quanto tempo (nunca fica muda).
+const QUIETO = 20;
+let novidade = { texto: "", em: Date.now() };
+function pintarNovidade() {
+  const quieto = Math.floor((Date.now() - novidade.em) / 1000);
+  const linha = $("#and-vivo");
+  linha.classList.toggle("quieto", quieto >= QUIETO);
+  linha.textContent = quieto >= QUIETO
+    ? `Trabalhando — última novidade há ${tempoFmt(quieto)}. Se travar, o Gerador para e diz o motivo.`
+    : novidade.texto;
+}
+function temNovidade(texto) {
+  novidade = { texto: texto ?? novidade.texto, em: Date.now() };
+}
+
 setInterval(() => {
   const t = E?.tarefa;
   if (!t) return;
+  if (t.tipo === "gerar") pintarNovidade();
   const texto = tempoFmt(Date.now() / 1000 - t.inicio);
   if (t.tipo === "gerar") $("#and-tempo").textContent = texto;
 }, 500);
@@ -1674,11 +1695,16 @@ function ligarEventos() {
   const ouvir = (tipo, fazer) => fonte.addEventListener(tipo, (e) => { ultimoSinal = Date.now(); fazer(e); });
   ouvir("pulso", () => {});
   ouvir("estado", carregarEstado);
-  ouvir("log", (e) => novaLinhaDeLog(JSON.parse(e.data).t));
+  ouvir("log", (e) => {
+    const linha = JSON.parse(e.data).t;
+    novaLinhaDeLog(linha);
+    temNovidade(linha.replace(/^[\d:]+\s+/, "").trim());
+  });
   ouvir("progresso", (e) => {
     const d = JSON.parse(e.data);
     const t = E?.tarefa;
     if (!t) return;
+    temNovidade();
     Object.assign(t, { etapa: d.etapa, feito: d.feito, total: d.total, passo: d.passo ?? t.passo });
     if (t.tipo === "gerar") atualizarProgresso(t);
     if (!$("#doca").hidden) atualizarDoca(t);

@@ -392,6 +392,8 @@ body.fase-app #tela-app{display:flex;animation:surgir .45s var(--suavidade) both
 .andamento-linha{display:flex;justify-content:space-between;gap:1rem;margin-top:0.6875rem;font-size:0.8125rem;color:var(--suave);min-height:2.5rem}
 .andamento-linha>span:first-child{line-height:1.45}
 .tempo{font-family:var(--mono);font-weight:500;color:var(--texto);font-size:0.8125rem;flex:none}
+.andamento-vivo{margin:0.25rem 0 0;min-height:1.125rem;font-size:0.75rem;line-height:1.5;color:var(--apagado);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.andamento-vivo.quieto{white-space:normal;color:var(--amarelo)}
 .aviso-calmo{display:flex;gap:0.6875rem;align-items:flex-start;padding:0.75rem 0.875rem;border-radius:0.875rem;margin-top:0.5rem;font-size:0.7812rem;line-height:1.5;
   color:#bfe8ff;background:rgba(63,208,255,.08);border:1px solid rgba(63,208,255,.24);animation:entrar .4s var(--suavidade)}
 .aviso-calmo svg{width:1.0625rem;height:1.0625rem;margin-top:1px;color:var(--ciano)}
