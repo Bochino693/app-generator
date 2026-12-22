@@ -137,6 +137,17 @@ class TestCodigoJava(unittest.TestCase):
         for motor in ("3.6", "4.6.1"):
             self.assertIn(f'const RECADO := "user://{recado}"', trava.texto_da_trava(motor, "Jogo"))
 
+    def test_maquina_ja_ativada_que_recebe_apk_novo(self):
+        """Sem o recado e COM o comprovante, a peça espera a trava: desligar a tela inicial ali faria a TV Box
+        esquecer que o jogo é a tela inicial dela."""
+        comprovante = re.search(r'COMPROVANTE = "([\w.]+)"', self.fontes["Ligar"]).group(1)
+        for motor in ("3.6", "4.6.1"):
+            self.assertIn(f'const ARQUIVO := "user://{comprovante}"', trava.texto_da_trava(motor, "Jogo"))
+
+    def test_o_aviso_de_ligou_e_devolvido_na_hora_e_nao_esconde_pergunta(self):
+        self.assertNotIn("goAsync", self.fontes["Ligou"])
+        self.assertIn("if (!Ligar.aparece && !Ligar.pedindo)", self.fontes["Ligou"])
+
     def test_nada_aparece_por_cima_do_jogo(self):
         """Nenhum aviso, janela ou botão desenhado: só a página do Android, e o recado de texto em cima DELA."""
         tudo = "\n".join(self.fontes.values())

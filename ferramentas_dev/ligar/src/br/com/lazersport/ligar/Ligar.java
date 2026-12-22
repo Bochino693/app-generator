@@ -61,8 +61,17 @@ public class Ligar extends Application {
     /** Quantas vezes a página é aberta, no total, se o operador não permitir. */
     private static final int VEZES = 3;
 
+    /** O comprovante da trava: se existe, a máquina já foi ativada um dia. */
+    private static final String COMPROVANTE = "licenca.cfg";
+    /** Com o comprovante e sem o recado (o APK foi trocado por um novo), espera a trava decidir. */
+    private static final long TRAVA_DECIDE_MS = 20 * 1000;
+
     static volatile boolean telaCriada = false;
     static volatile boolean naFrente = false;
+    /** A tela do jogo aparece, mesmo com uma pergunta pequena do Android por cima dela. */
+    static volatile boolean aparece = false;
+    /** A página do "sobrepor" foi aberta por aqui: o jogo não volta para cima dela. */
+    static volatile boolean pedindo = false;
 
     private final Handler relogio = new Handler(Looper.getMainLooper());
     private Activity tela;
@@ -83,8 +92,8 @@ public class Ligar extends Application {
             desde = SystemClock.elapsedRealtime();
             if (liberado) {
                 abrirPortas();
-            } else {
-                fecharPortas();
+            } else if (!new File(getFilesDir(), COMPROVANTE).exists()) {
+                fecharPortas();     // (desligar a tela inicial de máquina já ativada faria a TV Box perguntar de novo qual usar)
             }
             registerActivityLifecycleCallbacks(new Telas());
         } catch (Throwable erro) {
@@ -130,11 +139,13 @@ public class Ligar extends Application {
 
         @Override
         public void onActivityStarted(Activity a) {
+            aparece = true;
         }
 
         @Override
         public void onActivityResumed(Activity a) {
             naFrente = true;
+            pedindo = false;
             tela = a;
             sossegadoDesde = SystemClock.elapsedRealtime();
             relogio.removeCallbacks(olhar);
@@ -149,6 +160,7 @@ public class Ligar extends Application {
 
         @Override
         public void onActivityStopped(Activity a) {
+            aparece = false;
         }
 
         @Override
@@ -184,6 +196,9 @@ public class Ligar extends Application {
         long agora = SystemClock.elapsedRealtime();
         if (!liberado) {
             if (!estaLiberado()) {
+                if (agora - desde < TRAVA_DECIDE_MS && new File(getFilesDir(), COMPROVANTE).exists()) {
+                    return true;
+                }
                 fecharPortas();     // há jogo que religa a tela inicial dele logo que abre (o quiosque dos Kids)
                 return true;
             }
@@ -233,6 +248,7 @@ public class Ligar extends Application {
         if (!abriu) {
             return;
         }
+        pedindo = true;
         p.edit().putInt("vezes", vezes + 1).apply();
         final String aviso = "Para o jogo abrir sozinho ao ligar: permita e aperte VOLTAR.";
         Toast.makeText(this, aviso, Toast.LENGTH_LONG).show();
