@@ -34,6 +34,7 @@ const ARQUIVO := "user://licenca.cfg"
 const TRAVA := "user://trava.cfg"
 const EMBUTIDO := "res://licenca_local.gd"
 const RECADO := "user://lazer_liberado"
+const SEM_NINGUEM := "user://lazer_sem_ninguem"
 
 # Quantos erros de serial até BLOQUEAR a máquina de vez.
 const MAX_ERROS := 5
@@ -271,7 +272,26 @@ func pedir_permissao(nome: String = "") -> bool:
 		if not _pedidos.has(nome):
 			_pedidos.append(nome)
 		return false
-	return OS.request_permissions() if nome == "" else OS.request_permission(nome)
+	var calar := _sem_ninguem()
+	if nome != "":
+		var inteiro := nome if "." in nome else "android.permission." + nome
+		calar = [inteiro] if calar.has(inteiro) else []
+	if calar.empty():
+		return OS.request_permissions() if nome == "" else OS.request_permission(nome)
+	for cada in calar:      # o mesmo que o jogo ouve quando alguém não permite
+		get_tree().call_deferred("emit_signal", "on_request_permissions_result", cada, false)
+	return false
+
+# O aparelho acabou de ligar e abriu o jogo sozinho: não há ninguém para responder, e a
+# pergunta ficaria por cima do jogo. A parte Android deixa escrito o que seria perguntado.
+# Aberto à mão, ou passado o começo, o pedido segue para o Android como sempre.
+func _sem_ninguem() -> Array:
+	var f := File.new()
+	if OS.get_ticks_msec() > 120000 or f.open(SEM_NINGUEM, File.READ) != OK:
+		return []
+	var nomes := Array(f.get_as_text().split("\n", false))
+	f.close()
+	return nomes
 
 func _fazer_pedidos() -> void:
 	var pedidos := _pedidos.duplicate()
@@ -293,6 +313,7 @@ func _avisar_o_android(ativado: bool) -> void:
 			f.close()
 	else:
 		var _e = Directory.new().remove(RECADO)
+		_e = Directory.new().remove(SEM_NINGUEM)     # (o serial vai ser digitado: há alguém aqui)
 
 func _mostrar_ativacao() -> void:
 	_avisar_o_android(false)

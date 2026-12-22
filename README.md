@@ -312,6 +312,10 @@ Pronto: da próxima vez que o aparelho ligar, o jogo abre direto.
 - O jogo precisa ter sido **aberto uma vez** depois de instalado: antes disso
   o Android não avisa o aplicativo que o aparelho ligou.
 - Nada aparece por cima do jogo: nenhum aviso, janela ou botão.
+- **Ligando sozinho, o jogo não pergunta nada.** Se a câmera ou as fotos foram
+  negadas, o Android não volta a perguntar a cada ligada. Para permitir depois,
+  abra o jogo à mão com o aparelho ligado há mais de 3 minutos, ou vá em
+  *Configurações → Apps → (o jogo) → Permissões*.
 - O Dragon Bowling, o Strike Kids e o Swish Arena se oferecem também como
   **tela inicial** do Android, e os dois primeiros têm a própria instalação
   guiada. Isso é do jogo e continua como o jogo faz, só que **depois do
@@ -908,8 +912,14 @@ inicial) enquanto a trava não libera, e pede o “Sobrepor” depois. Quem cont
 que liberou é a trava, com o arquivo `user://lazer_liberado`; ele é só um
 recado e não abre nada. Os pedidos do código do jogo
 (`OS.request_permission(s)`) são trocados na montagem por
-`Licenca.pedir_permissao()`, que espera o serial. Mexeu no Java, compile com o
-mesmo comando de cima e `--qual ligar`. A prova é o alvo `pecas` do
+`Licenca.pedir_permissao()`, que espera o serial. E, quando foi o próprio
+aparelho que abriu o jogo ao ligar, nada é perguntado: a `Ligar.java` deixa em
+`user://lazer_sem_ninguem` as permissões que o Android ainda perguntaria, e a
+trava responde “não” ao jogo no lugar dele. Sem isso, a câmera negada (ou só
+“algumas fotos” permitidas) era perguntada de novo a cada ligada, por cima do
+jogo, sem ninguém ali. Aberto à mão com o aparelho ligado há mais de 3
+minutos, o jogo volta a perguntar. Mexeu no Java, compile com o mesmo comando
+de cima e `--qual ligar`. A prova é o alvo `pecas` do
 `validar-real.yml` (os 13 jogos, no Android 7.1 e no 11) e os trabalhos “Abrir”
 do `gerar-de-verdade.yml` (o APK final, no 14): instalado sem permissão
 nenhuma, o robô vigia a tela do serial, responde ao que o Android perguntar

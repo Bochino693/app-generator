@@ -5,6 +5,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.util.Log;
 
 /**
@@ -30,6 +31,7 @@ public class Ligou extends BroadcastReceiver {
     @Override
     public void onReceive(Context c, Intent i) {
         final Context app = c.getApplicationContext();
+        Ligar.ligouEm = SystemClock.elapsedRealtime();
         Log.i(Ligar.MARCA, "o aparelho ligou (" + i.getAction() + ")");
         boolean doJogo = false;
         if (app instanceof Ligar) {

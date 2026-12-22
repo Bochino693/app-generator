@@ -180,6 +180,25 @@ class TestCodigoJava(unittest.TestCase):
         self.assertIn('Build.VERSION.SDK_INT >= 30\n                ? "Toque em " + getApplicationInfo().loadLabel(', corpo)
         self.assertIn("permita e aperte VOLTAR", ligar.CODIGO.read_bytes().decode("utf-8", "replace"))
 
+    def test_ligando_sozinho_nenhuma_permissao_e_perguntada(self):
+        """Negada, ou só com algumas fotos, a permissão era pedida de novo a cada ligada, por cima do jogo."""
+        fonte = self.fontes["Ligar"]
+        recado = re.search(r'SEM_NINGUEM = "(\w+)"', fonte).group(1)
+        for motor in ("3.6", "4.6.1"):
+            texto = trava.texto_da_trava(motor, "Jogo")
+            self.assertIn(f'const SEM_NINGUEM := "user://{recado}"', texto)
+            pedir = texto.split("func pedir_permissao(", 1)[1].split("\n\n", 1)[0]
+            self.assertLess(pedir.index("if not _liberado"), pedir.index("_sem_ninguem()"))
+            self.assertLess(pedir.index("_sem_ninguem()"), pedir.index("OS.request_permissions()"))
+            # na tela do serial há alguém na frente: o recado antigo não vale
+            self.assertIn("SEM_NINGUEM", texto.split("func _avisar_o_android(", 1)[1].split("\n\n", 1)[0])
+        avisa = fonte.split("private void avisarSeNaoHaNinguem()", 1)[1].split("\n    }\n", 1)[0]
+        self.assertIn("ligando && !estreia && estaLiberado() ? perguntariam()", avisa)
+        self.assertIn("recado.delete()", avisa)         # (aberto à mão, pergunta)
+        self.assertIn("telaCriada = true;\n            avisarSeNaoHaNinguem();", fonte)     # antes de o Godot começar
+        self.assertIn("Ligar.ligouEm = SystemClock.elapsedRealtime();", self.fontes["Ligou"])
+        self.assertIn(recado.encode(), ligar.CODIGO.read_bytes())
+
     def test_quem_diz_se_o_jogo_e_a_tela_inicial_e_o_android(self):
         """Do Android 11 em diante o app só enxerga a própria tela inicial: perguntando "qual abre?", ele achava
         que já era a escolhida e nunca pedia o "Sobrepor" (os jogos com quiosque não abriam ao ligar)."""

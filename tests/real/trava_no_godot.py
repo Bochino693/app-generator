@@ -14,7 +14,8 @@ Tela limpa: depois do serial, e em toda abertura seguinte, na tela só fica o qu
 trava, nem um aviso, nem um número: quem confere são as cores da própria tela.
 
 Permissões: o jogo pede a câmera assim que abre, como o Lazer Shot. O pedido só pode chegar ao Android depois
-do serial; na máquina já ativada ele passa direto.
+do serial; na máquina já ativada ele passa direto. E, com o recado de "ligou sozinho" da peça Android, o que
+ainda seria perguntado não chega ao Android: o jogo ouve um "não" e segue.
 """
 from __future__ import annotations
 
@@ -65,6 +66,7 @@ ROBO = '''extends Node
 var trava
 var jogo
 func _ready():
+	@OUVIR@
 	call_deferred("andar")
 func dizer(certo, frase):
 	print("LSTRAVA ", "OK " if certo else "FALHOU ", frase)
@@ -123,6 +125,29 @@ func reabrir():
 	dizer(piscou == 0 and not get_tree().paused, "aberto de novo, a ativação não aparece nem por um instante")
 	tela_limpa("aberto de novo,")
 	dizer(trava._liberado and str(trava._pedidos) == "[]", "aberto de novo, a permissão que o jogo pede não espera nada")
+	dizer(trava._sem_ninguem().size() == 0, "aberto de novo, a permissão que o jogo pede vai para o Android")
+	print("LSTRAVA FIM")
+	get_tree().quit()
+var ouvidas = []
+func ouvir(permissao, dada):
+	ouvidas.append(str(permissao) + "=" + str(dada))
+func ligou_sozinho():
+	# o recado que a parte Android deixa quando o aparelho liga: duas permissões ainda seriam perguntadas
+	@ESPERA@(0.5)
+	dizer(trava._liberado and not get_tree().paused, "ligou sozinho e foi direto para o jogo")
+	var dito = ""
+	for cada in ouvidas:
+		dito += cada.to_lower() + " "
+	dizer(dito == "android.permission.camera=false android.permission.camera=false android.permission.read_media_images=false ", "ligou sozinho: nada é perguntado, e o jogo ouve um não: " + str(ouvidas))
+	ouvidas.clear()
+	dizer(not trava.pedir_permissao("android.permission.CAMERA") and not trava.pedir_permissao("READ_MEDIA_IMAGES"), "ligou sozinho: com o nome inteiro ou curto")
+	@ESPERA@(0.2)
+	dizer(ouvidas.size() == 2, "ligou sozinho: uma resposta por pedido: " + str(ouvidas))
+	ouvidas.clear()
+	var _n = trava.pedir_permissao("RECORD_AUDIO")
+	@ESPERA@(0.2)
+	dizer(ouvidas.size() == 0, "ligou sozinho: a que não seria perguntada passa direto")
+	tela_limpa("ligou sozinho,")
 	print("LSTRAVA FIM")
 	get_tree().quit()
 func andar():
@@ -130,6 +155,9 @@ func andar():
 	jogo = get_node("/root/Jogo")
 	if OS.get_environment("LSVEZ") == "2":
 		reabrir()
+		return
+	if OS.get_environment("LSVEZ") == "3":
+		ligou_sozinho()
 		return
 	@ESPERA@(1.0)
 	var parado = jogo.quadros
@@ -194,6 +222,8 @@ def provar(godot: str, motor: str, giro: bool, fotos: Path | None) -> list:
     g3 = motor.startswith("3.")
     trocas = {"@GIRO@": "true" if giro else "false", "@CODIGO@": "scancode" if g3 else "keycode", "@SERIAL@": SERIAL,
               "@ORD@": "ord(letra)" if g3 else "letra.unicode_at(0)",
+              "@OUVIR@": ('get_tree().connect("on_request_permissions_result", self, "ouvir")' if g3 else
+                          "get_tree().on_request_permissions_result.connect(ouvir)"),
               "@TAMANHO@": "0" if g3 else 'trava._linha.get_theme_font_size("font_size")'}
     rotulo = f"godot{motor[0]}-{'girado' if giro else 'deitado'}"
     if fotos and g3:
@@ -243,7 +273,11 @@ def provar(godot: str, motor: str, giro: bool, fotos: Path | None) -> list:
         if not os.environ.get("DISPLAY") and sys.platform.startswith("linux"):
             comando = ["xvfb-run", "-a", "-s", "-screen 0 1280x720x24", *comando]
         linhas = []
-        for vez in ("1", "2"):      # na 2ª a máquina já está ativada
+        for vez in ("1", "2", "3"):     # na 2ª a máquina já está ativada; na 3ª o aparelho acabou de ligar
+            if vez == "3":
+                [guardado] = p.rglob("licenca.cfg")     # (a pasta do jogo, onde a peça Android escreve)
+                (guardado.parent / "lazer_sem_ninguem").write_text(
+                    "android.permission.CAMERA\nandroid.permission.READ_MEDIA_IMAGES\n", encoding="utf-8")
             saida = subprocess.run(comando, capture_output=True, timeout=50, stdin=subprocess.DEVNULL,
                                    env={**os.environ, "HOME": pasta, "XDG_DATA_HOME": pasta + "/dados", "LSVEZ": vez})
             linhas += (saida.stdout + saida.stderr).decode("utf-8", "replace").splitlines()
@@ -251,7 +285,7 @@ def provar(godot: str, motor: str, giro: bool, fotos: Path | None) -> list:
     for linha in ditas:
         print(f"   {rotulo}: {linha[8:]}")
     ruins = [linha for linha in ditas if " FALHOU " in linha]
-    if ditas.count("LSTRAVA FIM") != 2:
+    if ditas.count("LSTRAVA FIM") != 3:
         ruins.append("o roteiro não chegou ao fim")
         print("\n".join(linhas[-25:]))
     ruins += [linha for linha in linhas if "SCRIPT ERROR" in linha]

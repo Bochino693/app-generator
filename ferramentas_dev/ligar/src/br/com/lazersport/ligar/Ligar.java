@@ -7,10 +7,12 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.content.pm.PermissionInfo;
 import android.content.pm.ResolveInfo;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -19,6 +21,7 @@ import android.util.Log;
 import android.widget.Toast;
 
 import java.io.File;
+import java.io.FileOutputStream;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -39,6 +42,12 @@ import java.util.List;
  * 2. DEPOIS DO ATIVADOR: enquanto o serial não foi digitado, as portas do jogo
  *    por onde o Android faz perguntas (usar o Arduino que está no USB, ser a
  *    tela inicial) ficam desligadas, e voltam a ser como eram na ativação.
+ *
+ * 3. LIGANDO SOZINHO, NENHUMA PERGUNTA: há jogo que pede a câmera ou as fotos toda
+ *    vez que abre. Se o operador negou, fechou a pergunta ou permitiu só algumas
+ *    fotos, o Android perguntava de novo a cada ligada, por cima do jogo, sem
+ *    ninguém ali para responder. Nessa abertura a peça deixa um recado para a trava
+ *    (SEM_NINGUEM), e ela não passa o pedido adiante. Aberto à mão, pergunta.
  *
  * A tela inicial que o jogo traz volta SEMPRE a ser como era: no Dragon Bowling e
  * no Strike Kids, desligada quer dizer "o operador devolveu a TV", e aí nem o
@@ -61,6 +70,8 @@ public class Ligar extends Application {
     /** No manifesto: "sim" se o jogo traz o próprio aviso de "ligou". */
     private static final String JOGO_ABRE = "br.com.lazersport.ligar.JOGO_ABRE";
     private static final String GUARDADO = "lazer_ligar";
+    /** Recado para a trava: as permissões que fariam o Android perguntar, numa abertura sem ninguém na frente. */
+    private static final String SEM_NINGUEM = "lazer_sem_ninguem";
     private static final String USB = "android.hardware.usb.action.USB_DEVICE_ATTACHED";
 
     private static final long OLHAR_MS = 1000;
@@ -85,6 +96,8 @@ public class Ligar extends Application {
     static volatile boolean aparece = false;
     /** A página do "sobrepor" foi aberta por aqui: o jogo não volta para cima dela. */
     static volatile boolean pedindo = false;
+    /** Quando chegou o aviso de "ligou" (0: não chegou neste processo). */
+    static volatile long ligouEm = 0;
 
     private final Handler relogio = new Handler(Looper.getMainLooper());
     private Activity tela;
@@ -93,6 +106,8 @@ public class Ligar extends Application {
     private boolean pedido = false;
     /** O serial foi digitado nesta abertura: o operador está na frente da máquina. */
     private boolean ativadoAgora = false;
+    /** APK sem a trava, aberto pela primeira vez: quem instalou está na frente da máquina. */
+    private boolean estreia = false;
     private long desde;
     private long sossegadoDesde;
 
@@ -105,6 +120,11 @@ public class Ligar extends Application {
             }
             liberado = estaLiberado();
             desde = SystemClock.elapsedRealtime();
+            SharedPreferences p = getSharedPreferences(GUARDADO, MODE_PRIVATE);
+            estreia = "sim".equals(noManifesto(SEM_TRAVA)) && !p.getBoolean("aberto", false);
+            if (estreia) {
+                p.edit().putBoolean("aberto", true).apply();
+            }
             if (liberado) {
                 abrirPortas();
             } else if (!new File(getFilesDir(), COMPROVANTE).exists()) {
@@ -150,6 +170,7 @@ public class Ligar extends Application {
         @Override
         public void onActivityCreated(Activity a, Bundle b) {
             telaCriada = true;
+            avisarSeNaoHaNinguem();     // (antes de o Godot começar: a trava lê quando o jogo pede a permissão)
         }
 
         @Override
@@ -260,6 +281,55 @@ public class Ligar extends Application {
     private boolean temAlguemNaFrente() {
         return ativadoAgora || SystemClock.elapsedRealtime() > ACABOU_DE_LIGAR_MS
                 || getSharedPreferences(GUARDADO, MODE_PRIVATE).getInt("vezes", 0) == 0;
+    }
+
+    // ------------------------------------------------------------ as permissões que o jogo pede ao abrir
+    private void avisarSeNaoHaNinguem() {
+        try {
+            long agora = SystemClock.elapsedRealtime();
+            boolean ligando = agora < ACABOU_DE_LIGAR_MS || (ligouEm > 0 && agora - ligouEm < ACABOU_DE_LIGAR_MS);
+            // (com a trava, liberado na hora de abrir = ativado numa abertura anterior)
+            String perguntas = ligando && !estreia && estaLiberado() ? perguntariam() : "";
+            File recado = new File(getFilesDir(), SEM_NINGUEM);
+            if (perguntas.isEmpty()) {
+                recado.delete();
+                return;
+            }
+            FileOutputStream f = new FileOutputStream(recado);
+            f.write(perguntas.getBytes("UTF-8"));
+            f.close();
+            Log.i(MARCA, "ligando sozinho, nao pergunta: " + perguntas.trim().replace('\n', ' '));
+        } catch (Throwable erro) {
+            Log.w(MARCA, "sem ninguem", erro);
+        }
+    }
+
+    /** As permissões deste jogo que o Android ainda perguntaria, uma por linha. */
+    private String perguntariam() throws PackageManager.NameNotFoundException {
+        StringBuilder r = new StringBuilder();
+        PackageManager pm = getPackageManager();
+        String[] todas = pm.getPackageInfo(getPackageName(), PackageManager.GET_PERMISSIONS).requestedPermissions;
+        for (String nome : todas == null || Build.VERSION.SDK_INT < 23 ? new String[0] : todas) {
+            boolean pergunta;
+            if ("android.permission.MANAGE_EXTERNAL_STORAGE".equals(nome)) {    // (o Godot abre uma página para esta)
+                pergunta = Build.VERSION.SDK_INT >= 30 && !Environment.isExternalStorageManager();
+            } else {
+                pergunta = checkSelfPermission(nome) != PackageManager.PERMISSION_GRANTED && perigosa(pm, nome);
+            }
+            if (pergunta) {
+                r.append(nome).append('\n');
+            }
+        }
+        return r.toString();
+    }
+
+    private static boolean perigosa(PackageManager pm, String nome) {
+        try {
+            return (pm.getPermissionInfo(nome, 0).protectionLevel & PermissionInfo.PROTECTION_MASK_BASE)
+                    == PermissionInfo.PROTECTION_DANGEROUS;
+        } catch (Throwable erro) {
+            return false;       // (permissão que este Android não conhece: ele não pergunta)
+        }
     }
 
     private void pedirSobrepor(Activity a) {

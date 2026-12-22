@@ -1287,9 +1287,12 @@ def sobrepor_dado(a: "Aparelho") -> bool:
 def permitir_na_pagina(a: "Aparelho") -> bool:
     """Na página "Sobrepor a outros apps", faz o que o operador faz: acha o jogo na lista (do Android 11 em diante ela
     abre na lista), toca nele e liga a chave. Responde se o Android passou a permitir."""
-    palavras = lambda texto: set(re.findall(r"\w+", re.sub(r"\(.*?\)|\u2014.*", "", html.unescape(texto)).lower()))
-    do_jogo, vistos = palavras(a.titulo), []
-    for _ in range(12):
+    palavras = lambda texto: set(re.findall(r"\w+", html.unescape(texto).lower()))
+    # (o nome no aparelho pode ser o que está entre parênteses: "Gol Flash Arena (Olho no Lance)")
+    nomes = [n for n in map(palavras, re.split(r"[()]", a.titulo.split("\u2014")[0])) if n]
+    parece = lambda texto: any(len(palavras(texto) & n) * 2 > len(palavras(texto) | n) for n in nomes)
+    vistos, tocou = [], False
+    for _ in range(14):
         sh("uiautomator", "dump", "/sdcard/lsprova.xml", tempo=40)
         nos = []
         for no in re.findall(r"<node [^>]*>", sh("cat", "/sdcard/lsprova.xml")):
@@ -1306,9 +1309,10 @@ def permitir_na_pagina(a: "Aparelho") -> bool:
         textos = [(re.search(r'\btext="([^"]+)"', no), c) for no, c in nos]
         textos = [(html.unescape(m.group(1)), c) for m, c in textos if m]
         vistos += [x for x, _ in textos if x not in vistos]
-        achado = next((c for x, c in textos if palavras(x) and do_jogo and
-                       len(palavras(x) & do_jogo) * 2 > len(palavras(x) | do_jogo)), None)
-        if achado:
+        achado = next((c for x, c in textos if parece(x)), None)
+        # (na página do jogo o nome dele está no alto e, com a tela deitada, a chave fica mais embaixo: aí é rolar)
+        tocou = bool(achado) and not tocou
+        if tocou:
             a.tocar(meio(achado))
             time.sleep(3)
         elif nos:
@@ -1321,10 +1325,12 @@ def permitir_na_pagina(a: "Aparelho") -> bool:
     return False
 
 
-def responder_perguntas(a: "Aparelho", conferir, segundos: int = 110) -> None:
+def responder_perguntas(a: "Aparelho", conferir, segundos: int = 110, negar: bool = False) -> int:
     """Liberado o jogo, faz o papel do operador: permite o que o Android perguntar. Do Android 10 em diante uma
-    das perguntas tem que ser o "Sobrepor a outros apps": sem ele o jogo não abre sozinho ao ligar."""
-    vistas, sobrepor, fim, parado = [], False, time.monotonic() + segundos, time.monotonic()
+    das perguntas tem que ser o "Sobrepor a outros apps": sem ele o jogo não abre sozinho ao ligar.
+
+    Com `negar`, o operador é outro: não permite a câmera nem as fotos (o "Sobrepor", sim). Responde quantas negou."""
+    negadas, vistas, sobrepor, fim, parado = 0, [], False, time.monotonic() + segundos, time.monotonic()
     while time.monotonic() < fim:
         frente = a.na_frente()      # (uma leitura só: a página pode abrir entre uma leitura e outra)
         if not frente or frente.startswith(f"{a.pacote}/"):
@@ -1354,16 +1360,21 @@ def responder_perguntas(a: "Aparelho", conferir, segundos: int = 110) -> None:
                     break
         else:
             sh("uiautomator", "dump", "/sdcard/lsprova.xml", tempo=40)
-            achados = re.findall(r'resource-id="[^"]*:id/(permission_allow\w*)"[^>]*?bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"',
+            quero = "deny" if negar else "allow"
+            achados = re.findall(rf'resource-id="[^"]*:id/(permission_{quero}\w*)"[^>]*?bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"',
                                  sh("cat", "/sdcard/lsprova.xml"))
             achados.sort(key=lambda x: "one_time" in x[0] or "selected" in x[0])
             if achados:
                 nome, *onde = achados[0]
                 x1, y1, x2, y2 = map(int, onde)
-                log(f"      permito ({nome})")
+                log(f"      {'não ' if negar else ''}permito ({nome})")
                 a.tocar(((x1 + x2) // 2, (y1 + y2) // 2))
             else:
                 a.tecla("BACK")
+            if negar and "GrantPermissions" in frente:
+                negadas += 1
+                if not achados:
+                    log("      fechei a pergunta sem responder")
         time.sleep(2.5)
         parado = time.monotonic()
     log("   depois do serial o Android perguntou: " + (", ".join(vistas) or "nada"))
@@ -1371,6 +1382,18 @@ def responder_perguntas(a: "Aparelho", conferir, segundos: int = 110) -> None:
         conferir(sobrepor, "depois do serial, o Android pede o “Sobrepor a outros apps” (é o que deixa abrir ao ligar)")
         conferir(sobrepor_dado(a), "…e a permissão fica dada")
     conferir(esperar(a.jogo_na_frente, 20, 2), "respondidas as perguntas, o jogo está na frente", a.na_frente())
+    return negadas
+
+
+def pergunta_de_novo_a_mao(a: "Aparelho", conferir) -> None:
+    """O que o operador negou não volta quando o aparelho liga; volta quando alguém abre o jogo à mão."""
+    ligado = lambda: float((sh("cat", "/proc/uptime").split() or ["0"])[0])
+    while 0 < ligado() < 190:       # (a peça considera "acabou de ligar" os primeiros 3 minutos)
+        time.sleep(5)
+    a.fechar_a_forca()
+    a.abrir_pela_lista()
+    conferir(esperar(lambda: "GrantPermissions" in a.na_frente(), 60, 1),
+             "aberto à mão, o Android volta a perguntar o que foi negado", a.na_frente())
 
 
 def desligar_e_ligar(a: "Aparelho") -> bool:
@@ -1418,6 +1441,9 @@ def religar(a: "Aparelho", conferir, tolera: int = 0) -> bool:
                          f"coberto por {coberto:.0f} s: {', '.join(por_cima)}; agora na frente: {a.na_frente()}")
         if por_cima:
             log(f"   ficou coberto por {coberto:.0f} s no total")
+        conferir(not any("GrantPermissions" in x for x in por_cima), "…sem nenhuma pergunta de permissão por cima do jogo")
+        for linha in [x for x in adb("logcat", "-d", "-s", "LazerLigar", tempo=120).splitlines() if "nao pergunta" in x][-2:]:
+            log("      : " + linha[-160:])
     log("   sobrepor a outros apps: " + (" ".join(sh("appops", "get", a.pacote, "SYSTEM_ALERT_WINDOW").split())[:160] or "?"))
     if not abriu:
         for linha in [x for x in adb("logcat", "-d", "-v", "time", tempo=180).splitlines() if re.search(
@@ -1550,10 +1576,12 @@ def finais(args) -> int:
                         ver_o_jogo(20, "ligando o aparelho")
         else:
             esperar(lambda: (lambda f: f is not None and a.jogo_na_frente() and tela_da_trava.cores(f) > 20)(tela()), 240, 3)
-            responder_perguntas(a, conferir)
+            negadas = responder_perguntas(a, conferir, negar=True)
             ver_o_jogo(45, "sem serial")
             if religar(a, conferir):
                 ver_o_jogo(20, "ligando o aparelho")
+                if negadas:
+                    pergunta_de_novo_a_mao(a, conferir)
         a.mostrar_quedas("no fim")
         (provas / f"{arquivo.stem}-registro.txt").write_text(adb("logcat", "-d", "-v", "time", tempo=180), encoding="utf-8")
         adb("uninstall", pacote)
