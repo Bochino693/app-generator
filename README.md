@@ -295,6 +295,11 @@ Pronto: da próxima vez que o aparelho ligar, o jogo abre direto.
 - O jogo precisa ter sido **aberto uma vez** depois de instalado: antes disso
   o Android não avisa o aplicativo que o aparelho ligou.
 - Nada aparece por cima do jogo: nenhum aviso, janela ou botão.
+- O Dragon Bowling, o Strike Kids e o Swish Arena se ofereciam também como
+  **tela inicial** do Android, para abrir ao ligar. Não precisam mais, e a
+  oferta sai: por causa dela o Dragon Bowling abria uma página do Android por
+  cima dele mesmo, 20 segundos depois de ligar. Máquina que já escolheu o jogo
+  como tela inicial continua como está, e o quiosque dos Kids também.
 - APK gerado **sem a trava** também abre sozinho; nele as perguntas vêm logo
   que o jogo abre.
 - Caixa com um gerenciador de inicialização próprio pode ter a sua lista de

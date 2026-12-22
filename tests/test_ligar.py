@@ -144,6 +144,17 @@ class TestCodigoJava(unittest.TestCase):
         for motor in ("3.6", "4.6.1"):
             self.assertIn(f'const ARQUIVO := "user://{comprovante}"', trava.texto_da_trava(motor, "Jogo"))
 
+    def test_o_jogo_nao_pede_mais_para_ser_a_tela_inicial(self):
+        """O Dragon Bowling, 20 s depois de ligar, abria a página "tela inicial" do Android por cima de si mesmo. A
+        oferta de fábrica não volta; a que o operador ligou (quiosque dos Kids) ou já escolheu fica."""
+        fonte = self.fontes["Ligar"]
+        self.assertEqual(fonte.count("abrirPortas();\n"), fonte.count("tirarOferta();\n"))     # (sempre juntas)
+        oferta = fonte.split("private void tirarOferta()", 1)[1].split("\n    }\n", 1)[0]
+        self.assertIn("getPackageName().equals(atual.activityInfo.packageName)", oferta)
+        self.assertIn("== PackageManager.COMPONENT_ENABLED_STATE_DEFAULT", oferta)
+        volta = fonte.split("private void abrirPortas()", 1)[1].split("\n    }\n", 1)[0]
+        self.assertIn("era != PackageManager.COMPONENT_ENABLED_STATE_DEFAULT || !achar(pm, casa()).contains(c)", volta)
+
     def test_o_aviso_de_ligou_e_devolvido_na_hora_e_nao_esconde_pergunta(self):
         self.assertNotIn("goAsync", self.fontes["Ligou"])
         self.assertIn("if (!Ligar.aparece && !Ligar.pedindo)", self.fontes["Ligou"])

@@ -38,6 +38,13 @@ import java.util.List;
  *    por onde o Android faz perguntas (usar o Arduino que está no USB, ser a
  *    tela inicial) ficam desligadas, e voltam a ser como eram na ativação.
  *
+ * SÓ NÃO VOLTA a oferta de fábrica de ser a tela inicial (Dragon Bowling, Strike
+ * Kids, Swish Arena). Ela servia para o jogo abrir ao ligar, o que agora é desta
+ * peça; e, com ela, o jogo abria a página "tela inicial" do Android por cima de
+ * si mesmo 20 s depois de ligar, sem ninguém na frente da máquina. Fica como está
+ * se o jogo já foi escolhido como tela inicial, ou se foi o operador que a ligou
+ * nas configurações do jogo (o quiosque dos Kids).
+ *
  * Quem diz que o jogo está liberado é a trava: ela grava o arquivo LIBERADO na
  * pasta do jogo. Esse arquivo não abre nada: sem o serial a trava continua lá.
  * APK gerado sem a trava traz isso escrito no manifesto.
@@ -92,6 +99,7 @@ public class Ligar extends Application {
             desde = SystemClock.elapsedRealtime();
             if (liberado) {
                 abrirPortas();
+                tirarOferta();
             } else if (!new File(getFilesDir(), COMPROVANTE).exists()) {
                 fecharPortas();     // (desligar a tela inicial de máquina já ativada faria a TV Box perguntar de novo qual usar)
             }
@@ -207,6 +215,7 @@ public class Ligar extends Application {
             sossegadoDesde = agora;
             Log.i(MARCA, "ativado: as perguntas do Android estao liberadas");
             abrirPortas();
+            tirarOferta();
         }
         if (!estaLiberado()) {      // (a trava não aceitou a ativação guardada: voltou a pedir o serial)
             liberado = false;
@@ -279,10 +288,9 @@ public class Ligar extends Application {
             return asPortas;
         }
         PackageManager pm = getPackageManager();
-        Intent casa = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME);
         List<ComponentName> doJogo = achar(pm, new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER));
         doJogo.addAll(achar(pm, new Intent(Intent.ACTION_MAIN).addCategory("android.intent.category.LEANBACK_LAUNCHER")));
-        List<ComponentName> todas = achar(pm, casa);
+        List<ComponentName> todas = achar(pm, casa());
         todas.addAll(achar(pm, new Intent(USB)));
         List<ComponentName> r = new ArrayList<ComponentName>();
         for (ComponentName c : todas) {
@@ -292,6 +300,10 @@ public class Ligar extends Application {
         }
         asPortas = r;
         return r;
+    }
+
+    private static Intent casa() {
+        return new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME);
     }
 
     private List<ComponentName> achar(PackageManager pm, Intent i) {
@@ -334,14 +346,37 @@ public class Ligar extends Application {
                 continue;
             }
             String classe = chave.substring(6);
+            ComponentName c = new ComponentName(getPackageName(), classe);
+            int era = p.getInt(chave, 0);
             try {
-                pm.setComponentEnabledSetting(new ComponentName(getPackageName(), classe), p.getInt(chave, 0),
-                        PackageManager.DONT_KILL_APP);
-                Log.i(MARCA, "de volta: " + classe);
+                if (era != PackageManager.COMPONENT_ENABLED_STATE_DEFAULT || !achar(pm, casa()).contains(c)) {
+                    pm.setComponentEnabledSetting(c, era, PackageManager.DONT_KILL_APP);
+                    Log.i(MARCA, "de volta: " + classe);
+                }
             } catch (Throwable erro) {
                 Log.w(MARCA, "abrir " + classe, erro);     // (a versão nova do jogo pode não ter mais essa tela)
             }
             p.edit().remove(chave).apply();
+        }
+    }
+
+    /** Desliga a oferta de fábrica de ser a tela inicial (a que ninguém ligou nem escolheu). */
+    private void tirarOferta() {
+        try {
+            PackageManager pm = getPackageManager();
+            ResolveInfo atual = pm.resolveActivity(casa(), PackageManager.MATCH_DEFAULT_ONLY);
+            if (atual != null && atual.activityInfo != null && getPackageName().equals(atual.activityInfo.packageName)) {
+                return;     // o jogo já é a tela inicial desta TV Box
+            }
+            List<ComponentName> daCasa = achar(pm, casa());
+            for (ComponentName c : portas()) {
+                if (daCasa.contains(c) && pm.getComponentEnabledSetting(c) == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT) {
+                    pm.setComponentEnabledSetting(c, PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP);
+                    Log.i(MARCA, "nao se oferece como tela inicial: " + c.getClassName());
+                }
+            }
+        } catch (Throwable erro) {
+            Log.w(MARCA, "oferta", erro);
         }
     }
 
