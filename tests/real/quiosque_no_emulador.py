@@ -32,6 +32,7 @@ Uso:
   python tests/real/quiosque_no_emulador.py montar --raiz DIR --godot GODOT --modelo android_release.apk --saida DIR
   python tests/real/quiosque_no_emulador.py provar --pasta DIR_DOS_APKS --saida DIR_DAS_PROVAS
   python tests/real/quiosque_no_emulador.py criptografados --pasta DIR_DOS_APKS --saida DIR_DAS_PROVAS
+  python tests/real/quiosque_no_emulador.py finais --pasta DIR_DOS_APKS_DO_EXE --saida DIR_DAS_PROVAS
 """
 from __future__ import annotations
 
@@ -679,6 +680,31 @@ def provar_um(apk: Path, pacote: str, provas: Path, rotulo: str, titulo: str = "
     sem_queda("reaberto pela tecla Home")   # (religar apaga o registro do Android: confere antes)
     mostrar_rastro("passo7", 16)
 
+    log("7b. O Android fecha a tela do jogo no meio da abertura (ao ligar o aparelho isso acontece sozinho)")
+    # (mudar o tamanho da letra do Android obriga a tela a ser fechada e aberta de novo, na hora que se quiser)
+    for espera, letra in ((0.3, "1.1"), (1.5, "1.0"), (4.0, "1.1")):
+        a.fechar_a_forca()
+        a.marcar(f"passo7b-{espera}")
+        sh("am", "start", "-n", f"{pacote}/{TELA_DO_JOGO}")
+        esperar(a.pid, 20, 0.2)
+        time.sleep(espera)
+        sh("settings", "put", "system", "font_scale", letra)
+        time.sleep(6)
+        if not a.jogo_na_frente():
+            a.tecla("HOME")
+        esperar(lambda: a.jogo_na_frente() and a.pid(), 60, 3)
+        time.sleep(24)      # (20 s aberto zeram a conta da saída de emergência)
+        limpo = any("saindo sem desmontar o motor" in linha for linha in desde_a_marca(f"passo7b-{espera}"))
+        log(f"   {espera} s depois de abrir: " + ("a tela foi fechada e o jogo saiu limpo" if limpo
+                                                 else "a tela não chegou a ser fechada"))
+        conferir(a.jogo_na_frente() and a.pid(), f"fechado {espera} s depois de abrir, o jogo volta sozinho",
+                 f"na frente: {a.na_frente()}")
+        sem_queda(f"fechado {espera} s depois de abrir")
+        conferir("kids.Inicio" in a.tela_inicial_escolhida(), "…e o Android continua com o jogo como tela inicial",
+                 a.tela_inicial_escolhida())
+    sh("settings", "put", "system", "font_scale", "1.0")
+    time.sleep(8)
+
     log("8. RELIGAR O APARELHO")
     adb("reboot")
     time.sleep(15)
@@ -1087,6 +1113,116 @@ def criptografados(args) -> int:
     return 1 if falhou else 0
 
 
+def digitar_o_serial(a: "Aparelho", serial: str, livre) -> bool:
+    """Digita o serial na tela de ativação, como o operador, até `livre()` dizer que o jogo foi liberado."""
+    for vez in range(3):
+        if not a.jogo_na_frente():      # (há jogo que abre uma tela do Android por cima, na primeira vez)
+            log("   por cima do jogo: " + a.na_frente() + " (volto para o jogo)")
+            a.tecla("BACK")
+            time.sleep(4)
+            if not a.jogo_na_frente():
+                a.abrir_pela_lista()
+                time.sleep(6)
+        if vez == 0:
+            sh("input", "text", serial)
+            time.sleep(2)
+            log("   serial digitado; foto: " + a.foto("digitado"))
+        a.tecla("ENTER")
+        if esperar(livre, 8):
+            return True
+        # com o teclado na tela (Android 7.1) o Enter do robô não chega ao jogo: toca no ✓ dele, como o operador
+        largura, altura = tela_agora()
+        log(f"   tocando no ✓ do teclado ({largura}x{altura})")
+        sh("input", "tap", int(largura * 0.95), int(altura * 0.95))
+        if esperar(livre, 12):
+            return True
+        log(f"   o serial não entrou ({vez + 1}ª vez): na frente {a.na_frente()}; foto: {a.foto(f'serial{vez}')}")
+    return False
+
+
+# ====================================================================== o arquivo FINAL, o que vai para a máquina
+def finais(args) -> int:
+    """Os APKs que o .exe do Gerador montou (criptografados, com o motor ARM), sem mexer em nada neles.
+
+    Com a trava: a ativação aparece, o serial é digitado, o jogo começa e, aberto de novo, não pede mais nada.
+    Sem a trava: a ativação não aparece em momento nenhum. Quem diz o que está na tela é a foto dela."""
+    from lsgerador.axml import Axml
+    from PIL import Image
+    import tela_da_trava
+    pasta, provas = Path(args.pasta), Path(args.saida)
+    provas.mkdir(parents=True, exist_ok=True)
+    adb("wait-for-device", tempo=300)
+    prender_a_tela(True)
+    defeitos = []
+
+    def tela():
+        dados = adb("exec-out", "screencap", "-p", tempo=60, cru=True)
+        return Image.open(io.BytesIO(dados)).convert("RGB") if dados.startswith(b"\x89PNG") else None
+
+    def conferir(certo, frase, detalhe=""):
+        log(f"   {'✔' if certo else '✘'} {frase}" + (f"  [{detalhe}]" if detalhe and not certo else ""))
+        if not certo:
+            defeitos.append(f"{rotulo}: {frase}")
+        return bool(certo)
+
+    fichas = sorted(pasta.glob("*.json"))
+    for arquivo in fichas:
+        ficha = json.loads(arquivo.read_text(encoding="utf-8"))
+        apk, serial = arquivo.with_suffix(".apk"), ficha["serial"]
+        rotulo = "com serial" if serial else "SEM serial"
+        with zipfile.ZipFile(apk) as zf:
+            x = Axml(zf.read("AndroidManifest.xml"))
+            pacote = x.atributo(x.raiz(), "package", android=False)
+        a = Aparelho(pacote, provas)
+        a.foto_no_log = True
+        nome = arquivo.stem.rsplit("-", 1)[-1]
+        log(f"=== {ficha['titulo']} {rotulo}, no Android {sh('getprop', 'ro.build.version.release')}: {ficha['arquivo']} "
+            f"({apk.stat().st_size / 1e6:.0f} MB; motores: {', '.join(motores_do_apk(apk))})")
+        disse = instalar(apk, "-g")
+        if not conferir("Success" in disse, "o APK instala", disse[-300:]):
+            continue
+        time.sleep(ASSENTAR_DEPOIS_DE_INSTALAR)
+        a.abrir_pela_lista()
+
+        def ver_o_jogo(segundos, quando) -> bool:
+            """O jogo fica na tela esse tempo todo, sem a trava e sem cair."""
+            fim, viu_a_trava, foto = time.monotonic() + segundos, 0.0, None
+            while time.monotonic() < fim:
+                foto = tela() or foto
+                if foto is not None and tela_da_trava.na_trava(foto):
+                    viu_a_trava = tela_da_trava.parte_da_trava(foto)
+                    break
+                time.sleep(4)
+            log(f"   {quando}: na frente {a.na_frente()}; foto: {a.foto(nome + '-' + quando.split()[0])}")
+            certo = conferir(not viu_a_trava, f"{quando}, a tela do serial não aparece", f"{viu_a_trava:.0%} da tela")
+            certo &= conferir(not a.mostrar_quedas(quando), f"{quando}, o jogo não caiu")
+            certo &= conferir(a.pid(), f"{quando}, o jogo continua aberto")
+            certo &= conferir(foto is not None and tela_da_trava.cores(foto) > 20, f"{quando}, o jogo está desenhando")
+            return certo
+
+        if serial:
+            pediu = esperar(lambda: (lambda f: f is not None and tela_da_trava.na_trava(f))(tela()), 240, 3)
+            log("   foto: " + a.foto(nome + "-ativacao"))
+            if conferir(pediu, "o jogo abre pedindo o serial"):
+                time.sleep(3)
+                livre = lambda: (lambda f: f is not None and not tela_da_trava.na_trava(f))(tela())
+                if conferir(digitar_o_serial(a, serial, livre), "com o serial digitado, o jogo é liberado"):
+                    ver_o_jogo(45, "depois do serial")
+                    a.fechar_a_forca()
+                    a.abrir_pela_lista()
+                    ver_o_jogo(50, "aberto de novo")
+        else:
+            esperar(lambda: (lambda f: f is not None and a.jogo_na_frente() and tela_da_trava.cores(f) > 20)(tela()), 240, 3)
+            ver_o_jogo(60, "sem serial")
+        a.mostrar_quedas("no fim")
+        (provas / f"{arquivo.stem}-registro.txt").write_text(adb("logcat", "-d", "-v", "time", tempo=180), encoding="utf-8")
+        adb("uninstall", pacote)
+    if not fichas:
+        defeitos.append("não chegou nenhum APK para abrir")
+    log("TUDO CERTO" if not defeitos else "FALHOU: " + "; ".join(defeitos))
+    return 1 if defeitos else 0
+
+
 # ====================================================================== as peças Android dos jogos
 def pecas(args) -> int:
     """Instala e abre o jogo; o Android tem que contar que cada peça foi carregada, e o jogo fica aberto."""
@@ -1138,28 +1274,7 @@ def pecas(args) -> int:
                     re.findall(r"LSSONDA quadros=(\d+) parado=(\w+) cena=(.*)", "\n".join(registro()))]
         antes = esperar(sonda, 30)
         conferir(antes and antes[-1][1], "sem o serial, o jogo fica parado na trava", str(antes[-1:]))
-        for vez in range(3):
-            if not a.jogo_na_frente():      # (há jogo que abre uma tela do Android por cima, na primeira vez)
-                log("   por cima do jogo: " + a.na_frente() + " (volto para o jogo)")
-                a.tecla("BACK")
-                time.sleep(4)
-                if not a.jogo_na_frente():
-                    a.abrir_pela_lista()
-                    time.sleep(6)
-            livre = lambda: sonda() and not sonda()[-1][1]
-            if vez == 0:
-                sh("input", "text", ficha["serial"])
-                time.sleep(2)
-            a.tecla("ENTER")
-            if esperar(livre, 8):
-                break
-            # com o teclado na tela (Android 7.1) o Enter do robô não chega ao jogo: toca no ✓ dele, como o operador
-            largura, altura = tela_agora()
-            log(f"   tocando no ✓ do teclado ({largura}x{altura})")
-            sh("input", "tap", int(largura * 0.95), int(altura * 0.95))
-            if esperar(livre, 12):
-                break
-            log(f"   o serial não entrou ({vez + 1}ª vez): na frente {a.na_frente()}; foto: {a.foto(f'serial{vez}')}")
+        digitar_o_serial(a, ficha["serial"], lambda: sonda() and not sonda()[-1][1])
         liberou = sonda()
         if conferir(liberou and not liberou[-1][1], "com o serial digitado, o jogo é liberado", str(liberou[-1:])):
             time.sleep(45)          # (carrega, aquece, chega ao menu)
@@ -1201,8 +1316,12 @@ def main() -> int:
     n = sub.add_parser("pecas")
     n.add_argument("--pasta", required=True)
     n.add_argument("--saida", required=True)
+    f = sub.add_parser("finais")
+    f.add_argument("--pasta", required=True, help="os .apk que o .exe do Gerador montou (gerar_pela_tela.py --guardar)")
+    f.add_argument("--saida", required=True)
     args = ap.parse_args()
-    return {"montar": montar, "provar": provar, "criptografados": criptografados, "pecas": pecas}[args.o_que](args)
+    return {"montar": montar, "provar": provar, "criptografados": criptografados, "pecas": pecas,
+            "finais": finais}[args.o_que](args)
 
 
 if __name__ == "__main__":

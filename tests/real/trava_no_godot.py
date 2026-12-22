@@ -76,6 +76,7 @@ func andar():
 	@ESPERA@(1.0)
 	var parado = jogo.quadros
 	var toda = trava._area_da_tela(0.0)
+	dizer(trava._largura_do_serial(@TAMANHO@) <= trava._linha.get_global_rect().size.x - 16, "o serial inteiro cabe no campo")
 	dizer(toda.size == (Vector2(720, 1280) if @GIRO@ else Vector2(1280, 720)), "a trava usa a tela como o jogo a desenha: " + str(toda))
 	for c in [trava._titulo, trava._msg, trava._linha, trava._botao]:
 		dizer(c.visible and dentro(c, toda), "dentro da tela: " + str(c.get_global_rect()))
@@ -87,6 +88,18 @@ func andar():
 	for c in [trava._msg, trava._linha, trava._botao]:
 		dizer(c.visible and dentro(c, livre), "acima do teclado: " + str(c.get_global_rect()) + " em " + str(livre))
 	foto("teclado")
+	trava.teclado_falso = -9280             # (o Android antigo em tela inteira responde assim)
+	@ESPERA@(0.5)
+	livre = trava._area_da_tela(432.0)
+	for c in [trava._msg, trava._linha, trava._botao]:
+		dizer(c.visible and dentro(c, livre), "Android que não diz a altura do teclado: " + str(c.get_global_rect()) + " em " + str(livre))
+	dizer(trava._largura_do_serial(@TAMANHO@) <= trava._linha.get_global_rect().size.x - 16, "o serial inteiro cabe no campo")
+	foto("semaltura")
+	trava._linha.visible = false            # (máquina bloqueada: sem campo não há teclado, e o título aparece)
+	@ESPERA@(0.3)
+	dizer(trava._titulo.visible and trava._area.is_equal_approx(toda), "sem o campo, o título aparece e o quadro volta ao meio")
+	trava._linha.visible = true
+	trava._linha.grab_focus()
 	trava.teclado_falso = 0
 	@ESPERA@(0.3)
 	for letra in "@SERIAL@":
@@ -111,7 +124,8 @@ func andar():
 def provar(godot: str, motor: str, giro: bool, fotos: Path | None) -> list:
     g3 = motor.startswith("3.")
     trocas = {"@GIRO@": "true" if giro else "false", "@CODIGO@": "scancode" if g3 else "keycode", "@SERIAL@": SERIAL,
-              "@ORD@": "ord(letra)" if g3 else "letra.unicode_at(0)"}
+              "@ORD@": "ord(letra)" if g3 else "letra.unicode_at(0)",
+              "@TAMANHO@": "0" if g3 else 'trava._linha.get_theme_font_size("font_size")'}
     rotulo = f"godot{motor[0]}-{'girado' if giro else 'deitado'}"
     if fotos and g3:
         trocas["@FOTO@"] = ('var i = get_tree().root.get_texture().get_data()\n\ti.flip_y()\n\t'

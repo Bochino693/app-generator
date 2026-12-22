@@ -506,7 +506,7 @@ jobs:
     needs: exe
     if: ${{ always() && inputs.gerar && (inputs.gerar_com != 'este' || needs.exe.result == 'success') }}
     permissions:
-      actions: read
+      actions: write    # (para apagar, no fim, os APKs que ficaram guardados de um trabalho para o outro)
       contents: read
     uses: ./.github/workflows/gerar-de-verdade.yml
     with:

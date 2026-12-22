@@ -8,6 +8,7 @@ import android.content.pm.ResolveInfo;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.Process;
 import android.util.Log;
 
 import java.util.Arrays;
@@ -39,6 +40,9 @@ public class Quiosque extends GodotPlugin {
     /** Depois deste tempo aberto, o jogo "abriu de verdade": a conta da saída de emergência zera. */
     private static final long ABRIU_MS = 20 * 1000;
 
+    /** O jogo já ficou aberto esse tempo? (antes disso o motor pode nem ter terminado de subir) */
+    private volatile boolean ficouAberto = false;
+
     public Quiosque(Godot godot) {
         super(godot);
         jogoAberto = true;
@@ -46,6 +50,7 @@ public class Quiosque extends GodotPlugin {
             new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
                 @Override
                 public void run() {
+                    ficouAberto = true;
                     try {
                         Activity tela = getActivity();
                         if (tela != null) {
@@ -58,6 +63,21 @@ public class Quiosque extends GodotPlugin {
             }, ABRIU_MS);
         } catch (Throwable erro) {
             Log.w(MARCA, "relogio", erro);
+        }
+    }
+
+    /**
+     * O Android está fechando a tela do jogo (ao ligar o aparelho ele às vezes fecha e abre de novo).
+     *
+     * Com o motor ainda subindo, a desmontagem do Godot CAI -- e, quando cai o app que é a tela inicial,
+     * o Android esquece que ele era a tela inicial e passa a perguntar qual usar. O processo ia acabar
+     * de qualquer jeito logo depois: acabando antes, limpo, não há queda e o jogo abre de novo sozinho.
+     */
+    @Override
+    public void onMainDestroy() {
+        if (!ficouAberto) {
+            Log.i(MARCA, "fechado antes de acabar de abrir: saindo sem desmontar o motor");
+            Process.killProcess(Process.myPid());
         }
     }
 

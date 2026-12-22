@@ -27,6 +27,9 @@ public abstract class GodotPlugin {
     public void onMainResume() {
     }
 
+    public void onMainDestroy() {
+    }
+
     public abstract String getPluginName();
 
     public List<String> getPluginMethods() {

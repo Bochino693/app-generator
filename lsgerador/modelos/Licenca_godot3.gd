@@ -376,10 +376,18 @@ func _montar_cortina() -> void:
 
 # O teclado do Android, aberto na tela deitada, cobria o campo: o serial era digitado
 # às cegas. Com ele aberto o quadro sobe para a parte livre e o título sai.
+# Em tela inteira o Android 10 ou mais antigo não diz a altura dele (vem um número
+# negativo): aí o quadro fica sempre na parte que nenhum teclado cobre.
 func _altura_do_teclado() -> float:
-	if OS.window_size.y <= 0.0:
+	if _linha == null or not _linha.visible or OS.get_name() != "Android":
 		return 0.0
-	return OS.get_virtual_keyboard_height() * get_viewport().get_visible_rect().size.y / OS.window_size.y
+	var janela : Vector2 = OS.window_size
+	var altura : float = OS.get_virtual_keyboard_height()
+	if janela.y <= 0.0:
+		return 0.0
+	if altura < 0.0 or altura > janela.y:
+		altura = janela.y * (0.6 if janela.x > janela.y else 0.45)
+	return altura * get_viewport().get_visible_rect().size.y / janela.y
 
 # A tela nas medidas em que o jogo desenha, menos o que o teclado cobre. Há jogo que
 # gira a tela inteira para a TV em pé: sem esta conta o quadro saía cortado.
@@ -412,14 +420,34 @@ func _ajustar_tamanhos() -> void:
 	if _vb == null:
 		return
 	var tela : Vector2 = _area_da_tela(_altura_do_teclado()).size
-	var larg : float = clamp(tela.x * 0.8, 320.0, 1100.0)
-	var alt_campo : float = clamp(tela.y * 0.09, 56.0, 110.0)
-	_vb.set("custom_constants/separation", int(clamp(tela.y * 0.025, 14.0, 40.0)))
+	var escala : float = clamp(tela.y / 320.0, 0.5, 1.0)   # pouca altura livre: tudo encolhe junto
+	var larg : float = clamp(tela.x * 0.8, min(320.0, tela.x * 0.95), 1100.0)
+	var campo : float = min(tela.x * 0.92, 640.0)
+	var alt_campo : float = clamp(tela.y * 0.09, 56.0, 110.0) * escala
+	_vb.set("custom_constants/separation", int(clamp(tela.y * 0.025, 14.0, 40.0) * escala))
+	_letra(_titulo, int(64 * escala))
+	_letra(_msg, int(34 * escala))
+	_letra(_status, int(28 * escala))
+	_letra(_botao, int(40 * escala))
+	var letra := int(44 * escala)
+	_letra(_linha, letra)
+	var serial_todo := _largura_do_serial(letra)
+	if serial_todo > campo - 28.0:                          # o serial inteiro tem que aparecer no campo
+		_letra(_linha, int(max(14.0, letra * (campo - 28.0) / serial_todo)))
 	_titulo.rect_min_size = Vector2(larg, 0)
 	_msg.rect_min_size = Vector2(larg, 0)
 	_status.rect_min_size = Vector2(larg, 0)
-	_linha.rect_min_size = Vector2(min(tela.x * 0.92, 640.0), alt_campo)
-	_botao.rect_min_size = Vector2(clamp(tela.x * 0.35, 240.0, 460.0), alt_campo)
+	_linha.rect_min_size = Vector2(campo, alt_campo)
+	_botao.rect_min_size = Vector2(clamp(tela.x * 0.35, min(240.0, tela.x * 0.9), 460.0), alt_campo)
+
+func _letra(no: Control, tam: int) -> void:
+	var f = no.get_font("font")
+	if f is DynamicFont:
+		f.size = tam
+
+func _largura_do_serial(_tam: int) -> float:
+	var f = _linha.get_font("font")
+	return f.get_string_size(_linha.placeholder_text).x
 
 
 # ---- Fonte / helpers de UI --------------------------------------------

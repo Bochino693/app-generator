@@ -9,7 +9,7 @@ on:
     inputs:
       exe: { type: string, default: "publicado" }
       versoes: { type: string, default: "" }
-      vezes: { type: string, default: "1" }
+      modos: { type: string, default: "serial,livre,serial" }
       video: { type: string, default: "sim" }
       motores: { type: string, default: "" }
   workflow_dispatch:
@@ -22,10 +22,10 @@ on:
         description: "Quais versões (ids do catálogo, separados por vírgula) — vazio = todas"
         required: false
         default: ""
-      vezes:
-        description: "Quantas máquinas seguidas de cada versão"
+      modos:
+        description: "O que gerar de cada versão, em ordem, no mesmo PC: serial (com a trava) | livre (sem a trava)"
         required: false
-        default: "1"
+        default: "serial,livre,serial"
       video:
         description: "Placa de vídeo: sim (OpenGL por software) | nao (PC sem OpenGL)"
         required: false
@@ -41,6 +41,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       versoes: ${{ steps.v.outputs.versoes }}
+      apks: ${{ steps.v.outputs.apks }}
     steps:
       - uses: actions/checkout@v4
       - id: v
@@ -49,9 +50,13 @@ jobs:
         run: |
           python3 - >> "$GITHUB_OUTPUT" <<'PY'
           import json, os
-          todas = [v["id"] for j in json.load(open("tests/real/catalogo.json", encoding="utf-8")) for v in j["variantes"]]
+          todas = [v for j in json.load(open("tests/real/catalogo.json", encoding="utf-8")) for v in j["variantes"]]
           pedidas = [x.strip() for x in os.environ["PEDIDAS"].split(",") if x.strip()]
-          print("versoes=" + json.dumps([v for v in todas if not pedidas or v in pedidas]))
+          estas = [v for v in todas if not pedidas or v["id"] in pedidas]
+          print("versoes=" + json.dumps([v["id"] for v in estas]))
+          # (o vídeo comum do emulador não aguenta o desenho do Godot 4: a tela sai preta. O "swangle" aguenta)
+          print("apks=" + json.dumps([{"versao": v["id"], "video": "swangle_indirect" if v["motor"].startswith("4")
+                                       else "swiftshader_indirect"} for v in estas if v["plataforma"] == "android"]))
           PY
 
   gerar:
@@ -77,7 +82,7 @@ jobs:
           python-version: "3.12"
 
       - name: O robô que clica (Playwright; usa a janela do próprio Gerador)
-        run: python -m pip install "playwright>=1.45,<2"
+        run: python -m pip install "playwright>=1.45,<2" "pillow>=10,<12"
 
       - name: OpenGL por software (o Windows do GitHub não tem placa de vídeo)
         if: inputs.video != 'nao'
@@ -141,11 +146,20 @@ jobs:
         shell: bash
         env:
           VERSAO: ${{ matrix.versao }}
-          VEZES: ${{ inputs.vezes }}
+          MODOS: ${{ inputs.modos || 'serial,livre,serial' }}
         run: |
-          lista="$VERSAO"
-          for ((i = 1; i < ${VEZES:-1}; i++)); do lista="$lista,$VERSAO"; done
-          python tests/real/gerar_pela_tela.py --exe 'C:\baixado\GeradorLazerSport.exe' --versoes "$lista" --saida provas
+          python tests/real/gerar_pela_tela.py --exe 'C:\baixado\GeradorLazerSport.exe' --versoes "$VERSAO" \
+            --modos "$MODOS" --guardar apks-montados --saida provas
+
+      # (no cache deste repositório, e não num pacote: pacote de repositório aberto qualquer um baixa, e aqui
+      #  há jogo sem a trava. O último trabalho apaga)
+      - name: Guardar os APKs para abrir num Android
+        if: ${{ !cancelled() }}
+        uses: actions/cache/save@v4
+        with:
+          path: apks-montados
+          key: apks-montados-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.versao }}
+          enableCrossOsArchive: true
 
       - name: Juntar os registros
         if: always()
@@ -160,3 +174,71 @@ jobs:
           path: provas
           if-no-files-found: ignore
           retention-days: 7
+
+  # O arquivo FINAL num Android: o mesmo APK que iria para a máquina (criptografado, com o motor ARM),
+  # aberto com a tela deitada; com serial (digitado) e sem.
+  abrir:
+    name: Abrir ${{ matrix.versao }}
+    needs: [lista, gerar]
+    if: ${{ !cancelled() && needs.lista.outputs.apks != '[]' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.lista.outputs.apks) }}
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Pillow (é a foto que diz o que está na tela)
+        run: python -m pip install "pillow>=10,<12"
+
+      - name: Os APKs que o .exe montou
+        uses: actions/cache/restore@v4
+        with:
+          path: apks-montados
+          key: apks-montados-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.versao }}
+          enableCrossOsArchive: true
+          fail-on-cache-miss: true
+
+      - name: Aceleração do emulador (KVM)
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Instalar, digitar o serial, jogar; e o sem serial
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          ram-size: 4096M
+          disk-size: 4096M
+          disable-animations: true
+          emulator-options: -no-window -gpu ${{ matrix.video }} -noaudio -no-boot-anim -no-snapshot -camera-back none
+          script: python tests/real/quiosque_no_emulador.py finais --pasta apks-montados --saida provas
+
+  limpar:
+    name: Apagar os APKs guardados
+    needs: abrir
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/caches?key=apks-montados-$GITHUB_RUN_ID-&per_page=100" \
+            --jq '.actions_caches[].id' | while read -r id; do
+              gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/caches/$id" && echo "apagado $id"
+            done

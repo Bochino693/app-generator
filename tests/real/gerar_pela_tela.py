@@ -5,17 +5,26 @@ estabelecimento, clica em GERAR e espera o "Pronto". O site é o de teste (site_
 catálogo e o código reais; a conferência automática dos jogos roda junto, como no PC de quem usa.
 Quem clica é o Playwright, ligado à janela nativa do programa (WebView2) pela porta de depuração.
 
+Cada versão pode ser gerada várias vezes seguidas (--modos), como no dia a dia: "serial" (uma máquina
+nova, com a trava) e "livre" (a opção avançada, sem a trava). A primeira vez é a do PC limpo; as outras
+são as de tudo já instalado, e é o tempo delas que quem usa sente todo dia.
+
+O .exe montado é aberto: com a trava, a ativação tem que aparecer, o serial é DIGITADO no teclado e o
+jogo tem que começar (e, aberto de novo, não pede mais nada); sem a trava, o jogo tem que abrir direto.
+O .apk fica guardado (--guardar) para ser aberto num Android, no trabalho seguinte.
+
 Anota quanto tempo cada etapa ficou na tela. Se a tela passa `--parado` segundos sem mudar nada, mostra
 o que está rodando, as janelas abertas e o fim dos registros: é o retrato do "fica pensando".
 
 Uso:  python gerar_pela_tela.py --exe C:\\...\\GeradorLazerSport.exe --versoes strike-kids,slam-arena-windows
-      [--saida provas] [--limite 40] [--parado 240]
+      [--modos serial,serial,livre] [--guardar pasta] [--saida provas] [--limite 40] [--parado 240]
 """
 from __future__ import annotations
 
 import argparse
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -25,6 +34,7 @@ from pathlib import Path
 
 AQUI = Path(__file__).resolve().parent
 sys.path.insert(0, str(AQUI))
+import tela_da_trava  # noqa: E402
 from site_dos_jogos import CATALOGO  # noqa: E402
 
 PORTA = 9333
@@ -109,27 +119,159 @@ def esperar(condicao, limite, oque):
     raise SystemExit(f"NÃO ACONTECEU em {limite} s: {oque}")
 
 
-def abrir_o_jogo(arquivo: Path) -> str:
-    """O .exe montado abre e continua aberto? (com a trava, ele abre pedindo a ativação)"""
-    proc = subprocess.Popen([str(arquivo)], cwd=str(arquivo.parent), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    try:
-        codigo = proc.wait(timeout=15)
-        return f"FECHOU sozinho (código {codigo})"
-    except subprocess.TimeoutExpired:
-        minhas = [j for j in janelas_abertas() if f"({proc.pid})" in j]
-        return "aberto: " + ("; ".join(minhas)[:200] or "(sem janela visível)")
-    finally:
+def janela_do(pid: int):
+    """(identificador, retângulo) da maior janela visível do programa, ou None."""
+    import ctypes
+    from ctypes import wintypes
+    user32 = ctypes.windll.user32
+    achadas = []
+
+    def ver(janela, _):
+        dono = wintypes.DWORD(0)
+        user32.GetWindowThreadProcessId(janela, ctypes.byref(dono))
+        if dono.value == pid and user32.IsWindowVisible(janela):
+            r = wintypes.RECT()
+            user32.GetWindowRect(janela, ctypes.byref(r))
+            if r.right - r.left > 100 and r.bottom - r.top > 100:
+                achadas.append(((r.right - r.left) * (r.bottom - r.top), janela, (r.left, r.top, r.right, r.bottom)))
+        return True
+
+    user32.EnumWindows(ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)(ver), 0)
+    return max(achadas)[1:] if achadas else None
+
+
+def foto_do_jogo(pid: int):
+    """A janela do jogo como está na tela agora (None se ela ainda não abriu)."""
+    from PIL import ImageGrab
+    janela = janela_do(pid)
+    if not janela:
+        return None
+    x1, y1, x2, y2 = janela[1]
+    tela = ImageGrab.grab()
+    caixa = (max(0, x1), max(0, y1), min(tela.width, x2), min(tela.height, y2))
+    return tela.crop(caixa) if caixa[2] > caixa[0] and caixa[3] > caixa[1] else None
+
+
+def digitar(pid: int, texto: str):
+    """Tecla por tecla, no teclado do Windows, com a janela do jogo na frente. No fim, Enter."""
+    import ctypes
+    user32 = ctypes.windll.user32
+
+    def tecla(codigo):
+        user32.keybd_event(codigo, 0, 0, 0)
+        time.sleep(0.03)
+        user32.keybd_event(codigo, 0, 2, 0)
+        time.sleep(0.05)
+
+    janela = janela_do(pid)
+    if janela:
+        tecla(0x12)     # (o Windows só deixa trazer uma janela para a frente logo depois de uma tecla)
+        user32.SetForegroundWindow(janela[0])
+        time.sleep(0.5)
+    for letra in texto.upper():
+        tecla(0xBD if letra == "-" else ord(letra))
+    tecla(0x0D)
+
+
+def abrir_o_jogo(arquivo: Path, serial: str, nome: str) -> tuple:
+    """Abre o .exe montado, como o dono da máquina. Devolve (o que se viu, defeito -- vazio = certo).
+
+    Com serial: a ativação aparece, o serial é digitado, o jogo começa; aberto de novo, não pede mais nada.
+    Sem serial (sem a trava): a ativação não pode aparecer em momento nenhum."""
+    proc = None
+
+    def abrir():
+        return subprocess.Popen([str(arquivo)], cwd=str(arquivo.parent), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def fechar():
         subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True)
+        time.sleep(1)
+
+    def olhar(segundos, serve):
+        """Olha a tela até `serve(foto)`; devolve a última foto que serviu (ou None)."""
+        fim = time.monotonic() + segundos
+        while time.monotonic() < fim and proc.poll() is None:
+            foto = foto_do_jogo(proc.pid)
+            if foto is not None and serve(foto):
+                return foto
+            time.sleep(0.5)
+        return None
+
+    def ver_o_jogo(segundos):
+        """O jogo na tela, sem a trava, o tempo todo. Devolve (última foto, defeito)."""
+        ultima, fim = None, time.monotonic() + segundos
+        while time.monotonic() < fim:
+            if proc.poll() is not None:
+                return ultima, f"fechou sozinho (código {proc.returncode})"
+            foto = foto_do_jogo(proc.pid)
+            if foto is not None:
+                ultima = foto
+                if tela_da_trava.na_trava(foto):
+                    return foto, "a tela do serial apareceu"
+            time.sleep(1)
+        if ultima is None:
+            return None, "não abriu janela nenhuma"
+        return ultima, "" if tela_da_trava.cores(ultima) > 20 else "a tela do jogo ficou vazia"
+
+    visto = []
+    try:
+        proc = abrir()
+        if serial:
+            foto = olhar(90, tela_da_trava.na_trava)
+            if foto is None:
+                codigo = proc.poll()
+                foto = foto_do_jogo(proc.pid)
+                if foto is not None:
+                    tela_da_trava.miniatura(foto, f"{nome}-sem-ativacao")
+                return "", "a tela do serial não apareceu" + (f": fechou (código {codigo})" if codigo is not None else "")
+            tela_da_trava.miniatura(foto, f"{nome}-ativacao")
+            visto.append("pediu o serial")
+            time.sleep(1)
+            digitar(proc.pid, serial)
+            if olhar(25, lambda f: not tela_da_trava.na_trava(f)) is None:
+                foto = foto_do_jogo(proc.pid)
+                if foto is not None:
+                    tela_da_trava.miniatura(foto, f"{nome}-serial-recusado")
+                return ", ".join(visto), "digitei o serial e o jogo não abriu"
+            visto.append("aceitou o serial digitado")
+            foto, defeito = ver_o_jogo(15)
+            if foto is not None:
+                tela_da_trava.miniatura(foto, f"{nome}-jogando")
+            if defeito:
+                return ", ".join(visto), "depois do serial " + defeito
+            visto.append("o jogo começou")
+            fechar()
+            proc = abrir()
+        foto, defeito = ver_o_jogo(25)
+        if foto is not None:
+            tela_da_trava.miniatura(foto, f"{nome}-" + ("reaberto" if serial else "direto"))
+        if defeito:
+            return ", ".join(visto), ("aberto de novo, " if serial else "sem a trava, ") + defeito
+        visto.append("aberto de novo, foi direto para o jogo" if serial else "abriu direto no jogo, sem pedir serial")
+        return ", ".join(visto), ""
+    finally:
+        if proc is not None:
+            fechar()
 
 
-def gerar(pagina, versao: str, provas: Path, op) -> dict:
+def gerar(pagina, versao: str, provas: Path, op, modo: str = "serial", vez: int = 1) -> dict:
     jogo = next(j for j in CATALOGO for v in j["variantes"] if v["id"] == versao)
     v = next(v for v in jogo["variantes"] if v["id"] == versao)
-    dizer(f"===== {v['nome']}  (Godot {v['motor']}, {v['repo']})")
+    livre = modo == "livre"
+    nome_da_vez = f"{versao}-{vez}-{modo}"
+    como = ("SEM serial" if livre else "com serial") + (", 1ª vez neste PC" if vez == 1 else f", {vez}ª vez (tudo já instalado)")
+    dizer(f"===== {v['nome']}: {como}  (Godot {v['motor']}, {v['repo']})")
     pagina.evaluate("document.querySelector('#gerar-pronto').hidden || document.querySelector('#pronto-outra').click()")
     pagina.click(f"#jogos .jogo[data-slug='{jogo['slug']}']", timeout=20000)
     pagina.click(f"#versoes .versao[data-id='{versao}']", timeout=20000)
-    pagina.fill("#g-estab", f"Teste {versao}")
+    if livre:
+        pagina.evaluate("document.querySelector('#avancado').open = true")
+        pagina.click("#linha-semtrava label.chave", timeout=20000)
+    elif pagina.is_checked("#g-semtrava"):
+        return {"versao": versao, "como": como, "ok": False, "segundos": 0, "etapas": [],
+                "erro": "a opção “sem a trava” ficou ligada de um pedido para o outro"}
+    else:
+        pagina.fill("#g-estab", f"Teste {versao} {vez}")
     pagina.click("#btn-gerar", timeout=20000)
     pagina.click("#dlg-sim", timeout=20000)
     clicou = time.monotonic()
@@ -160,30 +302,40 @@ def gerar(pagina, versao: str, provas: Path, op) -> dict:
             break
         if agora - mudou > op.parado and not avisou:
             avisou = True
-            pagina.screenshot(path=str(provas / f"{versao}-parado.png"))
+            pagina.screenshot(path=str(provas / f"{nome_da_vez}-parado.png"))
             retrato(f"a tela está há {int(agora - mudou)} s sem mudar: {nome}")
         if total > op.limite * 60:
-            pagina.screenshot(path=str(provas / f"{versao}-limite.png"))
+            pagina.screenshot(path=str(provas / f"{nome_da_vez}-limite.png"))
             retrato(f"passou de {op.limite} min")
-            return {"versao": versao, "ok": False, "segundos": total, "etapas": etapas, "erro": f"não acabou em {op.limite} min"}
+            return {"versao": versao, "como": como, "ok": False, "segundos": total, "etapas": etapas, "erro": f"não acabou em {op.limite} min"}
         if int(total) // 60 > foto:
             foto = int(total) // 60
-            pagina.screenshot(path=str(provas / f"{versao}-min{foto:02d}.png"))
+            pagina.screenshot(path=str(provas / f"{nome_da_vez}-min{foto:02d}.png"))
         time.sleep(0.5)
     total = time.monotonic() - clicou
     time.sleep(1)
-    pagina.screenshot(path=str(provas / f"{versao}-fim.png"))
-    res = {"versao": versao, "ok": bool(r["pronto"]), "segundos": total, "etapas": etapas, "erro": "", "avisos": r["avisos"]}
+    pagina.screenshot(path=str(provas / f"{nome_da_vez}-fim.png"))
+    res = {"versao": versao, "como": como, "ok": bool(r["pronto"]), "segundos": total, "etapas": etapas, "erro": "", "avisos": r["avisos"]}
     if r["pronto"]:
         dizer(f"PRONTO em {total:.0f} s: {r['arquivo']}  {r['avisos']}")
         resultado = pagina.evaluate("fetch('/api/estado').then((x) => x.json()).then((e) => e.resultado)")
         arquivo = Path(resultado["arquivo"])
         res["arquivo"], res["bytes"] = arquivo.name, arquivo.stat().st_size
-        if arquivo.suffix == ".exe":
-            res["abrir"] = abrir_o_jogo(arquivo)
-            dizer(f"abrindo o .exe montado: {res['abrir']}")
-            if res["abrir"].startswith("FECHOU"):
-                res["ok"], res["erro"] = False, "o .exe montado " + res["abrir"]
+        serial = "" if livre else resultado["serial"]
+        if bool(resultado.get("sem_trava")) != livre or ("SEM-TRAVA" in arquivo.name) != livre:
+            res["ok"], res["erro"] = False, f"pedi {como} e saiu {arquivo.name}"
+        elif arquivo.suffix == ".exe":
+            res["abrir"], defeito = abrir_o_jogo(arquivo, serial, nome_da_vez)
+            dizer(f"abrindo o .exe montado: {res['abrir']}" + (f" -- DEFEITO: {defeito}" if defeito else ""))
+            if defeito:
+                res["ok"], res["erro"] = False, "o .exe montado: " + defeito
+        elif op.guardar and not (Path(op.guardar) / f"{versao}-{modo}.apk").exists():
+            guardar = Path(op.guardar)
+            guardar.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(arquivo, guardar / f"{versao}-{modo}.apk")
+            (guardar / f"{versao}-{modo}.json").write_text(json.dumps(
+                {"versao": versao, "titulo": v["nome"], "motor": v["motor"], "arquivo": arquivo.name, "serial": serial},
+                ensure_ascii=False), encoding="utf-8")
     else:
         res["erro"] = r["falhaTexto"] if r["falha"] else "voltou para o formulário: " + r["erro"]
         dizer("FALHOU: " + res["erro"])
@@ -199,7 +351,8 @@ def main() -> int:
     p.add_argument("--saida", default="provas")
     p.add_argument("--limite", type=float, default=40)
     p.add_argument("--parado", type=float, default=240)
-    p.add_argument("--guardar-arquivos", action="store_true", dest="guardar")
+    p.add_argument("--modos", default="serial", help="uma geração para cada: serial | livre (ex.: serial,serial,livre)")
+    p.add_argument("--guardar", default="", help="pasta para os .apk montados (para abrir num Android depois)")
     op = p.parse_args()
     provas = Path(op.saida)
     provas.mkdir(parents=True, exist_ok=True)
@@ -241,21 +394,25 @@ def main() -> int:
             pagina.wait_for_selector("#jogos .jogo", state="visible", timeout=60000)
             dizer("entrei: os jogos estão na tela (" + pagina.inner_text("#versao-chip") + ")")
             pagina.screenshot(path=str(provas / "entrei.png"))
-            for versao in versoes:
+            modos = [m.strip() for m in op.modos.split(",") if m.strip()]
+            for versao, vez, modo in [(v, i, m) for v in versoes for i, m in enumerate(modos, 1)]:
                 try:
-                    resultados.append(gerar(pagina, versao, provas, op))
+                    resultados.append(gerar(pagina, versao, provas, op, modo, vez))
                 except Exception as exc:
                     dizer(f"o teste não conseguiu clicar/ler: {exc!r}")
                     retrato("o teste parou")
-                    resultados.append({"versao": versao, "ok": False, "segundos": 0, "etapas": [], "erro": repr(exc)[:400]})
+                    resultados.append({"versao": versao, "como": f"{vez}ª vez, {modo}", "ok": False, "segundos": 0,
+                                       "etapas": [], "erro": repr(exc)[:400]})
     finally:
         subprocess.run(["taskkill", "/PID", str(programa.pid), "/T", "/F"], capture_output=True)
         site.kill()
 
     print("\n================ RESULTADO")
     for r in resultados:
-        print(("  OK    " if r["ok"] else "  FALHOU ") + f"{r['versao']:<26} {r['segundos']:6.0f} s  "
+        print(("  OK    " if r["ok"] else "  FALHOU ") + f"{r['versao']:<26} {r['segundos']:6.0f} s  {r['como']}: "
               + (f"{r.get('arquivo')} ({r.get('bytes', 0) / 1e6:.0f} MB)" if r["ok"] else r["erro"]))
+        if r.get("abrir"):
+            print(f"            aberto: {r['abrir']}")
         for nome, seg in r["etapas"]:
             print(f"            {seg:6.0f} s  {nome}")
     (provas / "resultado.json").write_text(json.dumps(resultados, ensure_ascii=False, indent=1), encoding="utf-8")
