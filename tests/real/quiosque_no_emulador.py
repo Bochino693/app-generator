@@ -36,6 +36,8 @@ Uso:
 from __future__ import annotations
 
 import argparse
+import base64
+import io
 import json
 import os
 import re
@@ -120,6 +122,48 @@ def para_emulador(apk: Path, modelo: Path, destino: Path, onde: dict, fer, senha
         sobra.unlink(missing_ok=True)
 
 
+SONDA = """extends Node
+# So na prova: conta no registro do Android se o jogo esta andando (nao vai em jogo nenhum de verdade).
+var quadros = 0
+var tempo = 0.0
+
+func _ready():
+	set("pause_mode", 2)
+	set("process_mode", 3)
+
+func _process(delta):
+	quadros += 1
+	tempo += delta
+	if tempo >= 3.0:
+		var cena = get_tree().current_scene
+		print("LSSONDA quadros=", quadros, " parado=", get_tree().paused, " cena=", cena.name if cena != null else "nenhuma")
+		tempo = 0.0
+"""
+
+
+def por_a_sonda(fonte: Path, pasta: str) -> None:
+    """Acrescenta a sonda ao .zip do código do jogo (o projeto fica em <raiz do zip>/<pasta>)."""
+    novo = fonte.with_suffix(".sonda.zip")
+    with zipfile.ZipFile(fonte) as entrada, zipfile.ZipFile(novo, "w", zipfile.ZIP_DEFLATED, compresslevel=1) as saida:
+        saida.comment = entrada.comment
+        projeto = "/".join(p for p in (entrada.namelist()[0].split("/")[0], pasta.strip("/"), "project.godot") if p)
+        for item in entrada.infolist():
+            dados = entrada.read(item)
+            if item.filename == projeto:
+                texto = dados.decode("utf-8").replace("\r\n", "\n")
+                linha = 'LsSonda="*res://ls_sonda.gd"\n'
+                texto = (texto.replace("[autoload]\n", "[autoload]\n\n" + linha, 1) if "[autoload]\n" in texto
+                         else texto + "\n[autoload]\n\n" + linha)
+                dados = texto.encode("utf-8")
+                projeto = ""
+            saida.writestr(item, dados)
+        if projeto:
+            raise SystemExit(f"FALHOU: não achei {projeto} no código do jogo para pôr a sonda")
+        base = "/".join(p for p in (entrada.namelist()[0].split("/")[0], pasta.strip("/")) if p)
+        saida.writestr(f"{base}/ls_sonda.gd", SONDA)
+    os.replace(novo, fonte)
+
+
 def montar(args) -> int:
     raiz = Path(args.raiz).resolve()
     saida = Path(args.saida).resolve()
@@ -179,6 +223,8 @@ def montar(args) -> int:
     else:
         commit = baixar_do_github(repo, fonte)
     log(f"   commit {commit[:7] or '?'}")
+    if args.jogo:
+        por_a_sonda(fonte, variante.get("pasta") or "")
     # (o Godot de Linux sem tela não fecha sozinho depois de importar: o godot_sem_tela.py fecha)
     comando_godot = [sys.executable, str(Path(__file__).with_name("godot_sem_tela.py")), str(godot)]
     site = SiteFalso(fonte, chave=CHAVE, numero=31, serial=SERIAL, jogo=slug)
@@ -288,6 +334,7 @@ class Aparelho:
         self.provas = provas
         self.inicio = f"{pacote}/{TELA_DE_INICIO}"
         self._quedas_vistas = set()
+        self.foto_no_log = False
         # Android TV: pelas características de fábrica ou pela marca "leanback" (o emulador de TV só tem a marca)
         self.de_tv = ("tv" in sh("getprop", "ro.build.characteristics")
                       or bool(re.search(r"android\.software\.leanback\b", sh("pm", "list", "features"))))
@@ -425,10 +472,16 @@ class Aparelho:
         try:
             from PIL import Image
             imagem = Image.open(caminho).convert("RGB")
+            dimensoes = f"{imagem.width}x{imagem.height}"
             pequena = imagem.resize((96, 54))
             cores = len(set(pequena.getdata()))
             brilho = sum(sum(p) for p in pequena.getdata()) / (96 * 54 * 3)
-            return f"{imagem.width}x{imagem.height}, {cores} cores diferentes, brilho médio {brilho:.0f}/255"
+            if self.foto_no_log:        # (miniatura: dá para ver a tela sem baixar nada)
+                imagem.thumbnail((360, 360))
+                miniatura = io.BytesIO()
+                imagem.save(miniatura, "JPEG", quality=60)
+                print(f"MINIATURA {nome}: {base64.b64encode(miniatura.getvalue()).decode()}", flush=True)
+            return f"{dimensoes}, {cores} cores diferentes, brilho médio {brilho:.0f}/255"
         except Exception as exc:  # sem o Pillow a foto fica só guardada
             return f"guardada ({len(dados)} bytes; {type(exc).__name__})"
 
@@ -1043,10 +1096,40 @@ def pecas(args) -> int:
         conferir(not any("Unable to load Godot plugin" in linha for linha in linhas), "nenhuma peça foi recusada")
         conferir(not a.mostrar_quedas("ao abrir"), "o jogo não caiu")
         conferir(a.pid(), "o jogo continua aberto depois de 40 segundos")
+        a.foto_no_log = True
         log("   na frente: " + a.na_frente() + "; foto: " + a.foto("aberto"))
-        time.sleep(15)
-        log("   15 s depois: " + a.foto("depois") + "; o que o jogo escreveu:")
-        for linha in [x for x in registro() if re.match(r"\w/[Gg]odot\s*\(", x)][-12:]:
+
+        # A trava segura o jogo até o serial entrar: sem digitar o serial, "ficou aberto" não prova que ele anda.
+        def sonda() -> list:
+            return [(int(q), p.lower() == "true", c) for q, p, c in
+                    re.findall(r"LSSONDA quadros=(\d+) parado=(\w+) cena=(.*)", "\n".join(registro()))]
+        antes = esperar(sonda, 30)
+        conferir(antes and antes[-1][1], "sem o serial, o jogo fica parado na trava", str(antes[-1:]))
+        for vez in range(3):
+            if not a.jogo_na_frente():      # (há jogo que abre uma tela do Android por cima, na primeira vez)
+                log("   por cima do jogo: " + a.na_frente() + " (volto para o jogo)")
+                a.tecla("BACK")
+                time.sleep(4)
+                if not a.jogo_na_frente():
+                    a.abrir_pela_lista()
+                    time.sleep(6)
+            sh("input", "text", ficha["serial"])
+            time.sleep(2)
+            a.tecla("ENTER")
+            if esperar(lambda: sonda() and not sonda()[-1][1], 20):
+                break
+            log(f"   o serial não entrou ({vez + 1}ª vez): na frente {a.na_frente()}; foto: {a.foto(f'serial{vez}')}")
+        liberou = sonda()
+        if conferir(liberou and not liberou[-1][1], "com o serial digitado, o jogo é liberado", str(liberou[-1:])):
+            time.sleep(45)          # (carrega, aquece, chega ao menu)
+            agora = sonda()
+            quadros = agora[-1][0] - liberou[-1][0]
+            conferir(quadros > 20 and not agora[-1][1], f"o jogo anda depois do serial ({quadros} quadros em 45 s)")
+            conferir(not a.mostrar_quedas("depois do serial"), "o jogo não caiu depois do serial")
+            conferir(a.pid(), "o jogo continua aberto depois do serial")
+            log(f"   cena: {agora[-1][2]}; na frente: {a.na_frente()}; foto: {a.foto('jogando')}")
+        log("   o que o jogo escreveu:")
+        for linha in [x for x in registro() if re.match(r"\w/[Gg]odot\s*\(", x) and "LSSONDA" not in x][-25:]:
             log("      " + linha[:220])
         (provas / "registro.txt").write_text(adb("logcat", "-d", "-v", "time", tempo=180), encoding="utf-8")
     log("TUDO CERTO" if not defeitos else f"FALHOU: {'; '.join(defeitos)}")
