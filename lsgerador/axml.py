@@ -16,10 +16,20 @@ recusa o APK ou lê o manifesto errado:
   * dentro de um elemento, os atributos ficam em ordem crescente desse número;
   * o que já estava no arquivo sai igual: ler e gravar sem mudar nada devolve
     os mesmos bytes (os testes conferem com o manifesto de verdade do Godot).
+
+O módulo também passa XML de texto para esse formato (`por_xml`, `de_texto`): é
+como entram no APK o manifesto e os recursos dos complementos dos jogos
+(nativos.py).
 """
 from __future__ import annotations
 
+import json
+import re
 import struct
+import xml.etree.ElementTree as ET
+from functools import lru_cache
+
+from .trava import pasta_modelos
 
 #: O "android:" dos atributos.
 ANDROID = "http://schemas.android.com/apk/res/android"
@@ -45,7 +55,8 @@ _SEM = 0xFFFFFFFF
 _XML, _TABELA, _NUMEROS = 0x0003, 0x0001, 0x0180
 _ABRE_NS, _FECHA_NS, _ABRE, _FECHA, _TEXTO = 0x0100, 0x0101, 0x0102, 0x0103, 0x0104
 _UTF8 = 0x100
-_T_REFERENCIA, _T_PALAVRA, _T_INTEIRO, _T_LOGICO = 0x01, 0x03, 0x10, 0x12
+_T_REFERENCIA, _T_PALAVRA, _T_NUMERO, _T_INTEIRO, _T_HEXA, _T_LOGICO = 0x01, 0x03, 0x04, 0x10, 0x11, 0x12
+_FERRAMENTAS = "http://schemas.android.com/tools"
 
 
 class ErroAxml(Exception):
@@ -54,6 +65,64 @@ class ErroAxml(Exception):
 
 class Referencia(int):
     """O valor "@número" de um atributo: aponta para um recurso (um tema, um ícone...)."""
+
+
+class Hexa(int):
+    """Um número de "opções somadas" (android:configChanges, foregroundServiceType...)."""
+
+
+@lru_cache(maxsize=1)
+def publico() -> dict:
+    """O que é público no Android (feito por ferramentas_dev/atributos_android.py):
+    {"attr": {nome: [número, formatos, {nome da opção: valor}]}, "style": {nome: número}}."""
+    return json.loads((pasta_modelos() / "android_publico.json").read_text(encoding="utf-8"))
+
+
+def _numero_do_atributo(nome: str) -> int:
+    numero = ATRIBUTOS.get(nome) or (publico()["attr"].get(nome) or [0])[0]
+    if not numero:
+        raise ErroAxml(f"não sei o número do atributo android:{nome}")
+    return numero
+
+
+def valor_do_texto(nome: str, texto: str, recurso=None):
+    """O valor de android:`nome`="`texto`" do jeito que o Android guarda: texto, True/False, número, Hexa ou
+    Referencia. `recurso(tipo, nome)`: devolve o número de um recurso do próprio APK ("@xml/teclas")."""
+    if texto == "@null":
+        return Referencia(0)
+    achado = re.fullmatch(r"@(\+?)(?:([\w.]+):)?(\w+)/([\w.]+)", texto)
+    if achado:
+        _, dono, tipo, qual = achado.groups()
+        if dono == "android":
+            numero = publico().get(tipo, {}).get(qual)
+            if tipo != "style" or numero is None:
+                raise ErroAxml(f"não sei o número de {texto}")
+            return Referencia(numero)
+        if dono or recurso is None:
+            raise ErroAxml(f"não sei de onde vem {texto}")
+        return recurso(tipo, qual)
+    if texto.startswith(("?", "@")) and len(texto) > 1:
+        raise ErroAxml(f"não sei gravar {texto} (em android:{nome})")
+    ficha = publico()["attr"].get(nome) or [0, "s"]
+    formatos, opcoes = ficha[1] or "s", ficha[2] if len(ficha) > 2 else {}
+    if "b" in formatos and texto in ("true", "false"):
+        return texto == "true"
+    if ("e" in formatos or "f" in formatos) and texto:
+        partes = [x.strip() for x in texto.split("|")]
+        if all(x in opcoes for x in partes):
+            soma = 0
+            for x in partes:
+                soma |= opcoes[x]
+            return Hexa(soma) if "f" in formatos else soma
+    if "i" in formatos and re.fullmatch(r"-?\d{1,10}", texto):
+        return int(texto)
+    if set("ief") & set(formatos) and re.fullmatch(r"0[xX][0-9a-fA-F]{1,8}", texto):
+        return Hexa(int(texto, 16))
+    if "n" in formatos and re.fullmatch(r"-?\d+\.\d+", texto):
+        return float(texto)
+    if "s" in formatos:
+        return texto
+    raise ErroAxml(f"não sei gravar android:{nome}=\"{texto}\"")
 
 
 class Atributo:
@@ -141,6 +210,26 @@ class Axml:
             self._ler(bytes(dados))
         except (struct.error, IndexError, UnicodeDecodeError) as exc:
             raise ErroAxml(f"o manifesto binário está cortado ou não é um manifesto ({exc})") from None
+
+    @classmethod
+    def novo(cls) -> "Axml":
+        """Um XML binário vazio (para `por_xml` encher)."""
+        x = cls.__new__(cls)
+        x.palavras, x._bandeiras, x.numeros, x.nos = [], 0, [], []
+        return x
+
+    @classmethod
+    def de_texto(cls, xml: bytes, recurso=None) -> "Axml":
+        """O XML de texto `xml` (um arquivo de res/) no formato binário."""
+        try:
+            raiz = ET.fromstring(xml)
+        except ET.ParseError as exc:
+            raise ErroAxml(f"o XML não abre ({exc})") from None
+        x = cls.novo()
+        prefixo, endereco = x._palavra("android"), x._palavra(ANDROID)
+        x.nos = [No(_ABRE_NS, 1, _SEM, prefixo, endereco), No(_FECHA_NS, 1, _SEM, prefixo, endereco)]
+        x.por_xml(None, raiz, recurso)
+        return x
 
     # ------------------------------------------------------------------ ler
     def _ler(self, dados: bytes):
@@ -234,10 +323,7 @@ class Axml:
 
     def _nome_de_atributo(self, nome: str) -> int:
         """O número da palavra que é o NOME do atributo android:`nome` (cria se o manifesto não tem)."""
-        try:
-            numero = ATRIBUTOS[nome]
-        except KeyError:
-            raise ErroAxml(f"não sei o número do atributo android:{nome}") from None
+        numero = _numero_do_atributo(nome)
         for i, n in enumerate(self.numeros):
             if n == numero:
                 return i
@@ -319,7 +405,7 @@ class Axml:
                 return no.b
         raise ErroAxml("o manifesto não declara os atributos do Android (xmlns:android)")
 
-    def _montar_atributos(self, atributos: dict) -> list:
+    def _montar_atributos(self, atributos: dict, soltos: dict | None = None) -> list:
         prontos = []
         # os nomes primeiro: criar um nome de atributo muda o número das outras palavras
         nomes = {nome: self._nome_de_atributo(nome) for nome in atributos}
@@ -330,26 +416,85 @@ class Axml:
             elif isinstance(valor, Referencia):
                 at = Atributo(ns, nomes[nome], _SEM, _T_REFERENCIA, int(valor))
             elif isinstance(valor, int):
-                at = Atributo(ns, nomes[nome], _SEM, _T_INTEIRO, valor & 0xFFFFFFFF)
+                at = Atributo(ns, nomes[nome], _SEM, _T_HEXA if isinstance(valor, Hexa) else _T_INTEIRO,
+                              valor & 0xFFFFFFFF)
+            elif isinstance(valor, float):
+                at = Atributo(ns, nomes[nome], _SEM, _T_NUMERO, struct.unpack("<I", struct.pack("<f", valor))[0])
             elif isinstance(valor, str):
                 palavra = self._palavra(valor)
                 at = Atributo(ns, nomes[nome], palavra, _T_PALAVRA, palavra)
             else:
                 raise ErroAxml(f"não sei gravar o valor do atributo android:{nome}")
-            prontos.append((ATRIBUTOS[nome], at))
-        return [at for _, at in sorted(prontos, key=lambda par: par[0])]  # a ordem que o Android exige
+            prontos.append((_numero_do_atributo(nome), at))
+        prontos = [at for _, at in sorted(prontos, key=lambda par: par[0])]  # a ordem que o Android exige
+        for nome, texto in sorted((soltos or {}).items()):     # os sem "android:" vêm depois, e são só texto
+            palavra = self._palavra(texto)
+            prontos.append(Atributo(_SEM, self._palavra(nome), palavra, _T_PALAVRA, palavra))
+        return prontos
 
-    def por_elemento(self, dentro_de: int, nome: str, atributos: dict | None = None) -> int:
+    def por_atributo(self, i: int, nome: str, valor):
+        """Põe (ou troca) o atributo android:`nome` no elemento aberto em `i`."""
+        novo = self._montar_atributos({nome: valor})[0]
+        no = self.nos[i]
+        for k, at in enumerate(no.atributos):
+            if at.ns == novo.ns and at.nome == novo.nome:
+                no.atributos[k] = novo
+                return
+        numero = _numero_do_atributo(nome)
+        onde = 0
+        while onde < len(no.atributos) and no.atributos[onde].nome < len(self.numeros) \
+                and self.numeros[no.atributos[onde].nome] < numero:
+            onde += 1
+        no.atributos.insert(onde, novo)
+        no.posicoes = tuple(p + 1 if p > onde else p for p in no.posicoes)
+
+    def por_xml(self, dentro_de, elemento: ET.Element, recurso=None) -> int:
+        """Põe o `elemento` (do ElementTree), com tudo o que tem dentro, como último filho de `dentro_de`
+        (None = é a raiz de um XML novo). Devolve a posição dele na fila."""
+        if (elemento.text or "").strip() or any((f.tail or "").strip() for f in elemento):
+            raise ErroAxml(f"não sei gravar o texto solto dentro de <{elemento.tag}>")
+        feitos, soltos = atributos_do_xml(elemento, recurso)
+        if dentro_de is None:
+            prontos, palavra = self._montar_atributos(feitos, soltos), self._palavra(elemento.tag)
+            onde = len(self.nos) - 1
+            self.nos[onde:onde] = [No(_ABRE, 1, _SEM, _SEM, palavra, prontos), No(_FECHA, 1, _SEM, _SEM, palavra)]
+        else:
+            onde = self.por_elemento(dentro_de, elemento.tag, feitos, soltos)
+        for filho in elemento:
+            if isinstance(filho.tag, str):      # (comentário não tem nome)
+                self.por_xml(onde, filho, recurso)
+        return onde
+
+    def por_elemento(self, dentro_de: int, nome: str, atributos: dict | None = None,
+                     soltos: dict | None = None) -> int:
         """Põe o elemento `nome` como ÚLTIMO filho do elemento aberto em `dentro_de`.
 
         `atributos`: {nome do atributo do Android: valor} (texto, True/False, número ou Referencia).
+        `soltos`: {nome: texto} dos atributos que não são do Android.
         Devolve a posição do elemento novo na fila."""
-        feitos = self._montar_atributos(atributos or {})
+        feitos = self._montar_atributos(atributos or {}, soltos)
         palavra = self._palavra(nome)
         onde = self.fim(dentro_de)
         linha = self.nos[onde].linha
         self.nos[onde:onde] = [No(_ABRE, linha, _SEM, _SEM, palavra, feitos), No(_FECHA, linha, _SEM, _SEM, palavra)]
         return onde
+
+
+def atributos_do_xml(elemento: ET.Element, recurso=None) -> tuple:
+    """({atributo do Android: valor}, {outro atributo: texto}) de um elemento de XML de texto."""
+    do_android, soltos = {}, {}
+    for nome, texto in elemento.attrib.items():
+        if nome.startswith("{" + ANDROID + "}"):
+            nome = nome[len(ANDROID) + 2:]
+            do_android[nome] = valor_do_texto(nome, texto, recurso)
+        elif nome.startswith("{" + _FERRAMENTAS + "}"):
+            if nome.endswith("}node") and texto.startswith("remove"):
+                raise ErroAxml(f"não sei seguir tools:node=\"{texto}\"")
+        elif nome.startswith("{"):
+            raise ErroAxml(f"não sei gravar o atributo {nome}")
+        else:
+            soltos[nome] = texto
+    return do_android, soltos
 
 
 def _andar(indice: int, onde: int) -> int:

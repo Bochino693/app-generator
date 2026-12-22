@@ -31,7 +31,7 @@ on:
   workflow_dispatch:
     inputs:
       alvos:
-        description: "Quais combinações (ex.: 3.6-android,3.6-windows,quiosque) — vazio = todas"
+        description: "Quais combinações (ex.: 3.6-android,3.6-windows,quiosque,pecas) — vazio = todas"
         required: false
         default: ""
       cache:
@@ -272,6 +272,95 @@ jobs:
           path: ${{ runner.temp }}/lsg/logs
           if-no-files-found: ignore
           retention-days: 7
+
+  # ------------------------------------------------------------------ as peças Android dos jogos
+  # O jogo DE VERDADE, montado pelo Gerador com as peças dele (Arduino pelo USB, câmera), instalado e aberto
+  # no Android 7.1 (o das TV Box) e no 11: o registro do Android tem que contar que o Godot carregou cada peça.
+  # O APK fica só nesta máquina do GitHub: não vira artefato.
+  pecas:
+    name: Peças Android · ${{ matrix.jogo }}
+    if: ${{ contains(format(',{0},', github.event.inputs.alvos), ',pecas,') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { jogo: super-boxing, godot: "3.6.3" }
+          - { jogo: swish-arena, godot: "3.6.3" }
+          - { jogo: slam-arena, godot: "3.6.3" }
+          - { jogo: strike-kids, godot: "3.6.3" }
+          - { jogo: dragon-bowling-tvbox, godot: "3.6.3" }
+          - { jogo: lazer-shot, godot: "3.6.3" }
+          - { jogo: gol-flash-arena, godot: "4.6.1" }
+    env:
+      PYTHONUTF8: "1"
+      GODOT: ${{ matrix.godot }}
+      JOGO: ${{ matrix.jogo }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Godot (de Linux, sem tela) e o modelo oficial de Android
+        run: |
+          mkdir -p "$RUNNER_TEMP/godot" && cd "$RUNNER_TEMP/godot"
+          base="https://github.com/godotengine/godot-builds/releases/download/$GODOT-stable"
+          case "$GODOT" in
+            3.*) programa="Godot_v$GODOT-stable_linux_headless.64" ;;
+            *)   programa="Godot_v$GODOT-stable_linux.x86_64" ;;
+          esac
+          curl -fsSL --retry 3 -o godot.zip "$base/$programa.zip"
+          curl -fsSL --retry 3 -o modelos.tpz "$base/Godot_v$GODOT-stable_export_templates.tpz"
+          unzip -q godot.zip && mv "$programa" godot-de-linux
+          unzip -q -j modelos.tpz templates/android_release.apk
+          rm modelos.tpz godot.zip
+          ls -l
+
+      - name: Montar o jogo com o Gerador e conferir o APK
+        run: |
+          python -m pip install "zstandard>=0.22,<1" "pillow>=10,<12"
+          python tests/real/quiosque_no_emulador.py montar --jogo "$JOGO" --raiz "$RUNNER_TEMP/lsg" \
+            --godot "$RUNNER_TEMP/godot/godot-de-linux" \
+            --modelo "$RUNNER_TEMP/godot/android_release.apk" --saida apks
+
+      - name: Aceleração do emulador (KVM)
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Abrir no Android 7.1
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 25
+          target: google_apis
+          arch: x86
+          ram-size: 3072M
+          disk-size: 4096M
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none
+          script: python tests/real/quiosque_no_emulador.py pecas --pasta apks --saida provas/7
+
+      - name: Abrir no Android 11
+        if: ${{ !cancelled() }}
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          target: google_apis
+          arch: x86_64
+          ram-size: 3072M
+          disk-size: 4096M
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none
+          script: python tests/real/quiosque_no_emulador.py pecas --pasta apks --saida provas/11
 
   quiosque-emulador:
     name: Quiosque · Android ${{ matrix.android }} (emulador)

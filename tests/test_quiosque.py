@@ -171,7 +171,7 @@ class TestAxml(unittest.TestCase):
         with self.assertRaises(ErroAxml):
             x.por_elemento(app, "meta-data", {"inventado": "x"})
         with self.assertRaises(ErroAxml):
-            x.por_elemento(app, "meta-data", {"name": 1.5})
+            x.por_elemento(app, "meta-data", {"name": object()})
 
 
 class TestManifestoDoQuiosque(unittest.TestCase):

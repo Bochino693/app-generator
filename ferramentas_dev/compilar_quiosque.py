@@ -1,6 +1,9 @@
-"""Compila o complemento do MODO QUIOSQUE (os .java de ferramentas_dev/quiosque)
-e grava o resultado em lsgerador/modelos/quiosque.dex -- o arquivo que o Gerador
-junta ao APK dos jogos que pedem o quiosque.
+"""Compila os complementos Android do próprio Gerador:
+
+  * o MODO QUIOSQUE (ferramentas_dev/quiosque) -> lsgerador/modelos/quiosque.dex, que entra no APK
+    dos jogos que pedem o quiosque (quiosque.py);
+  * a TELA CHEIA de TV Box (ferramentas_dev/tela_cheia) -> lsgerador/modelos/tela_cheia.dex, que
+    entra no APK dos jogos que pedem isso no roteiro deles (nativos.py). Usa --qual tela_cheia.
 
 Só precisa rodar de novo quando um .java mudar. O PC de quem usa o Gerador não
 compila nada disto: ele recebe o quiosque.dex pronto, dentro do Gerador.
@@ -20,8 +23,9 @@ import tempfile
 from pathlib import Path
 
 RAIZ = Path(__file__).resolve().parents[1]
-FONTES = RAIZ / "ferramentas_dev" / "quiosque"
-DESTINO = RAIZ / "lsgerador" / "modelos" / "quiosque.dex"
+FONTES = RAIZ / "ferramentas_dev"
+ASSINATURAS = FONTES / "quiosque" / "stubs"
+DESTINO = RAIZ / "lsgerador" / "modelos"
 
 #: O Android mais antigo em que o complemento tem que abrir (o mesmo do motor do Godot 3.6).
 ANDROID_MINIMO = 19
@@ -36,8 +40,10 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--android-jar", required=True, type=Path)
     ap.add_argument("--d8-jar", required=True, type=Path)
-    ap.add_argument("--saida", type=Path, default=DESTINO)
+    ap.add_argument("--qual", default="quiosque", choices=["quiosque", "tela_cheia"])
+    ap.add_argument("--saida", type=Path)
     args = ap.parse_args()
+    args.saida = args.saida or DESTINO / f"{args.qual}.dex"
     for arquivo in (args.android_jar, args.d8_jar):
         if not arquivo.is_file():
             print(f"Não achei {arquivo}.")
@@ -47,9 +53,10 @@ def main() -> int:
         base = ["javac", "-nowarn", "-Xlint:-options", "-encoding", "UTF-8", "-source", "8", "-target", "8",
                 "-bootclasspath", args.android_jar]
         # 1. as assinaturas do Godot (só para o compilador saber que existem)
-        rodar(*base, "-d", tmp / "godot", *sorted((FONTES / "stubs").rglob("*.java")))
+        rodar(*base, "-d", tmp / "godot", *sorted(ASSINATURAS.rglob("*.java")))
         # 2. o complemento
-        rodar(*base, "-classpath", tmp / "godot", "-d", tmp / "classes", *sorted((FONTES / "src").rglob("*.java")))
+        rodar(*base, "-classpath", tmp / "godot", "-d", tmp / "classes",
+              *sorted((FONTES / args.qual / "src").rglob("*.java")))
         # 3. para o formato do Android (dex). O Godot fica de fora: ele já está no APK.
         (tmp / "dex").mkdir()
         rodar("java", "-cp", args.d8_jar, "com.android.tools.r8.D8", "--release", "--min-api", ANDROID_MINIMO,

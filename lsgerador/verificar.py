@@ -34,6 +34,7 @@ import zlib
 from pathlib import Path
 
 from . import aes, importar
+from .nativos import faltas_no_apk as pecas_faltando
 from .quiosque import faltas_no_apk as faltas_do_quiosque
 
 CABECALHO_SCRIPT_ABERTO = (b"GDSC", b"extends", b"\xef\xbb\xbfextends")
@@ -86,6 +87,9 @@ MOTOR_OK = "Motor do jogo com a chave desta máquina (ele abre o que foi criptog
 QUIOSQUE_OK = "Modo quiosque dentro do APK: o jogo pode ser a tela inicial da TV Box (abrir sozinho ao ligar)."
 QUIOSQUE_FALTANDO = ("O jogo pede o MODO QUIOSQUE, mas ele NÃO está inteiro dentro do APK ({faltas}). A TV Box "
                      "não abriria direto no jogo.")
+PECAS_OK = "As peças Android do jogo estão no APK (Arduino pelo USB, câmera... o que este jogo traz)."
+PECAS_FALTANDO = ("As peças Android deste jogo NÃO estão inteiras dentro do APK ({faltas}): o jogo abriria sem falar "
+                  "com o Arduino ou com a câmera.")
 MOTOR_ERRADO = ("O motor deste {tipo} NÃO carrega a chave desta máquina: o jogo NÃO ABRIRIA (o Godot avisa "
                 "“Couldn't load project data”). O motor criptografado deste PC foi compilado com outra chave -- "
                 "gere de novo (o Gerador recompila o motor sozinho); se repetir, mande o log da pasta “logs”.")
@@ -488,7 +492,8 @@ def _conferir_recursos(rel, tipo: str, projeto, nomes):
 
 
 def verificar_apk(caminho: Path, motor: str, cripto: bool, hash_hex: str, sal: str, chave: str = "",
-                  sem_trava: bool = False, quiosque: bool = False, projeto: Path | None = None) -> Relatorio:
+                  sem_trava: bool = False, quiosque: bool = False, projeto: Path | None = None,
+                  pecas=None) -> Relatorio:
     rel = Relatorio()
     try:
         zf = zipfile.ZipFile(caminho)
@@ -532,6 +537,12 @@ def verificar_apk(caminho: Path, motor: str, cripto: bool, hash_hex: str, sal: s
                 rel.erros.append(QUIOSQUE_FALTANDO.format(faltas="; ".join(faltas)))
             else:
                 rel.ok_itens.append(QUIOSQUE_OK)
+        if pecas is not None:  # o USB do Arduino, a câmera...: um APK sem elas abre, mas a máquina não joga
+            faltas = pecas_faltando(zf, pecas)
+            if faltas:
+                rel.erros.append(PECAS_FALTANDO.format(faltas="; ".join(faltas[:5])))
+            else:
+                rel.ok_itens.append(PECAS_OK)
 
         _conferir_recursos(rel, "APK", projeto, [n[len("assets/"):] for n in nomes if n.startswith("assets/")])
 
@@ -870,12 +881,13 @@ def verificar_exe(caminho: Path, motor: str, cripto: bool, hash_hex: str, sal: s
 
 def verificar(caminho: Path, plataforma: str, motor: str, cripto: bool, hash_hex: str, sal: str,
               chave: str = "", sem_trava: bool = False, quiosque: bool = False,
-              projeto: Path | None = None) -> Relatorio:
+              projeto: Path | None = None, pecas=None) -> Relatorio:
     """`chave` (64 hexadecimais) é a da máquina: com ela a conferência abre o que o Godot 4 criptografou.
 
     `sem_trava`: a montagem foi pedida SEM a trava do serial (aí `hash_hex` e `sal` não valem nada).
     `quiosque`: o jogo pede o modo quiosque (só APK): o complemento tem que estar inteiro lá dentro.
-    `projeto`: o código do jogo, para conferir se todas as imagens e sons foram junto."""
+    `projeto`: o código do jogo, para conferir se todas as imagens e sons foram junto.
+    `pecas`: as peças Android do jogo (nativos.Preparadas) que têm que estar no APK."""
     if plataforma == "android":
-        return verificar_apk(caminho, motor, cripto, hash_hex, sal, chave, sem_trava, quiosque, projeto)
+        return verificar_apk(caminho, motor, cripto, hash_hex, sal, chave, sem_trava, quiosque, projeto, pecas)
     return verificar_exe(caminho, motor, cripto, hash_hex, sal, chave, sem_trava, projeto)

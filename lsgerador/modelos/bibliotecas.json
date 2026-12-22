@@ -1,0 +1,50 @@
+{
+ "com.github.mik3y:usb-serial-for-android:3.11.0": {
+  "arquivo": "biblioteca-usb-serial-for-android-3.11.0.aar",
+  "url": "https://jitpack.io/com/github/mik3y/usb-serial-for-android/3.11.0/usb-serial-for-android-3.11.0.aar",
+  "sha256": "f74032134a4ded3276ccc02bec0d278015bc3c93ef04473b98fbda2771d7e439",
+  "tamanho": 68000,
+  "precisa": []
+ },
+ "com.github.jiangdongguo.AndroidUSBCamera:libausbc:3.2.7": {
+  "arquivo": "biblioteca-libausbc-3.2.7.aar",
+  "url": "https://jitpack.io/com/github/jiangdongguo/AndroidUSBCamera/libausbc/3.2.7/libausbc-3.2.7.aar",
+  "sha256": "8682c4c1ad040967d91c742034fe56e006c8ff51310d0966692bb9cef4886d8e",
+  "tamanho": 393496,
+  "precisa": [
+   "com.github.jiangdongguo.AndroidUSBCamera:libnative:3.2.7",
+   "com.github.jiangdongguo.AndroidUSBCamera:libuvc:3.2.7"
+  ]
+ },
+ "com.github.jiangdongguo.AndroidUSBCamera:libuvc:3.2.7": {
+  "arquivo": "biblioteca-libuvc-3.2.7.aar",
+  "url": "https://jitpack.io/com/github/jiangdongguo/AndroidUSBCamera/libuvc/3.2.7/libuvc-3.2.7.aar",
+  "sha256": "e84c859655607d3e47c96e33dedb37c69e5e974c636f005b2c6e9af79371dc54",
+  "tamanho": 653299,
+  "precisa": [
+   "com.github.jiangdongguo.AndroidUSBCamera:libuvccommon:3.2.7",
+   "com.elvishew:xlog:1.11.0"
+  ]
+ },
+ "com.github.jiangdongguo.AndroidUSBCamera:libnative:3.2.7": {
+  "arquivo": "biblioteca-libnative-3.2.7.aar",
+  "url": "https://jitpack.io/com/github/jiangdongguo/AndroidUSBCamera/libnative/3.2.7/libnative-3.2.7.aar",
+  "sha256": "05289b8f3221bcc9e0a7b5c1b999b3775ee1d894386f701033481ac9b0d12ebf",
+  "tamanho": 244928,
+  "precisa": []
+ },
+ "com.github.jiangdongguo.AndroidUSBCamera:libuvccommon:3.2.7": {
+  "arquivo": "biblioteca-libuvccommon-3.2.7.aar",
+  "url": "https://jitpack.io/com/github/jiangdongguo/AndroidUSBCamera/libuvccommon/3.2.7/libuvccommon-3.2.7.aar",
+  "sha256": "b112da6bebb5805d0bd847bbcc79706d3351e10863b6063b798377786d202afe",
+  "tamanho": 1030439,
+  "precisa": []
+ },
+ "com.elvishew:xlog:1.11.0": {
+  "arquivo": "biblioteca-xlog-1.11.0.aar",
+  "url": "https://repo.maven.apache.org/maven2/com/elvishew/xlog/1.11.0/xlog-1.11.0.aar",
+  "sha256": "a6c8e558fec1cd19b0d970210a2edb925d296aa1db469fbf619bbb093ddd6405",
+  "tamanho": 67086,
+  "precisa": []
+ }
+}
