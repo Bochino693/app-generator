@@ -1231,7 +1231,7 @@ def nada_perguntado(a: "Aparelho", conferir, segundos: int = 45) -> None:
     por_cima, fim = [], time.monotonic() + segundos     # (o Dragon Bowling perguntava aos 20 e poucos segundos)
     while time.monotonic() < fim:
         frente = a.na_frente()
-        if frente and not a.jogo_na_frente() and frente not in por_cima:
+        if frente and not frente.startswith(f"{a.pacote}/") and frente not in por_cima:
             por_cima.append(frente)
             log("   por cima da ativação: " + frente + "; foto: " + a.foto(f"por-cima{len(por_cima)}"))
         time.sleep(1.5)
@@ -1248,13 +1248,16 @@ def responder_perguntas(a: "Aparelho", conferir, segundos: int = 110) -> None:
     das perguntas tem que ser o "Sobrepor a outros apps": sem ele o jogo não abre sozinho ao ligar."""
     vistas, sobrepor, fim, parado = [], False, time.monotonic() + segundos, time.monotonic()
     while time.monotonic() < fim:
-        frente = a.na_frente()
-        if not frente or a.jogo_na_frente():
+        frente = a.na_frente()      # (uma leitura só: a página pode abrir entre uma leitura e outra)
+        if not frente or frente.startswith(f"{a.pacote}/"):
             if time.monotonic() - parado > (25 if sobrepor or a.sdk < 29 else segundos):
                 break       # (há um tempo sem pergunta nenhuma)
             time.sleep(1.5)
             continue
         time.sleep(1.5)     # (a tela acaba de abrir)
+        frente = a.na_frente() or frente
+        if frente.startswith(f"{a.pacote}/"):
+            continue
         vistas.append(frente)
         log(f"   o Android pergunta: {frente}; foto: {a.foto(f'pergunta{len(vistas)}')}")
         permitido = re.search(r"SYSTEM_ALERT_WINDOW: allow", sh("appops", "get", a.pacote, "SYSTEM_ALERT_WINDOW"))
