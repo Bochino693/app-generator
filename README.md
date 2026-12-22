@@ -700,13 +700,14 @@ digita o serial como o operador, e exige que o jogo destrave e ande. As fotos
 da tela saem no log (linhas `MINIATURA`). O emulador não tem Arduino nem
 câmera: a conversa com a placa só se prova no aparelho.
 
-**A tela de ativação.** Três defeitos vistos no Android, corrigidos na trava
+**A tela de ativação.** Quatro defeitos vistos no Android, corrigidos na trava
 padrão (vale para todos os jogos):
 
 - partes do jogo que "nunca pausam" seguiam vivas atrás da trava e pegavam as
   teclas do serial (no Dragon Bowling o 5 virava crédito: serial certo dava
   errado, e errar demais bloqueia a máquina). Agora **nada do jogo anda** até o
   serial entrar; depois tudo volta ao que era;
+- no Gol Flash Arena a tela de carregar do jogo ficava na frente da ativação;
 - no jogo que gira a tela para a TV em pé o quadro saía cortado;
 - o teclado do Android cobria o campo.
 
