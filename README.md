@@ -311,9 +311,9 @@ Pronto: da próxima vez que o aparelho ligar, o jogo abre direto.
   **tela inicial** do Android, e os dois primeiros têm a própria instalação
   guiada. Isso é do jogo e continua como o jogo faz, só que **depois do
   ativador**. Vale a pena escolher o jogo (**Sempre**): a caixa liga direto
-  nele e a pergunta não volta. Enquanto ninguém escolher, até o Android 9 eles
-  abrem a página da tela inicial uns 20 segundos depois de ligar; sem ninguém
-  ali, o jogo volta para a frente sozinho em menos de meio minuto.
+  nele. Até o Android 9 o Dragon Bowling ainda abre a página da tela inicial
+  uns 20 segundos depois de ligar, às vezes mesmo já escolhido; sem ninguém
+  ali, ela sai sozinha em poucos segundos e o jogo continua.
 - **DEVOLVER A TV**, no menu do operador desses jogos, continua valendo: aí nada
   abre o jogo sozinho.
 - APK gerado **sem a trava** também abre sozinho; nele as perguntas vêm logo
