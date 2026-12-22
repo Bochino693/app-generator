@@ -137,6 +137,15 @@ func _process(_delta):
 func contar():
 	var cena = get_tree().current_scene
 	print("LSSONDA quadros=", quadros, " parado=", get_tree().paused, " cena=", cena.name if cena != null else "nenhuma")
+	var trava = get_node_or_null("/root/Licenca")
+	if get_tree().paused and trava != null and trava.get("_botao") != null:
+		var b = trava._botao
+		var v = get_tree().root
+		var janela = Vector2(@JANELA@)
+		var meio = v.get_final_transform() * b.get_global_transform_with_canvas()
+		meio = (janela - Vector2(v.size)) / 2 + @MEIO@
+		print("LSBOTAO x=", int(meio.x), " y=", int(meio.y), " visivel=", b.is_visible_in_tree(), " botao=", b.get_global_rect(),
+			" campo=", trava._linha.get_global_rect(), " area=", trava._area, " tela=", v.get_visible_rect(), " janela=", janela)
 	get_tree().create_timer(3.0).connect("timeout", @CONTAR@)
 """
 
@@ -161,7 +170,13 @@ def por_a_sonda(fonte: Path, pasta: str) -> None:
             raise SystemExit(f"FALHOU: não achei {projeto} no código do jogo para pôr a sonda")
         base = "/".join(p for p in (entrada.namelist()[0].split("/")[0], pasta.strip("/")) if p)
         godot3 = "config_version=4" in texto
-        saida.writestr(f"{base}/ls_sonda.gd", SONDA.replace("@CONTAR@", 'self, "contar"' if godot3 else "contar"))
+        troca = {"@CONTAR@": 'self, "contar"' if godot3 else "contar",
+                 "@JANELA@": "OS.window_size" if godot3 else "DisplayServer.window_get_size()",
+                 "@MEIO@": "meio.xform(b.rect_size / 2)" if godot3 else "meio * (b.size / 2)"}
+        sonda = SONDA
+        for marca, valor in troca.items():
+            sonda = sonda.replace(marca, valor)
+        saida.writestr(f"{base}/ls_sonda.gd", sonda)
     os.replace(novo, fonte)
 
 
@@ -860,6 +875,13 @@ def tela_agora() -> tuple:
     return (int(achado.group(1)), int(achado.group(2))) if achado else (0, 0)
 
 
+def registro_grande() -> None:
+    """O registro do Android de fábrica é pequeno, e há jogo que o enche em segundos (os avisos do vídeo do
+    emulador): as linhas que a prova vai ler sumiam. Sem a poda automática dele também."""
+    adb("logcat", "-G", "16M")
+    adb("logcat", "-P", "")
+
+
 def prender_a_tela(presa: bool) -> tuple:
     """Prende a tela DEITADA, como a de uma TV Box (ou solta: o Android volta a girá-la para cada tela aberta).
 
@@ -1113,8 +1135,10 @@ def criptografados(args) -> int:
     return 1 if falhou else 0
 
 
-def digitar_o_serial(a: "Aparelho", serial: str, livre) -> bool:
-    """Digita o serial na tela de ativação, como o operador, até `livre()` dizer que o jogo foi liberado."""
+def digitar_o_serial(a: "Aparelho", serial: str, livre, botao=lambda: None) -> bool:
+    """Digita o serial na tela de ativação, como o operador, até `livre()` dizer que o jogo foi liberado.
+
+    `botao()`: onde está o ATIVAR agora, se a prova souber -- é onde o operador toca com o teclado fechado."""
     for vez in range(3):
         if not a.jogo_na_frente():      # (há jogo que abre uma tela do Android por cima, na primeira vez)
             log("   por cima do jogo: " + a.na_frente() + " (volto para o jogo)")
@@ -1130,7 +1154,13 @@ def digitar_o_serial(a: "Aparelho", serial: str, livre) -> bool:
         a.tecla("ENTER")
         if esperar(livre, 8):
             return True
-        # com o teclado na tela (Android 7.1) o Enter do robô não chega ao jogo: toca no ✓ dele, como o operador
+        # (o Enter do robô não chega ao jogo no Android 7.1: toca no ✓ do teclado, ou no ATIVAR se ele está fechado)
+        onde = botao()
+        if onde and "mInputShown=true" not in sh("dumpsys", "input_method"):
+            log(f"   teclado fechado: tocando no ATIVAR, em {onde}")
+            a.tocar(onde)
+            if esperar(livre, 12):
+                return True
         largura, altura = tela_agora()
         log(f"   tocando no ✓ do teclado ({largura}x{altura})")
         sh("input", "tap", int(largura * 0.95), int(altura * 0.95))
@@ -1152,6 +1182,7 @@ def finais(args) -> int:
     pasta, provas = Path(args.pasta), Path(args.saida)
     provas.mkdir(parents=True, exist_ok=True)
     adb("wait-for-device", tempo=300)
+    registro_grande()
     prender_a_tela(True)
     defeitos = []
 
@@ -1229,6 +1260,7 @@ def pecas(args) -> int:
     pasta, provas = Path(args.pasta), Path(args.saida)
     provas.mkdir(parents=True, exist_ok=True)
     adb("wait-for-device", tempo=300)
+    registro_grande()
     prender_a_tela(True)
     ficha = json.loads((pasta / "jogo.json").read_text(encoding="utf-8"))
     pacote, titulo = ficha["pacote"], ficha["titulo"]
@@ -1274,18 +1306,23 @@ def pecas(args) -> int:
                     re.findall(r"LSSONDA quadros=(\d+) parado=(\w+) cena=(.*)", "\n".join(registro()))]
         antes = esperar(sonda, 30)
         conferir(antes and antes[-1][1], "sem o serial, o jogo fica parado na trava", str(antes[-1:]))
-        digitar_o_serial(a, ficha["serial"], lambda: sonda() and not sonda()[-1][1])
+        def botao():
+            achados = re.findall(r"LSBOTAO x=(-?\d+) y=(-?\d+)", "\n".join(registro()))
+            return tuple(int(n) for n in achados[-1]) if achados else None
+        digitar_o_serial(a, ficha["serial"], lambda: sonda() and not sonda()[-1][1], botao)
+        for linha in [x for x in registro() if "LSBOTAO" in x][-1:]:
+            log("   a tela de ativação: " + linha.split("LSBOTAO", 1)[1].strip()[:260])
         liberou = sonda()
         if conferir(liberou and not liberou[-1][1], "com o serial digitado, o jogo é liberado", str(liberou[-1:])):
             time.sleep(45)          # (carrega, aquece, chega ao menu)
             agora = sonda()
-            quadros = agora[-1][0] - liberou[-1][0]
+            quadros = agora[-1][0] - liberou[-1][0] if agora else 0
             conferir(quadros > 20 and not agora[-1][1], f"o jogo anda depois do serial ({quadros} quadros em 45 s)")
             conferir(not a.mostrar_quedas("depois do serial"), "o jogo não caiu depois do serial")
             conferir(a.pid(), "o jogo continua aberto depois do serial")
-            log(f"   cena: {agora[-1][2]}; na frente: {a.na_frente()}; foto: {a.foto('jogando')}")
+            log(f"   cena: {agora[-1][2] if agora else '?'}; na frente: {a.na_frente()}; foto: {a.foto('jogando')}")
         log("   o que o jogo escreveu:")
-        for linha in [x for x in registro() if re.match(r"\w/[Gg]odot\s*\(", x) and "LSSONDA" not in x][-25:]:
+        for linha in [x for x in registro() if re.match(r"\w/[Gg]odot\s*\(", x) and "LSSONDA" not in x and "LSBOTAO" not in x][-25:]:
             log("      " + linha[:220])
         (provas / "registro.txt").write_text(adb("logcat", "-d", "-v", "time", tempo=180), encoding="utf-8")
     log("TUDO CERTO" if not defeitos else f"FALHOU: {'; '.join(defeitos)}")
