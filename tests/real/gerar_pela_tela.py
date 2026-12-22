@@ -250,8 +250,14 @@ def abrir_o_jogo(arquivo: Path, serial: str, nome: str) -> tuple:
                 for linha in janelas_abertas():
                     print("    janela:", linha, flush=True)
                 return "", "a tela do serial não apareceu" + (f": fechou (código {codigo})" if codigo is not None else "")
+            # (a primeira foto pode pegar a troca da imagem de abertura do jogo, que o motor mostra antes de qualquer
+            # código, pela ativação. Em seguida a ativação tem que estar sozinha na tela)
+            limpa = olhar(5, lambda f: tela_da_trava.na_trava(f) and not tela_da_trava.jogo_em_volta(f))
+            foto = limpa or foto_do_jogo(proc.pid) or foto
             tela_da_trava.miniatura(foto, f"{nome}-ativacao")
-            visto.append("pediu o serial")
+            if limpa is None:
+                return "", f"o jogo aparece em volta da ativação ({tela_da_trava.jogo_em_volta(foto)} pontos da borda)"
+            visto.append("pediu o serial, sozinho na tela")
             time.sleep(1)
             digitar(proc.pid, serial)
             if olhar(25, lambda f: not tela_da_trava.na_trava(f)) is None:

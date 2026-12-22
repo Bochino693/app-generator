@@ -37,6 +37,16 @@ def na_trava(imagem) -> bool:
     return parte_da_trava(imagem) >= MINIMO
 
 
+def jogo_em_volta(imagem) -> int:
+    """Com a ativação na tela, quantos pontos da BORDA da foto são de outra coisa (o jogo, a abertura dele).
+
+    A borda só pode ter a cor da trava ou as faixas pretas de quem joga em outro formato de tela."""
+    pequena = imagem.convert("RGB").resize((160, 90), 0)
+    fundo = cor_do_fundo()
+    borda = [(x, y) for x in range(160) for y in (0, 1, 88, 89)] + [(x, y) for y in range(90) for x in (0, 1, 158, 159)]
+    return sum(any(c > f + 4 for c, f in zip(ponto, fundo)) for ponto in map(pequena.getpixel, borda))
+
+
 def cores(imagem) -> int:
     """Quantas cores diferentes há na tela, de longe (tela vazia ou preta = 1 ou 2)."""
     return len(set(imagem.convert("RGB").resize((96, 54)).getdata()))

@@ -239,8 +239,7 @@ def montar(args) -> int:
     else:
         commit = baixar_do_github(repo, fonte)
     log(f"   commit {commit[:7] or '?'}")
-    if args.jogo:
-        por_a_sonda(fonte, variante.get("pasta") or "")
+    por_a_sonda(fonte, variante.get("pasta") or "")
     # (o Godot de Linux sem tela não fecha sozinho depois de importar: o godot_sem_tela.py fecha)
     comando_godot = [sys.executable, str(Path(__file__).with_name("godot_sem_tela.py")), str(godot)]
     site = SiteFalso(fonte, chave=CHAVE, numero=31, serial=SERIAL, jogo=slug)
@@ -562,7 +561,7 @@ class Aparelho:
         return bool(esperar(lambda: sh("getprop", "sys.boot_completed").strip() == "1", segundos, 5))
 
 
-def provar_um(apk: Path, pacote: str, provas: Path, rotulo: str, titulo: str = "") -> tuple:
+def provar_um(apk: Path, pacote: str, provas: Path, rotulo: str, titulo: str = "", serial: str = "") -> tuple:
     """Roda o roteiro inteiro com um APK. Devolve (defeitos, limites do aparelho); sem defeitos = tudo certo."""
     a = Aparelho(pacote, provas)
     defeitos, limites = [], []
@@ -592,6 +591,9 @@ def provar_um(apk: Path, pacote: str, provas: Path, rotulo: str, titulo: str = "
     def sem_queda(quando: str) -> bool:
         return conferir(not a.mostrar_quedas(quando), f"o jogo não caiu ({quando})")
 
+    def do_jogo_agora() -> str:
+        return "\n".join(x for x in adb("logcat", "-d", "-v", "brief", tempo=120).splitlines() if "LSSONDA" in x or "LSBOTAO" in x)
+
     def fim():
         (provas / f"{rotulo}-registro.txt").write_text(adb("logcat", "-d", "-v", "time", tempo=180), encoding="utf-8")
         adb("uninstall", pacote)
@@ -615,7 +617,15 @@ def provar_um(apk: Path, pacote: str, provas: Path, rotulo: str, titulo: str = "
 
     log("2. Abrir o jogo pela lista de apps")
     a.abrir_pela_lista()
-    ligou = esperar(a.inicio_ligada, 150)
+    if serial:
+        # antes do serial o jogo não se oferece como tela inicial: o quiosque dele fica esperando a ativação
+        conferir(esperar(lambda: "LSSONDA" in do_jogo_agora(), 150), "o jogo abriu na tela do serial")
+        nada_perguntado(a, conferir, 25)
+        livre = lambda: "ativado: " in adb("logcat", "-d", "-s", "LazerLigar", tempo=120)
+        conferir(digitar_o_serial(a, serial, livre, lambda: onde_esta_o_ativar(do_jogo_agora())),
+                 "com o serial digitado, o jogo é liberado")
+        responder_perguntas(a, conferir)
+    ligou = esperar(a.inicio_ligada, 60 if serial else 150)
     pid = a.pid()
     conferir(bool(pid), "o jogo abriu (o processo está vivo)")
     conferir(ligou, "o jogo ligou o quiosque sozinho (o complemento respondeu ao jogo)",
@@ -851,7 +861,7 @@ def provar(args) -> int:
 
     resultados = []
     for apk, rotulo in tentativas:
-        defeitos, limites = provar_um(apk, pacote, provas, rotulo, jogo.get("titulo", ""))
+        defeitos, limites = provar_um(apk, pacote, provas, rotulo, jogo.get("titulo", ""), jogo.get("serial", ""))
         resultados.append((rotulo, defeitos, limites))
         if not defeitos and rotulo == "como-o-Gerador-entrega":
             break   # o original passou: a cópia para emulador não acrescenta nada
@@ -1171,6 +1181,12 @@ def criptografados(args) -> int:
     return 1 if falhou else 0
 
 
+def onde_esta_o_ativar(registro: str):
+    """Onde a sonda diz que está o botão ATIVAR (None se ela não disse)."""
+    achados = re.findall(r"LSBOTAO x=(-?\d+) y=(-?\d+)", registro)
+    return tuple(int(n) for n in achados[-1]) if achados else None
+
+
 def digitar_o_serial(a: "Aparelho", serial: str, livre, botao=lambda: None) -> bool:
     """Digita o serial na tela de ativação, como o operador, até `livre()` dizer que o jogo foi liberado.
 
@@ -1202,6 +1218,9 @@ def digitar_o_serial(a: "Aparelho", serial: str, livre, botao=lambda: None) -> b
         sh("input", "tap", int(largura * 0.95), int(altura * 0.95))
         if esperar(livre, 12):
             return True
+        if "mInputShown=true" in sh("dumpsys", "input_method"):
+            a.tecla("BACK")     # (teclado de TV não tem o ✓ naquele canto: fecha, e na próxima toca no ATIVAR)
+            time.sleep(1)
         log(f"   o serial não entrou ({vez + 1}ª vez): na frente {a.na_frente()}; foto: {a.foto(f'serial{vez}')}")
     return False
 
@@ -1448,10 +1467,8 @@ def pecas(args) -> int:
         antes = esperar(sonda, 30)
         conferir(antes and antes[-1][1], "sem o serial, o jogo fica parado na trava", str(antes[-1:]))
         nada_perguntado(a, conferir, 20)
-        def botao():
-            achados = re.findall(r"LSBOTAO x=(-?\d+) y=(-?\d+)", "\n".join(registro()))
-            return tuple(int(n) for n in achados[-1]) if achados else None
-        digitar_o_serial(a, ficha["serial"], lambda: sonda() and not sonda()[-1][1], botao)
+        digitar_o_serial(a, ficha["serial"], lambda: sonda() and not sonda()[-1][1],
+                         lambda: onde_esta_o_ativar("\n".join(registro())))
         for linha in [x for x in registro() if "LSBOTAO" in x][-1:]:
             log("   a tela de ativação: " + linha.split("LSBOTAO", 1)[1].strip()[:260])
         liberou = sonda()
