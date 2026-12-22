@@ -1044,6 +1044,10 @@ def pecas(args) -> int:
         conferir(not a.mostrar_quedas("ao abrir"), "o jogo não caiu")
         conferir(a.pid(), "o jogo continua aberto depois de 40 segundos")
         log("   na frente: " + a.na_frente() + "; foto: " + a.foto("aberto"))
+        time.sleep(15)
+        log("   15 s depois: " + a.foto("depois") + "; o que o jogo escreveu:")
+        for linha in [x for x in registro() if re.match(r"\w/[Gg]odot\s*\(", x)][-12:]:
+            log("      " + linha[:220])
         (provas / "registro.txt").write_text(adb("logcat", "-d", "-v", "time", tempo=180), encoding="utf-8")
     log("TUDO CERTO" if not defeitos else f"FALHOU: {'; '.join(defeitos)}")
     return 1 if defeitos else 0

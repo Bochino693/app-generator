@@ -149,7 +149,7 @@ class CasoPecas(CasoComPasta):
     def escrever(self, nome, texto):
         alvo = self.jogo / nome
         alvo.parent.mkdir(parents=True, exist_ok=True)
-        alvo.write_text(texto, encoding="utf-8")
+        alvo.write_text(texto, encoding="utf-8", newline="\n")
 
     def com_plugin(self, remotas=""):
         self.escrever("project.godot", "[application]\n")
@@ -199,15 +199,14 @@ class TestProcurar(CasoPecas):
         self.assertEqual(self.procurar("4.6.1").complementos[0].arquivo, self.jogo / "addons/Usb/bin/Usb.aar")
 
     def test_camera_e_seta_ligam_no_projeto_so_nesta_montagem(self):
-        self.escrever("project.godot", "[tela]\nseta_nula=false\n")
-        self.escrever("project.godot", "tela/seta_nula=false\r\ncamera/nativa=false\r\nresto=1\r\n")
+        (self.jogo / "project.godot").write_bytes(b"tela/seta_nula=false\r\ncamera/nativa=false\r\nresto=1\r\n")
         zip_de(self.jogo / "android_camera/camera.jar", {"a.class": classe("a")})
         pecas = self.procurar()
         self.assertTrue(pecas.seta_nula)
         self.assertEqual(len(pecas.codigo), 1)
         dados = (self.jogo / "project.godot").read_bytes()
-        self.assertEqual(nativos.ajustar_projeto(dados, pecas.ajustes).replace(b"\r\n", b"\n").split(b"\n")[:3],
-                         [b"tela/seta_nula=true", b"camera/nativa=true", b"resto=1"])
+        self.assertEqual(nativos.ajustar_projeto(dados, pecas.ajustes),
+                         b"tela/seta_nula=true\r\ncamera/nativa=true\r\nresto=1\r\n")
 
 
 class TestPreparar(CasoPecas):
