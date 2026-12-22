@@ -40,14 +40,12 @@ import java.util.List;
  *    por onde o Android faz perguntas (usar o Arduino que está no USB, ser a
  *    tela inicial) ficam desligadas, e voltam a ser como eram na ativação.
  *
- * SÓ NÃO VOLTA a oferta de fábrica de ser a tela inicial (Dragon Bowling, Strike
- * Kids, Swish Arena). Ela servia para o jogo abrir ao ligar, o que agora é desta
- * peça; e, com ela, o jogo abria a página "tela inicial" do Android por cima de
- * si mesmo 20 s depois de ligar, sem ninguém na frente da máquina. Fica como está
- * se o jogo já foi escolhido como tela inicial, se foi o operador que a ligou nas
- * configurações do jogo (o quiosque dos Kids), ou se é a única: a TV Box preparada
- * pelo PREPARAR_TV.bat de um jogo está com a de fábrica desligada, e desligar
- * também a do jogo a deixaria sem nenhuma.
+ * A tela inicial que o jogo traz volta SEMPRE a ser como era: no Dragon Bowling e
+ * no Strike Kids, desligada quer dizer "o operador devolveu a TV", e aí nem o
+ * "ligou" nem o guarda do próprio jogo trazem o jogo para a frente. É por isso que
+ * a Ligou também olha isso (devolvida). E a única tela inicial do aparelho não é
+ * desligada nem antes do ativador: a TV Box preparada pelo PREPARAR_TV.bat de um
+ * jogo está com a de fábrica desligada, e ficaria sem nenhuma.
  *
  * Quem diz que o jogo está liberado é a trava: ela grava o arquivo LIBERADO na
  * pasta do jogo. Esse arquivo não abre nada: sem o serial a trava continua lá.
@@ -60,6 +58,8 @@ public class Ligar extends Application {
     private static final String LIBERADO = "lazer_liberado";
     /** No manifesto: "sim" se o APK foi gerado sem a trava. */
     private static final String SEM_TRAVA = "br.com.lazersport.ligar.SEM_TRAVA";
+    /** No manifesto: "sim" se o jogo traz o próprio aviso de "ligou". */
+    private static final String JOGO_ABRE = "br.com.lazersport.ligar.JOGO_ABRE";
     private static final String GUARDADO = "lazer_ligar";
     private static final String USB = "android.hardware.usb.action.USB_DEVICE_ATTACHED";
 
@@ -107,7 +107,6 @@ public class Ligar extends Application {
             desde = SystemClock.elapsedRealtime();
             if (liberado) {
                 abrirPortas();
-                tirarOferta();
             } else if (!new File(getFilesDir(), COMPROVANTE).exists()) {
                 fecharPortas();     // (desligar a tela inicial de máquina já ativada faria a TV Box perguntar de novo qual usar)
             }
@@ -224,7 +223,6 @@ public class Ligar extends Application {
             sossegadoDesde = agora;
             Log.i(MARCA, "ativado: as perguntas do Android estao liberadas");
             abrirPortas();
-            tirarOferta();
         }
         if (!estaLiberado()) {      // (a trava não aceitou a ativação guardada: voltou a pedir o serial)
             liberado = false;
@@ -363,13 +361,10 @@ public class Ligar extends Application {
                 continue;
             }
             String classe = chave.substring(6);
-            ComponentName c = new ComponentName(getPackageName(), classe);
-            int era = p.getInt(chave, 0);
             try {
-                if (era != PackageManager.COMPONENT_ENABLED_STATE_DEFAULT || !daCasa(c) || unicaTelaInicial()) {
-                    pm.setComponentEnabledSetting(c, era, PackageManager.DONT_KILL_APP);
-                    Log.i(MARCA, "de volta: " + classe);
-                }
+                pm.setComponentEnabledSetting(new ComponentName(getPackageName(), classe), p.getInt(chave, 0),
+                        PackageManager.DONT_KILL_APP);
+                Log.i(MARCA, "de volta: " + classe);
             } catch (Throwable erro) {
                 Log.w(MARCA, "abrir " + classe, erro);     // (a versão nova do jogo pode não ter mais essa tela)
             }
@@ -403,22 +398,25 @@ public class Ligar extends Application {
         return true;
     }
 
-    /** Desliga a oferta de fábrica de ser a tela inicial (a que ninguém ligou nem escolheu). */
-    private void tirarOferta() {
+    /** O jogo traz o próprio aviso de "ligou" (e o guarda, e o menu "DEVOLVER A TV" que manda nos dois)? */
+    boolean jogoAbre() {
+        return "sim".equals(noManifesto(JOGO_ABRE));
+    }
+
+    /** O operador devolveu a TV no menu do jogo: a tela inicial dele está desligada, e não foi por aqui. */
+    boolean devolvida() {
         try {
-            PackageManager pm = getPackageManager();
-            if (jaEhATelaInicial() || unicaTelaInicial()) {
-                return;
-            }
+            SharedPreferences p = getSharedPreferences(GUARDADO, MODE_PRIVATE);
             for (ComponentName c : portas()) {
-                if (daCasa(c) && pm.getComponentEnabledSetting(c) == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT) {
-                    pm.setComponentEnabledSetting(c, PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP);
-                    Log.i(MARCA, "nao se oferece como tela inicial: " + c.getClassName());
+                if (jogoAbre() && daCasa(c) && !p.contains("porta:" + c.getClassName())
+                        && getPackageManager().getComponentEnabledSetting(c) == PackageManager.COMPONENT_ENABLED_STATE_DISABLED) {
+                    return true;
                 }
             }
         } catch (Throwable erro) {
-            Log.w(MARCA, "oferta", erro);
+            Log.w(MARCA, "devolvida", erro);
         }
+        return false;
     }
 
     // ------------------------------------------------------------ abrir o jogo

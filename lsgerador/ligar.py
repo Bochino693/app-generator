@@ -26,7 +26,7 @@ from .util import ErroGerador
 CODIGO = pasta_modelos() / "ligar.dex"
 PACOTE = "br.com.lazersport.ligar."
 APLICACAO, AVISO = PACOTE + "Ligar", PACOTE + "Ligou"
-SEM_TRAVA = PACOTE + "SEM_TRAVA"
+SEM_TRAVA, JOGO_ABRE = PACOTE + "SEM_TRAVA", PACOTE + "JOGO_ABRE"
 _LIGOU = ("android.intent.action.BOOT_COMPLETED", "android.intent.action.QUICKBOOT_POWERON",
           "com.htc.intent.action.QUICKBOOT_POWERON")
 _PERMISSOES = ("android.permission.RECEIVE_BOOT_COMPLETED", "android.permission.SYSTEM_ALERT_WINDOW")
@@ -51,11 +51,12 @@ def mudar_manifesto(dados: bytes, sem_trava: bool) -> bytes:
         raise ErroAxml(f"o jogo já usa uma aplicação própria ({dona})")
     x.por_atributo(app, "name", APLICACAO)
     x.por_elemento(app, "meta-data", {"name": SEM_TRAVA, "value": "sim" if sem_trava else "nao"})
-    if not _abre_ao_ligar(x, app):      # o jogo que já traz o dele continua com o dele
-        aviso = x.por_elemento(app, "receiver", {"name": AVISO, "enabled": True, "exported": True})
-        filtro = x.por_elemento(aviso, "intent-filter")
-        for acao in _LIGOU:
-            x.por_elemento(filtro, "action", {"name": acao})
+    # (o jogo que já traz o dele continua com o dele: o daqui vai junto, como segunda garantia, e precisa saber)
+    x.por_elemento(app, "meta-data", {"name": JOGO_ABRE, "value": "sim" if _abre_ao_ligar(x, app) else "nao"})
+    aviso = x.por_elemento(app, "receiver", {"name": AVISO, "enabled": True, "exported": True})
+    filtro = x.por_elemento(aviso, "intent-filter")
+    for acao in _LIGOU:
+        x.por_elemento(filtro, "action", {"name": acao})
     for nome in _PERMISSOES:
         if nome not in ja:
             x.por_elemento(topo, "uses-permission", {"name": nome})

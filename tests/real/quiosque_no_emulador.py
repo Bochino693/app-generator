@@ -929,6 +929,17 @@ def registro_grande() -> None:
     emulador): as linhas que a prova vai ler sumiam. Sem a poda automática dele também."""
     adb("logcat", "-G", "16M")
     adb("logcat", "-P", "")
+    fechar_o_adb_de_dentro()
+
+
+def fechar_o_adb_de_dentro() -> None:
+    """Numa TV Box a depuração pela REDE vem desligada; no emulador ela fica aberta e nem pergunta nada. O Dragon
+    Bowling e o Strike Kids usam essa porta, se existir, para preparar a TV sozinhos (desligam a tela inicial do
+    aparelho): no Android 14 do emulador isso derrubava o próprio sistema e a tela ficava preta. Fecha só o caminho
+    de um app do aparelho até ela; o do robô vem de fora."""
+    saida = sh("su", "0", "iptables", "-I", "OUTPUT", "-o", "lo", "-p", "tcp", "--dport", "5555", "-j", "REJECT").strip()
+    if saida:
+        log("   (porta da depuração por dentro do aparelho: " + saida[:120] + ")")
 
 
 def prender_a_tela(presa: bool) -> tuple:
@@ -1267,7 +1278,7 @@ def responder_perguntas(a: "Aparelho", conferir, segundos: int = 110) -> None:
             a.por_que()
             break
         permitido = re.search(r"SYSTEM_ALERT_WINDOW: allow", sh("appops", "get", a.pacote, "SYSTEM_ALERT_WINDOW"))
-        if "settings" in frente.lower() and not permitido:
+        if a.sdk >= 29 and "settings" in frente.lower() and not permitido:
             sobrepor = True
             sh("appops", "set", a.pacote, "SYSTEM_ALERT_WINDOW", "allow")
             a.tecla("BACK")
@@ -1291,8 +1302,11 @@ def responder_perguntas(a: "Aparelho", conferir, segundos: int = 110) -> None:
     conferir(esperar(a.jogo_na_frente, 20, 2), "respondidas as perguntas, o jogo está na frente", a.na_frente())
 
 
-def religar(a: "Aparelho", conferir) -> bool:
-    """Desliga e liga o aparelho: o jogo tem que abrir sozinho, sem ninguém tocar em nada."""
+def religar(a: "Aparelho", conferir, tolera: int = 0) -> bool:
+    """Desliga e liga o aparelho: o jogo tem que abrir sozinho, sem ninguém tocar em nada, e ficar na frente.
+
+    `tolera`: por quantos segundos uma página do Android pode cobrir o jogo antes de ele voltar sozinho (o Dragon
+    Bowling e o Strike Kids abrem a da tela inicial enquanto ninguém os escolhe)."""
     log("   RELIGANDO O APARELHO")
     adb("reboot")
     time.sleep(12)
@@ -1304,8 +1318,25 @@ def religar(a: "Aparelho", conferir) -> bool:
                      f"na frente: {a.na_frente()}")
     if abriu:
         log(f"   aberto {time.monotonic() - ligado:.0f} s depois de o Android terminar de ligar")
-        time.sleep(40)      # (a tela da TV Box termina de carregar depois e podia ficar por cima)
-        abriu = conferir(a.jogo_na_frente() and a.pid(), "40 s depois ele continua na frente", f"na frente: {a.na_frente()}")
+        # (a tela da TV Box termina de carregar depois e podia ficar por cima: olha o tempo todo)
+        fim, coberto, por_cima = time.monotonic() + (110 if tolera else 45), 0.0, []
+        antes = time.monotonic()
+        while time.monotonic() < fim:
+            time.sleep(2)
+            frente, agora = a.na_frente(), time.monotonic()
+            if not frente.startswith(f"{a.pacote}/"):
+                coberto += agora - antes
+                if frente not in por_cima:
+                    por_cima.append(frente)
+                    log(f"   {agora - ligado:.0f} s depois de ligar, por cima do jogo: {frente or 'nada'}; foto: "
+                        + a.foto(f"coberto{len(por_cima)}"))
+            antes = agora
+        certo = coberto <= tolera + 6 if tolera else not por_cima or (coberto < 6 and a.jogo_na_frente())
+        abriu = conferir(certo and a.jogo_na_frente() and a.pid(), "…e continua na frente"
+                         + (f" (ou volta sozinho em até {tolera} s)" if tolera else ""),
+                         f"coberto por {coberto:.0f} s: {', '.join(por_cima)}; agora na frente: {a.na_frente()}")
+        if por_cima:
+            log(f"   ficou coberto por {coberto:.0f} s no total")
     log("   sobrepor a outros apps: " + (" ".join(sh("appops", "get", a.pacote, "SYSTEM_ALERT_WINDOW").split())[:160] or "?"))
     if not abriu:
         for linha in [x for x in adb("logcat", "-d", "-v", "time", tempo=180).splitlines() if re.search(
@@ -1527,15 +1558,18 @@ def pecas(args) -> int:
         for linha in [x for x in registro() if re.match(r"\w/[Gg]odot\s*\(", x) and "LSSONDA" not in x and "LSBOTAO" not in x][-25:]:
             log("      " + linha[:220])
         (provas / "registro.txt").write_text(adb("logcat", "-d", "-v", "time", tempo=180), encoding="utf-8")
-        oferecia = any("nao se oferece como tela inicial: " in linha for linha in registro())
-        if oferecia:
-            conferir(a.pacote not in a.candidatos("HOME"), "depois do serial, o jogo não pede mais para ser a tela inicial")
-        if liberou and religar(a, conferir):
+        inicio = next((x.strip() for x in a.candidatos("HOME").splitlines() if x.strip().startswith(a.pacote + "/")), "")
+        if any("desligada: " in x and re.search(r"Inicio", x) for x in registro()):
+            conferir(inicio, "depois do serial, a tela inicial do jogo volta a ser como ele traz")
+        if liberou and religar(a, conferir, 35 if inicio and a.sdk < 29 else 0):
             agora = esperar(lambda: re.findall(r"LSSONDA quadros=(\d+) parado=(\w+)", "\n".join(
                 adb("logcat", "-d", "-v", "brief", tempo=120).splitlines())), 60, 4)
             conferir(agora and agora[-1][1].lower() == "false", "aberto sozinho, o jogo já está liberado", str(agora[-1:]))
             log("   foto: " + a.foto("religado"))
-        if oferecia and a.sdk < 30:
+        if inicio and a.sdk < 30:
+            log(f"   O OPERADOR ESCOLHE O JOGO COMO TELA INICIAL: {inicio}: "
+                + sh("pm", "set-home-activity", inicio).strip()[:120])
+            religar(a, conferir)
             so_a_do_jogo(a, pasta / "jogo-emulador.apk", ficha["serial"], conferir)
     log("TUDO CERTO" if not defeitos else f"FALHOU: {'; '.join(defeitos)}")
     return 1 if defeitos else 0

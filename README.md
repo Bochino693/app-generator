@@ -280,7 +280,8 @@ proteção nenhuma.
 
 Ligou a TV Box na tomada, o jogo abre — **em todos os APKs**, sem escolher
 nada na tela do Gerador (da 2.2.0 em diante). O jogo que já trazia isso no
-código dele continua do jeito dele; nos outros o Gerador põe a peça.
+código dele continua do jeito dele, e a peça do Gerador vai junto como segunda
+garantia; nos outros é ela que abre.
 
 Na máquina, na primeira vez:
 
@@ -306,13 +307,15 @@ Pronto: da próxima vez que o aparelho ligar, o jogo abre direto.
 - O jogo precisa ter sido **aberto uma vez** depois de instalado: antes disso
   o Android não avisa o aplicativo que o aparelho ligou.
 - Nada aparece por cima do jogo: nenhum aviso, janela ou botão.
-- O Dragon Bowling, o Strike Kids e o Swish Arena se ofereciam também como
-  **tela inicial** do Android, para abrir ao ligar. Não precisam mais, e a
-  oferta sai: por causa dela o Dragon Bowling abria uma página do Android por
-  cima dele mesmo, 20 segundos depois de ligar. Máquina que já escolheu o jogo
-  como tela inicial continua como está, e o quiosque dos Kids também. TV Box
-  que está com a tela de fábrica desligada (preparada pelo `PREPARAR_TV.bat` de
-  um jogo) fica com a do jogo, para nunca ficar sem nenhuma.
+- O Dragon Bowling, o Strike Kids e o Swish Arena se oferecem também como
+  **tela inicial** do Android, e os dois primeiros têm a própria instalação
+  guiada. Isso é do jogo e continua como o jogo faz, só que **depois do
+  ativador**. Vale a pena escolher o jogo (**Sempre**): a caixa liga direto
+  nele e a pergunta não volta. Enquanto ninguém escolher, até o Android 9 eles
+  abrem a página da tela inicial uns 20 segundos depois de ligar; sem ninguém
+  ali, o jogo volta para a frente sozinho em menos de meio minuto.
+- **DEVOLVER A TV**, no menu do operador desses jogos, continua valendo: aí nada
+  abre o jogo sozinho.
 - APK gerado **sem a trava** também abre sozinho; nele as perguntas vêm logo
   que o jogo abre.
 - Caixa com um gerenciador de inicialização próprio pode ter a sua lista de

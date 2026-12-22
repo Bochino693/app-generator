@@ -33,7 +33,7 @@ class TestManifesto(unittest.TestCase):
         self.assertIs(r["abertos"][ligar.AVISO], True)      # o Android 12+ não instala sem isto escrito
         self.assertLessEqual({"android.permission.RECEIVE_BOOT_COMPLETED", "android.permission.SYSTEM_ALERT_WINDOW"},
                              set(r["permissoes"]))
-        self.assertEqual(r["recados"][ligar.SEM_TRAVA], "nao")
+        self.assertEqual((r["recados"][ligar.SEM_TRAVA], r["recados"][ligar.JOGO_ABRE]), ("nao", "nao"))
 
     def test_sem_a_trava_vem_escrito(self):
         self.assertEqual(resumo(ligar.mudar_manifesto(MANIFESTO, sem_trava=True))["recados"][ligar.SEM_TRAVA], "sim")
@@ -46,7 +46,8 @@ class TestManifesto(unittest.TestCase):
         x.por_elemento(x.raiz(), "uses-permission", {"name": "android.permission.RECEIVE_BOOT_COMPLETED"})
         r = resumo(ligar.mudar_manifesto(x.bytes(), sem_trava=False))
         self.assertIn("com.jogo.Ligou", r["avisos"])
-        self.assertNotIn(ligar.AVISO, r["avisos"])          # um só: dois abririam o jogo duas vezes
+        self.assertIn(ligar.AVISO, r["avisos"])             # o daqui vai junto, sabendo que o jogo tem o dele
+        self.assertEqual(r["recados"][ligar.JOGO_ABRE], "sim")
         self.assertEqual(r["aplicacao"], ligar.APLICACAO)   # mas a parte do "só depois do ativador" vai
         self.assertEqual(r["permissoes"].count("android.permission.RECEIVE_BOOT_COMPLETED"), 1)
 
@@ -56,7 +57,9 @@ class TestManifesto(unittest.TestCase):
         app = x.filhos(x.raiz(), "application")[0]
         dele = x.por_elemento(app, "receiver", {"name": "com.jogo.Ligou", "exported": True, "enabled": False})
         x.por_elemento(x.por_elemento(dele, "intent-filter"), "action", {"name": LIGOU})
-        self.assertIn(ligar.AVISO, resumo(ligar.mudar_manifesto(x.bytes(), sem_trava=False))["avisos"])
+        r = resumo(ligar.mudar_manifesto(x.bytes(), sem_trava=False))
+        self.assertIn(ligar.AVISO, r["avisos"])
+        self.assertEqual(r["recados"][ligar.JOGO_ABRE], "nao")
 
     def test_jogo_com_aplicacao_propria_para_a_montagem(self):
         x = Axml(MANIFESTO)
@@ -132,7 +135,8 @@ class TestCodigoJava(unittest.TestCase):
         self.assertEqual(nativos.classes_do_dex(ligar.CODIGO.read_bytes()) & {
             "br/com/lazersport/ligar/Ligar", "br/com/lazersport/ligar/Ligou"},
             {"br/com/lazersport/ligar/Ligar", "br/com/lazersport/ligar/Ligou"})
-        self.assertIn(f'"{ligar.SEM_TRAVA}"', self.fontes["Ligar"])
+        for recado in (ligar.SEM_TRAVA, ligar.JOGO_ABRE):
+            self.assertIn(f'"{recado}"', self.fontes["Ligar"])
         recado = re.search(r'LIBERADO = "(\w+)"', self.fontes["Ligar"]).group(1)
         for motor in ("3.6", "4.6.1"):
             self.assertIn(f'const RECADO := "user://{recado}"', trava.texto_da_trava(motor, "Jogo"))
@@ -144,16 +148,21 @@ class TestCodigoJava(unittest.TestCase):
         for motor in ("3.6", "4.6.1"):
             self.assertIn(f'const ARQUIVO := "user://{comprovante}"', trava.texto_da_trava(motor, "Jogo"))
 
-    def test_o_jogo_nao_pede_mais_para_ser_a_tela_inicial(self):
-        """O Dragon Bowling, 20 s depois de ligar, abria a página "tela inicial" do Android por cima de si mesmo. A
-        oferta de fábrica não volta; a que o operador ligou (quiosque dos Kids) ou já escolheu fica."""
+    def test_depois_do_ativador_a_tela_inicial_do_jogo_volta_como_era(self):
+        """No Dragon Bowling e no Strike Kids, desligada quer dizer "TV devolvida": o jogo parava de abrir ao ligar."""
         fonte = self.fontes["Ligar"]
-        self.assertEqual(fonte.count("abrirPortas();\n"), fonte.count("tirarOferta();\n"))     # (sempre juntas)
-        oferta = fonte.split("private void tirarOferta()", 1)[1].split("\n    }\n", 1)[0]
-        self.assertIn("if (jaEhATelaInicial() || unicaTelaInicial()) {", oferta)
-        self.assertIn("== PackageManager.COMPONENT_ENABLED_STATE_DEFAULT", oferta)
+        desliga = "COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP"
+        self.assertEqual(fonte.count(desliga), 1)
+        self.assertIn(desliga, fonte.split("private void fecharPortas()", 1)[1].split("\n    }\n", 1)[0])
         volta = fonte.split("private void abrirPortas()", 1)[1].split("\n    }\n", 1)[0]
-        self.assertIn("era != PackageManager.COMPONENT_ENABLED_STATE_DEFAULT || !daCasa(c) || unicaTelaInicial()", volta)
+        self.assertNotIn("daCasa", volta)       # (sem exceção nenhuma)
+
+    def test_tv_devolvida_pelo_operador_continua_devolvida(self):
+        dela = self.fontes["Ligar"].split("boolean devolvida()", 1)[1].split("\n    }\n", 1)[0]
+        for parte in ("jogoAbre()", "daCasa(c)", '!p.contains("porta:" + c.getClassName())'):   # (não a que a peça fechou)
+            self.assertIn(parte, dela)
+        ligou = self.fontes["Ligou"]
+        self.assertLess(ligou.index("devolvida()) {"), ligou.index("abrir(app)"))
 
     def test_a_pagina_do_sobrepor_so_abre_com_alguem_na_frente_da_maquina(self):
         """Religado o aparelho, o jogo que é a tela inicial (ou que a própria TV Box abre) punha a página por cima
@@ -168,9 +177,8 @@ class TestCodigoJava(unittest.TestCase):
     def test_a_tv_box_nunca_fica_sem_tela_inicial(self):
         """Preparada pelo PREPARAR_TV.bat de um jogo, a de fábrica está desligada: a do jogo é a única que sobra."""
         fonte = self.fontes["Ligar"]
-        for metodo in ("fecharPortas", "abrirPortas", "tirarOferta"):
-            corpo = fonte.split(f"private void {metodo}()", 1)[1].split("\n    }\n", 1)[0]
-            self.assertIn("unicaTelaInicial()", corpo, metodo)
+        self.assertIn("(daCasa(c) && unicaTelaInicial())",
+                      fonte.split("private void fecharPortas()", 1)[1].split("\n    }\n", 1)[0])
 
     def test_o_aviso_de_ligou_e_devolvido_na_hora_e_nao_esconde_pergunta(self):
         self.assertNotIn("goAsync", self.fontes["Ligou"])
