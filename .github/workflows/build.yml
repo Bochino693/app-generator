@@ -449,6 +449,8 @@ jobs:
           $pastaDownloads = Join-Path $env:USERPROFILE "Downloads"
           function Nos-Downloads { @(Get-ChildItem $pastaDownloads -ErrorAction SilentlyContinue | ForEach-Object { $_.Name }) }
           $downloadsAntes = Nos-Downloads
+          # o instalado veio do navegador, com a marca que faz o Windows perguntar "Executar?" a cada abertura
+          Set-Content -Path $exe -Stream Zone.Identifier -Value "[ZoneTransfer]`r`nZoneId=3"
 
           "::group::Abrindo o instalado, sem opcao nenhuma (como no atalho)"
           $env:LSGERADOR_RAIZ = $raiz
@@ -498,6 +500,7 @@ jobs:
           elseif (-not ($abertos | Where-Object { $_.Janela })) { $falhas += "o Gerador ficou aberto sem janela" }
           elseif ($abertos | Where-Object { $_.Versao -and $_.Versao -notlike "$versaoNova*" }) { $falhas += "ficou aberto um Gerador que nao e o $versaoNova" }
           if ($abertos | Where-Object { $_.Arquivo -and $_.Arquivo -ne $exe }) { $falhas += "o Gerador que abriu nao e o mesmo arquivo que estava instalado" }
+          if (Get-Item $exe -Stream Zone.Identifier -ErrorAction SilentlyContinue) { $falhas += "o programa trocado continua com a marca de baixado da internet" }
           $aMais = @(Nos-Downloads | Where-Object { $_ -notin $downloadsAntes })
           if ($aMais) { $falhas += "apareceu arquivo na pasta Downloads: $($aMais -join ', ')" }
           "Pasta Downloads do Windows: $($downloadsAntes.Count) arquivo(s) antes, $((Nos-Downloads).Count) depois"
