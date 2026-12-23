@@ -1,0 +1,17 @@
+name: Aviso do Windows (diagnostico)
+on:
+  push:
+    branches: [claude/prova-botao]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  aviso:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - env: { PYTHONIOENCODING: utf-8 }
+        run: python tests/real/diagnostico_aviso.py
