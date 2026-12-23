@@ -456,7 +456,7 @@ jobs:
           $env:LSGERADOR_RAIZ = $raiz
           $marca = [string][char]0x2716
           $inicio = Get-Date
-          Start-Process -FilePath $exe | Out-Null
+          Start-Process -FilePath $exe -NoNewWindow | Out-Null   # (sem passar pelo shell: ninguem para responder "Executar")
           $estado = "nada"; $viuAviso = $false
           $fim = $inicio.AddSeconds(300)
           while ((Get-Date) -lt $fim) {
