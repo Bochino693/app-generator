@@ -2,9 +2,13 @@
 
     python tests/real/aviso_do_windows.py dist/GeradorLazerSport.exe
 
-Põe no .exe a marca que o navegador põe no que é baixado e abre como o duplo clique abre (pelo shell).
-Antes, a contraprova: um programa qualquer, sem assinatura, com a mesma marca. Nele o Windows tem de
-perguntar nas duas vezes; sem isso, o silêncio na segunda abertura do Gerador não provaria nada.
+Põe no .exe a marca que o navegador põe no que é baixado e o abre pelo Explorer, que é o duplo clique:
+  1. com a marca: o Windows tem de perguntar (aqui respondemos Executar);
+  2. de novo: tem de abrir direto, e o arquivo já sem a marca;
+  3. a contraprova: com a marca de volta, tem de perguntar outra vez. É ela que mostra que o silêncio da
+     segunda abertura veio da marca, e não de o Windows ter guardado a resposta.
+
+`--so-ver`: só mostra as duas primeiras (para olhar uma versão antiga).
 """
 import ctypes
 import json
@@ -17,10 +21,14 @@ import time
 from ctypes import wintypes
 from pathlib import Path
 
-from gerar_pela_tela import dizer, janelas_abertas
+from gerar_pela_tela import RAIZ_DO_GERADOR, dizer, janelas_abertas
 
+NOME = "GeradorLazerSport.exe"
 MARCA = "[ZoneTransfer]\r\nZoneId=3\r\nHostUrl=https://github.com/\r\n"
-DE_QUEM = ("cmd.exe", "smartscreen.exe", "consent.exe")    # quem mostra a pergunta no lugar do programa
+
+
+def marcar(exe: Path):
+    Path(f"{exe}:Zone.Identifier").write_text(MARCA, encoding="utf-8", newline="")
 
 
 def tem_a_marca(exe: Path) -> bool:
@@ -32,89 +40,84 @@ def tem_a_marca(exe: Path) -> bool:
 
 
 def pergunta() -> str:
-    return next((j for j in janelas_abertas() if j.lower().startswith(DE_QUEM)), "")
+    return next((j for j in janelas_abertas() if "Security Warning" in j or "Aviso de Segurança" in j), "")
 
 
-def clicar_em_executar() -> bool:
+def programa_na_tela() -> bool:
+    return any(j.startswith(NOME) and "“”" not in j for j in janelas_abertas())
+
+
+def clicar_em_executar():
     user32 = ctypes.windll.user32
     tipo = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
-    achados = []
 
     def botao(janela, _):
         texto = ctypes.create_unicode_buffer(200)
         user32.GetWindowTextW(janela, texto, 198)
         if user32.IsWindowVisible(janela) and texto.value.replace("&", "").strip().lower() in ("run", "executar"):
-            achados.append(janela)
+            user32.PostMessageW(wintypes.HWND(janela), 0x00F5, 0, 0)     # BM_CLICK
         return True
 
     user32.EnumWindows(tipo(lambda janela, _: user32.EnumChildWindows(janela, tipo(botao), 0) or True), 0)
-    for janela in achados:
-        user32.PostMessageW(wintypes.HWND(janela), 0x00F5, 0, 0)     # BM_CLICK
-    return bool(achados)
 
 
-def abrir(exe: Path, argumentos: list, abriu, limite: float = 100.0) -> str:
-    """Abre pelo shell, responde "Executar" se o Windows perguntar. Devolve a pergunta ("" = não perguntou)."""
-    aberto = subprocess.Popen(["cmd", "/c", "start", "", str(exe), *argumentos], creationflags=0x08000000)
-    perguntou, fim = "", time.monotonic() + limite
-    while time.monotonic() < fim:
+def fechar():
+    subprocess.run(["taskkill", "/f", "/t", "/im", NOME], capture_output=True)
+    time.sleep(1.5)
+
+
+def abrir(exe: Path, vez: str, limite: float = 75.0) -> str:
+    """O duplo clique. Devolve o que o Windows perguntou ("" = abriu direto) e fecha o programa."""
+    subprocess.Popen(["explorer.exe", str(exe)])
+    perguntou, inicio = "", time.monotonic()
+    while time.monotonic() - inicio < limite:
         agora = pergunta()
         if agora:
             perguntou = perguntou or agora
             clicar_em_executar()
-        elif aberto.poll() is not None and abriu():
+        elif programa_na_tela():
+            dizer(f"{vez}: " + (f"o Windows perguntou: {perguntou}" if perguntou else "abriu direto")
+                  + f" | a marca {'continua' if tem_a_marca(exe) else 'saiu'}")
+            fechar()
             return perguntou
         time.sleep(0.4)
     for janela in janelas_abertas():
         print("    janela:", janela)
-    raise SystemExit(f"NÃO ABRIU em {limite:.0f} s: {exe.name}" + (f" (o Windows perguntava: {perguntou})" if perguntou else ""))
-
-
-def duas_vezes(nome: str, exe: Path, argumentos: list, abriu) -> list:
-    Path(f"{exe}:Zone.Identifier").write_text(MARCA, encoding="utf-8", newline="")
-    assert tem_a_marca(exe)
-    vezes = []
-    for vez in (1, 2):
-        vezes.append(abrir(exe, argumentos, abriu))
-        dizer(f"{nome}, {vez}ª abertura: " + (f"o Windows perguntou: {vezes[-1]}" if vezes[-1] else "abriu direto")
-              + f" | a marca {'continua' if tem_a_marca(exe) else 'saiu'}")
-    return vezes
+    raise SystemExit(f"NÃO ABRIU em {limite:.0f} s ({vez})" + (f"; o Windows perguntava: {perguntou}" if perguntou else ""))
 
 
 def main() -> int:
-    ruins = []
+    if os.environ.get("GITHUB_ACTIONS"):
+        # O SmartScreen consulta a Microsoft sobre a fama do arquivo antes desta pergunta, e a resposta muda
+        # de um dia para o outro. Ele também só olha arquivo marcado: aqui a prova é a marca.
+        import winreg
+        with winreg.CreateKeyEx(winreg.HKEY_LOCAL_MACHINE, r"Software\Microsoft\Windows\CurrentVersion\Explorer", 0,
+                                winreg.KEY_SET_VALUE) as chave:
+            winreg.SetValueEx(chave, "SmartScreenEnabled", 0, winreg.REG_SZ, "Off")
+        # pelo duplo clique não dá para passar opção: o programa abre de verdade, sem falar com o site
+        RAIZ_DO_GERADOR.mkdir(parents=True, exist_ok=True)
+        (RAIZ_DO_GERADOR / "config.json").write_text(json.dumps({"site": "http://127.0.0.1:9"}), encoding="utf-8")
+    so_ver = "--so-ver" in sys.argv
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
-        pasta = Path(tmp) / "Downloads"
-        pasta.mkdir()
-        outro = pasta / "outro-programa.exe"
-        shutil.copyfile(Path(sys.executable).parent / "Scripts" / "pip.exe", outro)
-        contraprova = duas_vezes("Contraprova", outro, ["--version"], lambda: True)
-        if not all(contraprova):
-            ruins.append("a contraprova: este Windows não pergunta a cada abertura, e a prova não prova nada")
-
-        exe, resposta = pasta / "GeradorLazerSport.exe", Path(tmp) / "abriu.json"
+        exe = Path(tmp) / "Downloads" / NOME
+        exe.parent.mkdir()
         shutil.copyfile(sys.argv[1], exe)
-
-        def abriu():
-            if not resposta.exists():
-                return False
-            certo = json.loads(resposta.read_text(encoding="utf-8-sig")).get("ok")
-            time.sleep(2)       # (ele fecha sozinho)
-            resposta.unlink()
-            if not certo:
-                raise SystemExit("o Gerador abriu, mas a tela não carregou")
-            return True
-
-        vezes = duas_vezes("Gerador", exe, ["--demo", "--rapido", "--janela=webview", f"--autoteste={resposta}",
-                                            "--autoteste-espera=3"], abriu)
-        if vezes[1]:
-            ruins.append("o Windows perguntou de novo na segunda abertura do Gerador")
-        if tem_a_marca(exe):
-            ruins.append("a marca ficou no Gerador")
+        marcar(exe)
+        primeira = abrir(exe, "1ª abertura")
+        segunda = abrir(exe, "2ª abertura")
+        if so_ver:
+            return 0
+        ficou = tem_a_marca(exe)
+        marcar(exe)
+        contraprova = abrir(exe, "contraprova (com a marca de volta)")
+    ruins = [texto for ruim, texto in (
+        (not primeira, "na 1ª abertura este Windows não perguntou: a prova não prova nada"),
+        (segunda, "o Windows perguntou de novo na 2ª abertura"),
+        (ficou, "a marca ficou no arquivo"),
+        (not contraprova, "com a marca de volta o Windows não perguntou: a prova não prova nada")) if ruim]
     print("FALHOU: " + "; ".join(ruins) if ruins else "TUDO CERTO: o Windows pergunta uma vez só.")
     return 1 if ruins else 0
 
 
 if __name__ == "__main__":
-    os.environ.setdefault("PYTHONIOENCODING", "utf-8")
     raise SystemExit(main())
