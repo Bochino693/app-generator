@@ -36,6 +36,38 @@ class TestOpcoes(unittest.TestCase):
                          (VERSAO, 77, "/tmp/abriu.sinal", "webview"))
 
 
+class TestAbrirSemPerguntar(CasoComPasta):
+    """O "Deseja executar este arquivo?" do Windows não volta a cada abertura."""
+
+    def test_tira_so_a_marca_deste_programa(self):
+        exe, outro = self.tmp / "GeradorLazerSport.exe", self.tmp / "outro.exe"
+        for arquivo in (exe, outro):
+            arquivo.write_bytes(b"MZ")
+            Path(f"{arquivo}:Zone.Identifier").write_text("[ZoneTransfer]\r\nZoneId=3\r\n", encoding="utf-8")
+        with mock.patch.object(atualizar, "exe_atual", return_value=exe):
+            app._abrir_sem_perguntar()
+            self.assertFalse(os.path.exists(f"{exe}:Zone.Identifier"))
+            app._abrir_sem_perguntar()      # já sem a marca: não reclama
+        self.assertEqual(exe.read_bytes(), b"MZ")
+        self.assertTrue(os.path.exists(f"{outro}:Zone.Identifier"))
+
+    def test_arquivo_onde_nao_da_para_mexer_abre_do_mesmo_jeito(self):
+        with mock.patch.object(atualizar, "exe_atual", return_value=self.tmp / "Gerador.exe"), \
+                mock.patch.object(app.os, "remove", side_effect=PermissionError("só leitura")) as remover:
+            app._abrir_sem_perguntar()
+        remover.assert_called_once()
+
+    def test_rodando_do_codigo_fonte_nao_mexe_em_nada(self):
+        with mock.patch.object(app.os, "remove") as remover:
+            app._abrir_sem_perguntar()
+        remover.assert_not_called()
+
+    def test_e_feito_ao_abrir(self):
+        with mock.patch.object(app, "_abrir_sem_perguntar") as tirar, mock.patch.object(app, "_rodar", return_value=0):
+            self.assertEqual(app.main(["--demo"]), 0)
+        tirar.assert_called_once_with()
+
+
 class TestChegadaDaVersaoNova(CasoComPasta):
     def test_da_o_sinal_de_vida_e_espera_o_antigo_fechar(self):
         sinal = self.tmp / "abriu.sinal"

@@ -152,6 +152,13 @@ jobs:
           if ($falhas) { throw ($falhas -join "; ") }
           "O .exe abriu e fechou certinho nos tres testes."
 
+      # O que o navegador baixa leva a marca "veio da internet", e o Windows pergunta se é para executar
+      # a cada abertura. O Gerador tira a dele na primeira: aqui o Windows mostra que não pergunta mais.
+      - name: O aviso do Windows aparece uma vez só
+        env:
+          PYTHONIOENCODING: utf-8
+        run: python tests/real/aviso_do_windows.py dist/GeradorLazerSport.exe
+
       # O .exe é um arquivo só: a cada abertura ele desempacota tudo o que traz numa pasta temporária,
       # e o antivírus olha arquivo por arquivo. Eram 1.046 arquivos (926 do Tcl/Tk, que só servia a uma
       # caixa reserva de "escolher pasta"). Aqui o build confere que esse peso não voltou e mede quanto

@@ -36,8 +36,11 @@ funcionam (para qualquer pessoa, sem login):
 - <https://github.com/Bochino693/app-generator/releases/latest/download/GeradorLazerSport.exe>
 - <https://github.com/Bochino693/app-generator/releases/latest/download/GeradorLazerSport.zip>
 
-> O Windows pode mostrar “O Windows protegeu o computador” (o programa não
-> tem assinatura digital paga). Clique em **Mais informações → Executar assim mesmo**.
+> Na primeira abertura depois de baixar, o Windows pode perguntar se é para executar (o programa não
+> tem assinatura digital paga). Clique em **Executar** ou, em “O Windows protegeu o computador”, em
+> **Mais informações → Executar assim mesmo**. É uma vez só: da 2.2.1 em diante o Gerador tira do
+> próprio arquivo a marca “veio da internet”, que fazia o Windows perguntar a cada abertura. A versão
+> que ele mesmo baixa ao se atualizar já vem sem a marca.
 
 **Baixar é só na primeira vez.** Da versão 2.1.0 em diante o Gerador se
 atualiza sozinho (veja “O Gerador se atualiza sozinho”, abaixo). Quem ainda

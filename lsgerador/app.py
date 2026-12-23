@@ -57,6 +57,22 @@ def _preparar_windows():
             pass
 
 
+def _abrir_sem_perguntar():
+    """O Windows só pergunta "Deseja executar este arquivo?" uma vez, e não a cada abertura.
+
+    O navegador deixa no .exe a marca "veio da internet" (Zone.Identifier) e, enquanto ela está lá, o
+    Windows pergunta de novo sempre que o programa é aberto. Quem chegou aqui já respondeu "Executar":
+    a marca deste arquivo, e só dele, sai -- o mesmo que Propriedades > Desbloquear."""
+    from .atualizar import exe_atual
+    exe = exe_atual()
+    if exe is None:
+        return
+    try:
+        os.remove(f"{exe}:Zone.Identifier")
+    except OSError:     # já não tem a marca, ou o arquivo está onde não dá para mexer: abre do mesmo jeito
+        pass
+
+
 def _ja_esta_aberto() -> bool:
     """True se outro Gerador já está rodando (e traz a janela dele para a frente)."""
     global _mutex
@@ -328,6 +344,7 @@ def _rodar(opcoes, argv=None) -> int:
 def main(argv=None) -> int:
     opcoes = _opcoes(argv)
     _preparar_windows()
+    _abrir_sem_perguntar()
     if (opcoes.sinal_de_vida or opcoes.esperar_pid) and not _chegada_da_versao_nova(opcoes):
         return 1
     if not (opcoes.demo or opcoes.autoteste) and _ja_esta_aberto():
