@@ -378,7 +378,7 @@ function textoDaVersao(a, semRede) {
     case "reabrindo": return `Abrindo a versão ${a.versao}…`;
     case "erro": return a.erro || `Não consegui atualizar para a versão ${a.versao}.`;
     default:
-      if (a.obrigatoria) return "Esta versão não funciona mais com o site. Baixe a nova para continuar.";
+      if (a.obrigatoria) return `Esta versão não funciona mais com o site. ${a.automatica ? "Atualize" : "Baixe a nova"} para continuar.`;
       if (a.sabe) return `Você está na versão mais nova${veio ? ` (atualizada agora; era a ${veio})` : ""}. Conferido às ${a.conferido}.`;
       if (semRede) return `Versão ${v}. Sem internet não dá para conferir se saiu outra.`;
       return a.conferido ? `Versão ${v}. O site não informou qual é a versão publicada.` : `Versão ${v}.`;
@@ -404,13 +404,14 @@ function desenharVersao(semRede) {
     faixa = `${ico("brilho")}<span><b>A versão ${esc(a.versao)} do Gerador está pronta.</b> A troca leva alguns segundos e o programa reabre sozinho.${fimDaFrase}</span>${botao("aplicar", "Reiniciar e atualizar", true)}`;
   } else if (a.fase === "erro") {
     faixa = `${ico("alerta")}<span><b>${a.etapa === "trocar" ? "Não consegui trocar para a" : "Não consegui baixar a"} versão ${esc(a.versao)} do Gerador.</b> ${esc(a.erro)}${fimDaFrase}</span>` +
-      botao("aplicar", "Tentar de novo", true) + (a.etapa === "trocar" || a.obrigatoria ? botao("site", "Baixar pelo site") : "");
+      botao("aplicar", "Tentar de novo", true);
   } else if (a.fase === "manual") {
     faixa = `${ico("brilho")}<span><b>Saiu a versão ${esc(a.versao)} do Gerador.</b>${fimDaFrase}</span>${botao("site", "Baixar a nova", true)}`;
   } else if (a.fase === "baixando" && !a.ao_entrar && a.obrigatoria) {
     faixa = `${ico("baixar")}<span><b>Baixando a versão ${esc(a.versao)} do Gerador.</b>${fimDaFrase}</span>`;
   } else if (!nova && a.obrigatoria) {
-    faixa = `${ico("alerta")}<span><b>Esta versão do Gerador não funciona mais com o site.</b> Baixe a nova para continuar.</span>${botao("site", "Baixar a nova")}`;
+    faixa = `${ico("alerta")}<span><b>Esta versão do Gerador não funciona mais com o site.</b> ${a.automatica ? "Atualize" : "Baixe a nova"} para continuar.</span>` +
+      (a.automatica ? botao("aplicar", "Atualizar agora", true) : botao("site", "Baixar a nova"));
   }
   $("#faixa-versao").innerHTML = faixa ? `<div class="faixa faixa-versao${ruim ? " ruim" : ""}">${faixa}</div>` : "";
 
@@ -424,9 +425,9 @@ function desenharVersao(semRede) {
   $("#ver-barra").classList.toggle("indefinida", !a.total);
   $("#ver-barra i").style.width = `${porcento(a)}%`;
   const aplicar = $("#ver-aplicar"), conferir = $("#ver-conferir");
-  const rotulo = { pronta: "Reiniciar e atualizar", erro: "Tentar de novo", manual: "Baixar a nova" }[a.fase] || (a.obrigatoria ? "Baixar a nova" : "");
+  const rotulo = { pronta: "Reiniciar e atualizar", erro: "Tentar de novo", manual: "Baixar a nova" }[a.fase] || (!a.obrigatoria ? "" : a.automatica ? "Atualizar agora" : "Baixar a nova");
   aplicar.hidden = !rotulo;
-  aplicar.dataset.acao = a.fase === "manual" || (!nova && a.obrigatoria) ? "site" : "aplicar";
+  aplicar.dataset.acao = a.fase === "manual" || (!nova && a.obrigatoria && !a.automatica) ? "site" : "aplicar";
   $("span", aplicar).textContent = rotulo;
   conferir.hidden = a.fase === "baixando" || ocupado;
   conferir.disabled = !!semRede;
@@ -472,6 +473,7 @@ async function pedirTroca(botao) {
   const r = await POST("/api/atualizacao-aplicar");
   if (botao) botao.disabled = false;
   if (!r.ok) toast(r.erro || "Não consegui atualizar agora.", "ruim");
+  else if (r.fase === "") toast("O site ainda não tem a versão nova para entregar. Tente de novo daqui a pouco.");
   carregarEstado();
 }
 

@@ -139,6 +139,16 @@ class TestSaberDaVersao(CasoVersao):
             self.assertEqual(n.aplicar_atualizacao(), {"ok": True})  # o botão vira "baixar a nova"
         abrir.assert_called_once_with("https://interno.exemplo.invalid/gerador/baixar/")
 
+    def test_o_exe_nunca_manda_baixar_outro_pelo_navegador(self):
+        """Pelo navegador a versão nova viraria outro arquivo na pasta Downloads: o .exe troca a si mesmo."""
+        self.mundo["eu"]["link_app"] = "https://interno.exemplo.invalid/gerador/baixar/"
+        n = self.entrar(self.nucleo_exe())
+        with mock.patch.object(modulo_nucleo.webbrowser, "open") as abrir, \
+                mock.patch.object(n, "aplicar_atualizacao", return_value={"ok": True}) as trocar:
+            self.assertEqual(n.baixar_versao_nova(), {"ok": True})
+        abrir.assert_not_called()
+        trocar.assert_called_once_with()
+
     def test_versao_que_o_site_nao_aceita_mais(self):
         self.publicar(VERSAO)
         self.mundo["eu"]["versao_minima_app"] = "98.0.0"

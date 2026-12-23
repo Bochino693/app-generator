@@ -1339,6 +1339,12 @@ class Nucleo:
         return {"ok": True}
 
     def baixar_versao_nova(self) -> dict:
+        """O programa que não se troca sozinho (rodando do código-fonte) abre o download no navegador.
+
+        O .exe nunca: ele troca a si mesmo, onde está. Pelo navegador a versão nova viraria outro
+        arquivo na pasta Downloads, e a pessoa continuaria abrindo o antigo."""
+        if self._exe is not None:
+            return self.aplicar_atualizacao()
         link = (self.eu or {}).get("link_app") or ""
         if not link.startswith("https://"):
             return {"ok": False, "erro": "O site não informou de onde baixar. Peça o instalador novo."}

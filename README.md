@@ -416,7 +416,11 @@ toa.) Se a versão nova não abrir naquele PC, o Gerador **desfaz a troca**,
 continua na versão que já funcionava e diz o motivo (*ela fechou sozinha
 antes de abrir*, *ela não respondeu em 3 min* ou *o Windows não deixou
 abrir*). Depois de duas tentativas ele para de insistir sozinho e mostra
-**Tentar de novo** (o botão principal) e **Baixar pelo site**.
+**Tentar de novo**.
+
+**Nenhum botão de atualizar abre o navegador** (da 2.2.1 em diante): a versão
+nova entra no lugar do programa que está aberto e o arquivo baixado para a
+troca é apagado. Não aparece outro Gerador na pasta Downloads.
 
 A partir da 2.1.8 o programa abre mais leve: saiu de dentro do `.exe` uma
 biblioteca de janelas (Tcl/Tk) que só servia de reserva para escolher uma
@@ -663,7 +667,7 @@ GitHub.
 | A tela de abertura fica em “Conferindo o seu login no site…” | O site estava parado e está acordando: a primeira resposta leva até um minuto. Se passar disso, confira a internet |
 | “A compilação do Godot falhou” / “O Gradle falhou…” | A mensagem já traz o motivo; o registro completo fica em `C:\LazerSport\gerador\logs\` (o nome do arquivo aparece no erro). Falta de espaço em disco é a causa mais comum |
 | “O Gerador não conseguiu abrir” | Os detalhes ficam em `C:\LazerSport\gerador\logs\erro-ao-abrir.log`. O programa usa o Microsoft Edge/WebView2, que já vem no Windows 10 e 11 |
-| “A versão nova não abriu neste PC (…)” | O Gerador já voltou sozinho para a versão anterior e continua funcionando; o motivo vem entre parênteses. *Ela não respondeu em…*: o Windows ou o antivírus demorou para liberar o programa novo — clique em **Tentar de novo** (da segunda vez costuma ser rápido). *Ela fechou sozinha antes de abrir* ou *o Windows não deixou abrir*: o antivírus barrou o arquivo — libere o `GeradorLazerSport.exe` nele e clique em **Tentar de novo**. Se repetir, use **Baixar pelo site** e troque o arquivo à mão, e mande o `C:\LazerSport\gerador\logs\gerador.log` |
+| “A versão nova não abriu neste PC (…)” | O Gerador já voltou sozinho para a versão anterior e continua funcionando; o motivo vem entre parênteses. *Ela não respondeu em…*: o Windows ou o antivírus demorou para liberar o programa novo — clique em **Tentar de novo** (da segunda vez costuma ser rápido). *Ela fechou sozinha antes de abrir* ou *o Windows não deixou abrir*: o antivírus barrou o arquivo — libere o `GeradorLazerSport.exe` nele e clique em **Tentar de novo**. Se repetir, mande o `C:\LazerSport\gerador\logs\gerador.log` |
 | O Gerador avisa da versão nova e não troca sozinho (o botão abre o site) | Abra **Este PC** e clique em **Conferir agora**: o cartão da versão diz o que aconteceu. Se for a 2.1.7 ou mais antiga num PC em que o programa demora a abrir, baixe a nova **uma vez** pelo site (a espera maior só existe da 2.1.8 em diante); daí para a frente ela troca sozinha |
 | “Não consegui gravar a versão nova em…” / “O Windows não deixou trocar o programa…” | O Gerador está numa pasta onde não pode gravar (ou o antivírus segurou o arquivo). Mova o `GeradorLazerSport.exe` para a Área de Trabalho (ou Documentos) e abra de novo |
 | O programa pede versão nova e não atualiza sozinho | É a 2.0.1 (ou mais antiga), que ainda não sabia se atualizar: baixe a nova uma vez pelo painel, em “Baixar” |

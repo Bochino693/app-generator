@@ -382,7 +382,7 @@ jobs:
           function Geradores {
             Get-Process GeradorLazerSport -ErrorAction SilentlyContinue | ForEach-Object {
               $versao = ""; try { $versao = $_.MainModule.FileVersionInfo.ProductVersion } catch {}
-              [pscustomobject]@{ Pid = $_.Id; Aberto = $_.StartTime.ToString("HH:mm:ss"); Janela = $_.MainWindowTitle; Versao = $versao }
+              [pscustomobject]@{ Pid = $_.Id; Aberto = $_.StartTime.ToString("HH:mm:ss"); Janela = $_.MainWindowTitle; Versao = $versao; Arquivo = $_.Path }
             }
           }
 
@@ -445,6 +445,11 @@ jobs:
           "Site de mentira na porta $porta; login salvo em $raiz"
           "::endgroup::"
 
+          # a versao nova entra no lugar da instalada: nada aparece na pasta Downloads do Windows
+          $pastaDownloads = Join-Path $env:USERPROFILE "Downloads"
+          function Nos-Downloads { @(Get-ChildItem $pastaDownloads -ErrorAction SilentlyContinue | ForEach-Object { $_.Name }) }
+          $downloadsAntes = Nos-Downloads
+
           "::group::Abrindo o instalado, sem opcao nenhuma (como no atalho)"
           $env:LSGERADOR_RAIZ = $raiz
           $marca = [string][char]0x2716
@@ -492,6 +497,10 @@ jobs:
           if (-not $abertos) { $falhas += "nenhum Gerador ficou aberto" }
           elseif (-not ($abertos | Where-Object { $_.Janela })) { $falhas += "o Gerador ficou aberto sem janela" }
           elseif ($abertos | Where-Object { $_.Versao -and $_.Versao -notlike "$versaoNova*" }) { $falhas += "ficou aberto um Gerador que nao e o $versaoNova" }
+          if ($abertos | Where-Object { $_.Arquivo -and $_.Arquivo -ne $exe }) { $falhas += "o Gerador que abriu nao e o mesmo arquivo que estava instalado" }
+          $aMais = @(Nos-Downloads | Where-Object { $_ -notin $downloadsAntes })
+          if ($aMais) { $falhas += "apareceu arquivo na pasta Downloads: $($aMais -join ', ')" }
+          "Pasta Downloads do Windows: $($downloadsAntes.Count) arquivo(s) antes, $((Nos-Downloads).Count) depois"
           $restos = @(Get-ChildItem $instalado | Where-Object { $_.Name -ne "GeradorLazerSport.exe" } | ForEach-Object { $_.Name })
           if ($restos) { $falhas += "sobrou ao lado do programa: $($restos -join ', ')" }
           $sobras = @(Get-ChildItem $baixados -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
